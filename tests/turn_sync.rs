@@ -288,7 +288,8 @@ async fn turn_sync_pairs_both_clients_and_replays_lost_receipts_without_leaking_
             .contains("delivery deferred")
     );
     assert_eq!(codex.saved(), waiting);
-    let (a, b) = tokio::join!(codex.invoke(stop.clone(), true), codex.invoke(stop, true));
+    let end = codex.event("SessionEnd", "turn-1");
+    let (a, b) = tokio::join!(codex.invoke(end.clone(), true), codex.invoke(end, true));
     assert!(a.stderr.is_empty() && b.stderr.is_empty());
     let first = {
         let posts = wire.posts.lock().unwrap();

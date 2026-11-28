@@ -37,6 +37,14 @@ Verified local changes based on main `877c515` on Windows with Rust 1.98.0 MSVC 
 - Chrome connected to the local API and console. The sidebar showed `dev` after Key sign-in and reload, and the header showed the same name. Workspace and administrator sign-in both passed.
 - `cargo fmt --all -- --check`, `cargo clippy --locked --offline --all-targets -j 4 -- -D warnings`, and `git diff --check` passed. Linux verification was outside this run.
 
+## 2026-11-28 · Replay deferred archive delivery in installer acceptance
+
+Based on main `772912e`, with Linux, Rust 1.98.0, Node.js 24.22.1, and a fresh store with synthetic data.
+
+- With CPU contention, the first archive request timed out. The private Run was visible in the console while the archive page was empty. The installer smoke test now triggers one replay in a new `SessionEnd` Hook process when the Hook reports deferred delivery and the page is empty.
+- A loopback proxy delayed the first archive request. Both attempts used the same idempotency key and byte-identical payloads. The service returned exactly one complete turn. The smoke test still failed after one replay when the service remained unavailable.
+- `tools/installer_smoke.py` passed deployment, Codex and Claude Code setup, archive, reinstall, and uninstall on Linux. Three Node Hook tests and all 211 tests in `cargo test --offline --locked --test local -j 3` passed. Rust formatting, strict Clippy, and diff checks passed. Native Windows acceptance is pending a rerun.
+
 ## 2026-11-28 · Derive console sign-in from credentials
 
 Based on main `4f69478`, with Linux, Rust 1.98.0, Node.js 24.22.1, and isolated synthetic data.

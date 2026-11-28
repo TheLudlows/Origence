@@ -40,6 +40,14 @@
 - Chrome 连接本地 API 和控制台，验证 Key 登录和刷新后侧栏显示 `dev`，顶部也显示该名称。工作区和管理员登录均通过。
 - `cargo fmt --all -- --check`、`cargo clippy --locked --offline --all-targets -j 4 -- -D warnings` 和 `git diff --check` 均通过。未复跑 Linux 验证。
 
+## 2026-11-28 · 安装器归档延迟重放
+
+基于 main `772912e`，使用 Linux、Rust 1.98.0、Node.js 24.22.1 和新库合成数据。
+
+- 限制 CPU 时复现首次归档超时，控制台已可见私有 Run，归档列表暂为空。安装器验收在 Hook 报告延迟且列表为空时，以新的 `SessionEnd` 进程重放一次待发送归档。
+- 用回环代理延迟首次归档请求，验证两次请求的幂等键和载荷逐字节相同。服务最终返回一轮完整问答。持续不可用时，验收在一次重放后仍失败。
+- `tools/installer_smoke.py` 通过 Linux 上的部署、Codex/Claude Code 接入、归档、重装和卸载。Node Hook 测试通过 3 项，`cargo test --offline --locked --test local -j 3` 通过 211 项。Rust 格式、严格 Clippy 和 diff 检查通过。Windows 原生验收待复跑。
+
 ## 2026-11-28 · 控制台按凭据启用登录方式
 
 基于 main `4f69478`，使用 Linux、Rust 1.98.0、Node.js 24.22.1 和隔离合成数据。
