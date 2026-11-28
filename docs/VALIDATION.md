@@ -15,6 +15,39 @@
 - 隔离的 Windows `origence-deploy` 首次安装、重复安装和强制重装均通过，固定密码均可登录。退出测试环境后，安装器卸载了临时服务。
 - `cargo fmt --all -- --check`、`cargo clippy --locked --offline --all-targets -j 4 -- -D warnings` 和 `git diff --check` 均通过。验证范围为 Windows 部署和登录，未运行完整 Agent 安装验收。
 
+## 2026-11-28 · 管理员运行总览与调用链路
+
+基于 main `877c515` 的本地改动，在 Windows 上使用 Rust 1.98.0 MSVC 和 Node.js 24.15.0 验证。
+
+- `cargo test --locked --offline -j 2 --test local catalog::` 通过 7 项。验证管理员所选工作区的统计、空工作区、无缓存响应、工作区 Key 拒绝及非法窗口。公开 Rust 服务接口与 HTTP 路径均已验证。
+- `npm --prefix ui test` 通过 34 项。管理员总览复用趋势图和 Run 列表，详情复用只读时间线。测试核对了工作区作用域、代理授权和所属 Key 操作的可见性。
+- Chrome 在隔离数据上验证了 24 小时和 7 天趋势、Run 时间线、返回列表和空工作区。重启后在本地 `dev` 工作区复测两个入口。
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline --all-targets -j 4 -- -D warnings` 和 `git diff --check` 均通过。本轮验证在 Windows 完成。
+
+## 2026-11-28 · 管理员入口位置
+
+基于 main `877c515` 的本地改动，在 Windows 上使用 Rust 1.98.0 MSVC 和 Node.js 24.15.0 验证。
+
+- `npm --prefix ui test` 通过 34 项，覆盖从工作区列表进入新建页、从顶栏进入审核页及当前入口高亮切换。
+- Chrome 验证两个入口均可打开。检查 1440、375 和 320 像素宽的布局，320 像素的审核页顶栏完整显示，无横向溢出。
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline --all-targets -j 4 -- -D warnings` 和 `git diff --check` 均通过。
+
+## 2026-11-28 · 管理员工作区侧栏
+
+基于 main `877c515` 的本地改动，在 Windows 上使用 Rust 1.98.0 MSVC 和 Node.js 24.15.0 验证。
+
+- `npm --prefix ui test` 通过 34 项。管理员导航覆盖空列表、单工作区直接进入、多工作区选择及所选工作区的记忆查询。
+- Chrome 连接本地控制台，验证管理员登录、选择 `dev`、侧栏切换及当前项高亮、全局知识审核入口和刷新。检查 1440 和 375 像素宽布局，窄屏无横向溢出。
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline --all-targets -j 4 -- -D warnings` 和 `git diff --check` 均通过。本轮验证在 Windows 完成。
+
+## 2026-11-28 · 工作台显示工作区名称
+
+基于 main `877c515` 的本地改动，在 Windows 上使用 Rust 1.98.0 MSVC 和 Node.js 24.15.0 验证。
+
+- `npm --prefix ui test` 通过 33 项，覆盖工作区登录、刷新、返回其他工作区身份时的拒绝和凭据撤销。
+- Chrome 连接本地 API 和控制台，验证 Key 登录和刷新后侧栏显示 `dev`，顶部也显示该名称。工作区和管理员登录均通过。
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline --all-targets -j 4 -- -D warnings` 和 `git diff --check` 均通过。未复跑 Linux 验证。
+
 ## 2026-11-28 · 安装器归档延迟重放
 
 基于 main `772912e`，使用 Linux、Rust 1.98.0、Node.js 24.22.1 和新库合成数据。

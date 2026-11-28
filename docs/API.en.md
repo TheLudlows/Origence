@@ -99,6 +99,7 @@ A content item here is a versioned memory or knowledge entry identified by `asse
 | `/admin/deployment/workspaces/{id}/sessions` | Session IDs in the selected workspace |
 | `/admin/deployment/workspaces/{id}/sessions/{session}/turns` | Original Q&A and references, paginated by session sequence |
 | `/admin/deployment/workspaces/{id}/runs` and `/admin/deployment/workspaces/{id}/runs/{run}` | Run directory and recorded events |
+| `/admin/deployment/workspaces/{id}/runs/overview?window=24h\|7d` | Run creation and metering totals for the selected workspace. Defaults to `24h`. |
 | `/admin/deployment/workspaces/{id}/skill-reviews` | Skill reviews submitted to the administrator, paginated by ID |
 | `/admin/deployment/workspaces/{id}/skill-reviews/{review}` | Selected review packet, decision, and publication state |
 | `/admin/deployment/workspaces/{id}/assets?kind=memory\|knowledge` and `/admin/deployment/workspaces/{id}/assets/{asset}?version=N` | Published content directory and versioned body |

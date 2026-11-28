@@ -93,8 +93,8 @@ async fn list_runs(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RunOverviewQuery {
-    window: Option<String>,
+pub(super) struct RunOverviewQuery {
+    pub(super) window: Option<String>,
 }
 
 async fn run_creation_overview(

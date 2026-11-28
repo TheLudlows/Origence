@@ -982,3 +982,97 @@ test("five-page DOM flows preserve API contracts, retry identity, version links 
     },
   );
 });
+
+test("deployment navigation opens a sole workspace and scopes sidebar actions", async (t) => {
+  const window = new Window();
+  const saved = new Map(["document", "Node"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  for (const key of saved.keys()) Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
+  const { api } = await import("../dist/client/api.js");
+  const { deploymentConsole } = await import("../dist/client/deployment.js");
+  const prefix = "/admin/deployment/workspaces";
+  const alpha = { workspace_id: "11111111-1111-4111-8111-111111111111", name: "研发" };
+  const beta = { workspace_id: "22222222-2222-4222-8222-222222222222", name: "支持" };
+  const runId = "33333333-3333-4333-8333-333333333333";
+  const betaRuns = `${prefix}/${beta.workspace_id}/runs`;
+  const root = document.createElement("div");
+  let controller, workspaces, lastPath;
+  t.after(async () => {
+    controller?.abort();
+    await window.happyDOM.close();
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  });
+  t.mock.method(api, "get", async (path) => {
+    lastPath = path;
+    if (path === "/health/ready") return { status: "ready" };
+    if (path === `${betaRuns}/overview?window=24h`) return { scope: "workspace", created_runs: 1, series: [] };
+    if (path === `${betaRuns}?limit=25`) return { scope: "workspace", next_after: null,
+      items: [{ run_id: runId, is_owner: false, can_read_trace: true, created_at_ms: 1000, status: "unknown" }] };
+    if (path === `${betaRuns}/${runId}?after=0&limit=50`) return { is_owner: false, run: { summary: "管理员可读链路" }, next_after: null,
+      events: [{ sequence: 1, recorded_at_ms: 1000, evidence_origin: "reported", references: [],
+        report: { reporter: "client", event: { kind: "result_reported", outcome: "success" } } }] };
+    return { items: path === prefix ? workspaces : [], next_after: null };
+  });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  async function mount(list) {
+    controller?.abort();
+    controller = new AbortController();
+    workspaces = list;
+    deploymentConsole(root, "admin", controller.signal, async () => {});
+    await settle();
+  }
+  const workspaceNav = () => root.querySelector('nav[aria-label="工作区导航"]');
+  const activeWorkspace = () => root.querySelector('.workspace-item[aria-current="true"]')?.textContent;
+  const title = () => root.querySelector("main h1")?.textContent;
+
+  await mount([alpha]);
+  assert.equal(activeWorkspace(), alpha.name);
+  assert.equal(title(), "会话");
+  assert.equal(workspaceNav().querySelector('[aria-current="page"]').textContent, "会话");
+  assert.equal(root.querySelector("main h3").textContent, "暂无会话");
+  assert.equal(lastPath, `${prefix}/${alpha.workspace_id}/sessions`);
+
+  await mount([alpha, beta]);
+  assert.equal(activeWorkspace(), undefined);
+  assert.equal(workspaceNav().childElementCount, 0);
+  [...root.querySelectorAll(".workspace-item")].find((button) => button.textContent === beta.name).click();
+  const memory = [...workspaceNav().querySelectorAll("button")].find((button) => button.textContent === "记忆");
+  [...workspaceNav().querySelectorAll("button")].find((button) => button.textContent === "运行总览").click();
+  await settle();
+  assert.equal(title(), "运行总览");
+  assert.match(root.querySelector("main").textContent, /新建运行 1 条/);
+  assert.match(root.querySelector("main").textContent, /当前工作区的运行/);
+  [...root.querySelectorAll("main button")].find((button) => button.textContent === "查看链路 →").click();
+  await settle();
+  assert.equal(title(), "Run 详情");
+  assert.equal(workspaceNav().querySelector('[aria-current="page"]').textContent, "调用链路");
+  assert.match(root.querySelector("main").textContent, /管理员可读链路/);
+  assert.equal(root.querySelectorAll(".timeline button.event").length, 1);
+  assert.doesNotMatch(root.querySelector("main").textContent, /读取固定前缀摘要|从该前缀起草/);
+  assert.equal(lastPath, `${betaRuns}/${runId}?after=0&limit=50`);
+  memory.click();
+  await settle();
+  assert.equal(activeWorkspace(), beta.name);
+  assert.equal(title(), "记忆");
+  assert.equal(memory.getAttribute("aria-current"), "page");
+  assert.equal(lastPath, `${prefix}/${beta.workspace_id}/assets?kind=memory`);
+  assert.equal(root.querySelector("main nav"), null);
+
+  const create = root.querySelector('.sidebar .workspace-heading button[aria-label="新建工作区"]');
+  const review = [...root.querySelectorAll(".topbar button")].find((button) => button.textContent === "全局知识审核");
+  create.click();
+  assert.equal(title(), "新建工作区");
+  assert.equal(create.getAttribute("aria-current"), "page");
+  assert.equal(memory.hasAttribute("aria-current"), false);
+  review.click();
+  await settle();
+  assert.equal(title(), "全局知识审核");
+  assert.equal(review.getAttribute("aria-current"), "page");
+  assert.equal(create.hasAttribute("aria-current"), false);
+
+  await mount([]);
+  assert.equal(title(), "还没有工作区");
+  assert.equal(root.querySelector("main button").textContent, "新建工作区");
+});

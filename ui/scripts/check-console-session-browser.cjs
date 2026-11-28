@@ -65,10 +65,15 @@ async function run() {
         return send({ items: [singleWorkspace], next_after: null });
       if (path === `${base}/${singleWorkspace}/sessions/${singleWorkspace}/turns`)
         return send({ turns: [{ question: "管理员可见问题", answer: "管理员查看原始会话" }], next_after: null });
+      if (path === `${base}/${singleWorkspace}/runs/overview`)
+        return send({ scope: "workspace", created_runs: 1, series: [] });
       if (path === `${base}/${singleWorkspace}/runs`)
-        return send({ items: [{ run_id: alpha, status: "unknown" }], next_after: null });
+        return send({ scope: "workspace", items: [{ run_id: alpha, status: "unknown", created_at_ms: 1770000000000,
+          is_owner: false, can_read_trace: true }], next_after: null });
       if (path === `${base}/${singleWorkspace}/runs/${alpha}`)
-        return send({ run: { summary: "Trace sample" }, events: [{ sequence: 1, report: { kind: "synthetic report" } }], next_after: null });
+        return send({ is_owner: false, run: { summary: "Trace sample" }, events: [{ sequence: 1,
+          recorded_at_ms: 1770000000000, evidence_origin: "reported", references: [],
+          report: { reporter: "client", event: { kind: "result_reported", outcome: "success" } } }], next_after: null });
       if (path === `${base}/${singleWorkspace}/assets`)
         return send({ items: [{ asset_id: alpha, title: "Memory sample", version: 1 }], next_after: null });
       if (path === `${base}/${singleWorkspace}/assets/${alpha}`)
@@ -77,6 +82,7 @@ async function run() {
     }
     if (req.headers.authorization === `Bearer ${workspaceKey}`) {
       if (path === "/v1/whoami") return send({ id: singleWorkspace, workspace_id: singleWorkspace, role: "workspace" });
+      if (path === "/v1/workspaces") return send({ workspaces: [{ workspace_id: singleWorkspace, name: "Alpha space", role: "workspace", is_default: true }] });
       if (path === "/admin/agents") return send({ workspace_id: singleWorkspace, window_seconds: 300, capacity_reached: false,
         items: [{ role: "workspace", observation: { credential_id: singleWorkspace, client_kinds: ["codex"],
           active_requests: 1, last_seen_at_ms: 1770000000000 } }] });
@@ -172,7 +178,7 @@ async function run() {
     await keyPage.waitForURL("**/#sessions");
     await keyPage.getByRole("heading", { name: "会话", exact: true }).waitFor();
     await keyPage.getByText("归档原文", { exact: true }).waitFor();
-    assert.equal(await keyPage.getByRole("list", { name: "工作区", exact: true }).innerText(), singleWorkspace);
+    assert.equal(await keyPage.getByRole("list", { name: "工作区", exact: true }).innerText(), "Alpha space");
     assert.equal(await keyPage.getByRole("button", { name: /删除这一轮|清空会话记录|API Key/ }).count(), 0);
     await keyPage.reload();
     await keyPage.getByText("归档原文", { exact: true }).waitFor();
@@ -197,9 +203,12 @@ async function run() {
     await keyPage.getByRole("button", { name: /^会话 55555555/ }).click();
     await keyPage.getByText("管理员查看原始会话", { exact: true }).waitFor();
     assert.equal(await keyPage.getByRole("button", { name: /删除|清空/ }).count(), 0);
-    await keyPage.getByRole("button", { name: "运行", exact: true }).click();
-    await keyPage.getByRole("button", { name: /11111111.*unknown/ }).click();
+    await keyPage.getByRole("button", { name: "运行总览", exact: true }).click();
+    await keyPage.getByText("新建运行 1 条", { exact: true }).waitFor();
+    await keyPage.getByRole("button", { name: "调用链路", exact: true }).click();
+    await keyPage.getByRole("button", { name: "查看链路 →", exact: true }).click();
     await keyPage.getByText("Trace sample", { exact: true }).waitFor();
+    await keyPage.getByRole("heading", { name: "事件顺序", exact: true }).waitFor();
     await keyPage.getByRole("button", { name: "记忆", exact: true }).click();
     await keyPage.getByRole("button", { name: "Memory sample", exact: true }).click();
     await keyPage.getByText("Recorded memory body", { exact: true }).waitFor();
