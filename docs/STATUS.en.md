@@ -48,6 +48,8 @@ The default build includes the full host and embedded SDK. The cloud image disab
 
 `origence` exposes `serve`. First startup registers a deployment administrator. The administrator creates workspaces in the console or through HTTP. `origence-deploy` manages the local API and console, and `origence-setup` connects an Agent with an existing workspace key. Each installer rolls back its own changes and preserves data. [Installation guide](INSTALLER.en.md)
 
+A loopback administrator console connected to a local HTTP API uses a fixed password. The installer generates a random password for remote APIs. [Administrator sign-in](INSTALLER.en.md#deploy-the-local-api-and-console)
+
 ## Streamable HTTP MCP
 
 The Claude Code and Codex plugins use Origence's `/mcp` endpoint for retrieval and other explicit tool calls without a local Origence executable. The server checks the key and workspace permissions on every request and uses the key's default workspace when none is specified. The two clients share a Node.js hook for automatic Run reporting and optional archiving. See [client setup](CLIENTS.en.md#direct-http-mcp) and [verification](VALIDATION.en.md).

@@ -1,4 +1,4 @@
-import { createServer } from "node:http";
+import { createServer, request } from "node:http";
 import { once } from "node:events";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
@@ -9,6 +9,7 @@ import {
   hashConsolePassword,
   initializeConsoleAccounts,
   loadConsoleAccounts,
+  loadConfiguredConsoleAccounts,
 } from "../dist/console-accounts.js";
 import { DatabaseSync } from "node:sqlite";
 import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
@@ -23,8 +24,8 @@ const alicePassword = "fixture-Al!ce-密码-15";
 const bobPassword = "fixture-Bob-密码-15";
 const sessionPath = "/api/console/session";
 
-async function listen(server, t) {
-  server.listen(0, "127.0.0.1");
+async function listen(server, t, host = "127.0.0.1") {
+  server.listen(0, host);
   await once(server, "listening");
   t.after(() => {
     server.closeAllConnections();
@@ -82,6 +83,52 @@ test("default console account login needs no database path or initialization com
   const login = await signIn(configured, credentials);
   assert.equal(login.status, 200);
   assert.equal((await login.json()).session.account, credentials.username);
+});
+
+test("the fixed admin password is limited to a loopback console and local API", async (t) => {
+  await assert.rejects(hashConsolePassword("123"), /at least 15 characters/);
+  const db = await accountDatabase(t);
+  execFileSync(process.execPath, ["scripts/console-accounts.mjs", "--db", db, "set-local-admin-password"], {
+    cwd: new URL("../", import.meta.url),
+  });
+  const accounts = loadConfiguredConsoleAccounts({ ORIGENCE_UI_ACCOUNTS_DB: db, ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY: adminKey });
+  assert.throws(() => configureConsoleAccount(db, {
+    kind: "set-password", username: "alice", passwordHash: accounts[0].passwordHash,
+  }), /Invalid console password hash/);
+  let administratorChecks = 0;
+  const upstream = await listen(createServer((req, res) => {
+    assert.equal(req.url, "/admin/deployment/me");
+    assert.equal(req.headers.authorization, `Bearer ${adminKey}`);
+    administratorChecks++;
+    res.end(JSON.stringify({ role: "deployment_admin" }));
+  }), t);
+  const signIn = (origin) => fetch(origin + sessionPath, {
+    method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ username: "admin", password: "123" }),
+  });
+  const local = await listen(createUiServer({ apiBaseUrl: upstream, accounts }), t);
+  const login = await signIn(local);
+  assert.equal(login.status, 200);
+  assert.equal((await login.json()).mode, "deployment");
+  const wildcard = await listen(createUiServer({ apiBaseUrl: upstream, accounts }), t, "0.0.0.0");
+  assert.equal((await signIn(wildcard)).status, 401);
+  const publicOrigin = "https://console.example.test";
+  const external = await listen(createUiServer({ apiBaseUrl: upstream, publicOrigin, accounts }), t);
+  const publicLogin = await new Promise((resolve, reject) => {
+    const req = request(external + sessionPath, { method: "POST",
+      headers: { Host: new URL(publicOrigin).host, Origin: publicOrigin, "Content-Type": "application/json" },
+    }, (res) => {
+      res.resume();
+      res.once("end", () => resolve(res.statusCode));
+    });
+    req.once("error", reject);
+    req.end(JSON.stringify({ username: "admin", password: "123" }));
+  });
+  assert.equal(publicLogin, 401);
+  const remoteApi = await listen(createUiServer({ apiBaseUrl: "https://api.example.test", accounts }), t);
+  assert.equal((await signIn(remoteApi)).status, 401);
+  assert.equal(administratorChecks, 1);
 });
 
 test("a workspace Key signs in without an account and stays scoped after reload", async (t) => {

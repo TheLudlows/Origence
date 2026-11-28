@@ -237,10 +237,11 @@ def smoke(binary, claude, codex, root, browser):
         initial = installer(env, ["install", *deploy_args, "--credentials-file", str(output)],
                             forbidden, entry=deploy_cmd, cwd=root)
         credentials = json.loads(output.read_text(encoding="utf-8"))
-        forbidden = [credentials["deployment_admin_key"], credentials["password"]]
+        forbidden = [credentials["deployment_admin_key"]]
         sanitized(initial, forbidden)
         require(credentials["login_mode"] == "deployment" and credentials["role"] == "deployment_admin"
-                and "token" not in credentials and credentials["username"] == "admin"
+                and "token" not in credentials and credentials["username"] == "admin" and credentials["password"] == "123"
+                and "password" not in initial["installation"]["detail"]
                 and initial["deployment-admin-session"]["status"] == "success",
                 "Fresh startup must register an administrator without provisioning a workspace")
         admin = {"Authorization": "Bearer " + credentials["deployment_admin_key"]}
@@ -254,8 +255,7 @@ def smoke(binary, claude, codex, root, browser):
         require(first["whoami"]["detail"]["role"] == "workspace"
                 and first["write-check"]["status"] == "success", "Existing workspace must support a write check")
         config = json.loads(state.read_text(encoding="utf-8"))["deploy"]["config"]
-        credentials["password"] = config["password"]
-        forbidden.append(config["password"])
+        require(config["password"] == "123", "Forced local setup must retain the fixed admin password")
         require((state.parent / "console-accounts.db").is_file()
                 and not Path(env["ORIGENCE_UI_ACCOUNTS_DB"]).exists(),
                 "Fresh deployment must use its managed console account database")
@@ -383,7 +383,7 @@ def smoke(binary, claude, codex, root, browser):
                 replacement["whoami"]["detail"]["workspace_id"] == other["workspace_id"],
                 "Rebinding the installer must preserve the original data directory")
         config = json.loads(state.read_text(encoding="utf-8"))["deploy"]["config"]
-        forbidden.append(config["password"])
+        require(config["password"] == "123", "Local workspace rebinding must retain the fixed admin password")
         sanitized(replacement, forbidden)
         new_env = dict(env, OC_SERVER_URL=endpoint, OC_API_KEY=config["token"])
         if WINDOWS:

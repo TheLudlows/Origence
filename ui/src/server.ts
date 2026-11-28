@@ -7,10 +7,11 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { loadConfiguredConsoleAccounts, type ConsoleAccount } from "./console-accounts.js";
-import { checkedConsoleIdentity, consoleSessionPath, ConsoleSessions } from "./console-session.js";
+import { checkedConsoleIdentity, consoleSessionPath, ConsoleSessions, loopbackHosts } from "./console-session.js";
 import { HttpError } from "./http-error.js";
 
 const MAX_BODY = 10 * 1024 * 1024;
+const loopbackAddresses = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const uuid = "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
 const deploymentWorkspacePath = new RegExp(`^/admin/deployment/workspaces/${uuid}$`);
 const deploymentKeys = new RegExp(`^/admin/deployment/workspaces/${uuid}/keys$`);
@@ -102,6 +103,7 @@ export function createUiServer(options: ServerOptions) {
   const publicOrigin = options.publicOrigin
     ? new URL(options.publicOrigin).origin
     : undefined;
+  const localAdmin = !publicOrigin && upstream.protocol === "http:" && loopbackHosts.has(upstream.hostname);
   const sessions = new ConsoleSessions(options.accounts ?? [], async (authorization, signal) => {
     const request = { headers: { authorization }, redirect: "manual" as const, signal };
     const [identity, access] = await Promise.all([
@@ -118,8 +120,12 @@ export function createUiServer(options: ServerOptions) {
     if ([401, 403, 404].includes(response.status)) return false;
     if (!response.ok) throw new HttpError(502, "暂时无法核验管理员权限");
     return (await response.json())?.role === "deployment_admin";
+  }, (req) => {
+    const address = server.address();
+    return localAdmin && address !== null && typeof address === "object" && loopbackAddresses.has(address.address) &&
+      loopbackAddresses.has(req.socket.remoteAddress ?? "");
   });
-  return createServer(async (req, res) => {
+  const server = createServer(async (req, res) => {
     try {
       const host = req.headers.host ?? "";
       const localOrigin = `http://${host}`;
@@ -127,10 +133,7 @@ export function createUiServer(options: ServerOptions) {
       const expectedHost = new URL(origin).host;
       if (
         host !== expectedHost ||
-        (!publicOrigin &&
-          !["localhost", "127.0.0.1", "[::1]"].includes(
-            new URL(origin).hostname,
-          ))
+        (!publicOrigin && !loopbackHosts.has(new URL(origin).hostname))
       ) {
         throw new HttpError(403, "Host 不被允许");
       }
@@ -238,6 +241,7 @@ export function createUiServer(options: ServerOptions) {
         );
     }
   });
+  return server;
 }
 
 if (

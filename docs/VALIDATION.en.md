@@ -4,6 +4,14 @@
 
 The latest local verification was 2026-11-28. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
 
+## 2026-11-28 · Fixed local administrator password
+
+Verified changes based on main `2602893` on Windows with Rust 1.98.0 MSVC and Node.js 24.15.0.
+
+- `npm --prefix ui test` passed 34 tests. The loopback console accepts the fixed password. A wildcard listener, a configured public origin, and a remote upstream each reject it. Ordinary accounts still require at least 15 characters.
+- Isolated Windows `origence-deploy` installations accepted the fixed password on the first install, repeat install, and forced reinstall. The installer removed the temporary services after verification.
+- `cargo fmt --all -- --check`, `cargo clippy --locked --offline --all-targets -j 4 -- -D warnings`, and `git diff --check` passed. This run covered Windows deployment and sign-in. Full Agent installation acceptance was outside its scope.
+
 ## 2026-11-28 · Administrator Run overview and traces
 
 Verified local changes based on main `877c515` on Windows with Rust 1.98.0 MSVC and Node.js 24.15.0.

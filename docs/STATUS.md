@@ -49,6 +49,8 @@ SQLite 仍保存不可变经验候选，以及 Run 精确回放所需的普通�
 
 `origence` 公开 `serve`。首次启动登记部署管理员。管理员通过控制台或 HTTP 创建工作空间。`origence-deploy` 管理本地 API 和控制台，`origence-setup` 使用已有工作区 Key 接入 Agent。两者独立卸载并保留数据。[安装说明](INSTALLER.md)
 
+本机 HTTP API 的回环管理员控制台使用固定密码，远程 API 的安装生成随机密码。[管理员登录](INSTALLER.md#本地部署-api-和控制台)
+
 ## Streamable HTTP MCP
 
 Claude Code 和 Codex 插件通过 Origence 服务端的 `/mcp` 检索和调用工具。检索无需安装本地 Origence。服务端按请求校验凭据和工作区权限，未指定工作区时使用凭据的默认工作区。

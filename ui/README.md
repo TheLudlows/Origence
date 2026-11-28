@@ -40,6 +40,8 @@ npm start
 
 构建后在 `ui` 目录设置第一个账号的密码和工作区授权。`set-password` 会按需创建私有账号库。密码从标准输入读取，至少 15 个字符。
 
+手动启动本机回环控制台时，可运行 `node scripts/console-accounts.mjs set-local-admin-password`，把 `admin` 设为 `123`。该密码仅用于连接本机 HTTP API 的回环监听。
+
 ```bash
 read -rsp 'Password: ' console_password
 printf '%s\n' "$console_password" | node scripts/console-accounts.mjs set-password alice

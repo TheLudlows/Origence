@@ -38,6 +38,8 @@ The account database is `.data/console-accounts.db` at the repository root. `ORI
 
 After building, run these commands from `ui` to set the first account's password and grant workspace access. `set-password` creates the private account database if needed. It reads the password from standard input. Use at least 15 characters.
 
+For a manually started loopback console, run `node scripts/console-accounts.mjs set-local-admin-password` to set `admin` to `123`. This password works on a loopback listener connected to a local HTTP API.
+
 ```bash
 read -rsp 'Password: ' console_password
 printf '%s\n' "$console_password" | node scripts/console-accounts.mjs set-password alice
