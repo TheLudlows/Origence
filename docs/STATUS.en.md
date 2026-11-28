@@ -2,7 +2,7 @@
 
 **English** · [简体中文](STATUS.md)
 
-Updated 2026-11-27. The local implementation is based on main `a542ff0`. Origence is the unified data foundation for AI agents, covering memory, knowledge, Skills, and Trace. See the [product roadmap](ROADMAP.en.md) and [architecture plan](design/agent-data-foundation.en.md) for first-release goals.
+Updated 2026-11-28. The local implementation is based on main `1a71dc7`. Origence is the unified data foundation for AI agents, covering memory, knowledge, Skills, and Trace. See the [product roadmap](ROADMAP.en.md) and [architecture plan](design/agent-data-foundation.en.md) for first-release goals.
 
 AML evaluation-protocol HTTP endpoints and startup switches have been removed. Message batches remain available via the [common Rust library APIs](API.en.md#message-batch-rust-library-apis).
 
@@ -63,7 +63,7 @@ process. See the [Agent connections API](API.en.md#agent-connections).
 
 Codex uses `turn_id` to track turns, and Claude Code uses `prompt_id` for individual prompt contexts. Both client plugins install retrieval MCP and a default Run hook. The hook follows the MCP workspace selection and uses a credential that can write. It reports metadata through the same bounded private queue and Run API. MCP shares a Run only when the caller explicitly supplies the same Run identity. See [client integration](CLIENTS.en.md#verify-the-default-run-hook) for setup and coverage. The native Windows runner passed installation, workspace selection, pinned retrieval, and the default hook with synthetic data. See [VALIDATION](VALIDATION.en.md). The formal freeze is blocked on tasks, model authorization, and independent roles.
 
-With a writable key, `origence-setup` [automatically archives sessions for the current project](CLIENTS.en.md#automatic-session-archiving-by-project) by default and offers an explicit all-directory mode.
+A fresh `origence-setup` with a writable key [automatically archives new turns from all directories](CLIENTS.en.md#automatic-session-archiving) by default. Setup can limit archiving to one project or pause it.
 
 Applications driving either client can use [managed Run reporting](MANAGED-RUNS.en.md)
 for Codex App Server command metadata and Claude Agent SDK cancellation.

@@ -22,8 +22,8 @@ const usage = `Usage: origence-setup install [--agent claude|codex|both] [--endp
 --agent CLIENT           Install Claude Code (default), Codex, or both
 --from-env               Read OC_SERVER_URL and OC_API_KEY
 --force                  Update settings for all installed agents
---turn-sync-project DIR    Archive private turns for this project (defaults to the current project)
---turn-sync-all-projects   Archive new private turns from all directories
+--turn-sync-project DIR    Archive private turns for this project
+--turn-sync-all-projects   Archive new private turns from all directories (default for new setups)
 --no-turn-sync           Pause private turn archiving
 --claude PATH            Claude Code executable, if it is outside PATH
 --codex PATH             Codex executable, if it is outside PATH
@@ -113,7 +113,7 @@ async function install(state, args) {
   const archiveOptions = [projectOption !== undefined, args["turn-sync-all-projects"], args["no-turn-sync"]];
   check(archiveOptions.filter(Boolean).length <= 1 && projectOption !== "",
     "Choose one of --turn-sync-project DIR, --turn-sync-all-projects, or --no-turn-sync.");
-  const previousScope = old?.turnSyncProject ?? process.env.OC_TURN_SYNC_PROJECT ?? process.cwd();
+  const previousScope = old?.turnSyncProject ?? process.env.OC_TURN_SYNC_PROJECT ?? "*";
   const archiveScope = args["no-turn-sync"] ? "" : args["turn-sync-all-projects"] ? "*" : projectOption ?? previousScope;
   const allProjects = projectOption === undefined && archiveScope === "*";
   const interactive = process.stdin.isTTY && !args["from-env"];

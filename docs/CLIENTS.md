@@ -4,7 +4,7 @@
 
 Claude Code 和 Codex 通过 Origence 服务端的 Streamable HTTP MCP 检索。可直接注册端点，或安装带自动 Run Hook 的插件。
 
-用 [`origence-setup`](INSTALLER.md#接入-agent) 配置 Claude Code 或 Codex 的插件和 Run Hook，并按项目自动归档会话。部署本地 API 和控制台使用 `origence-deploy`。
+用 [`origence-setup`](INSTALLER.md#接入-agent) 配置 Claude Code 或 Codex 的插件、Run Hook 和会话自动归档。部署本地 API 和控制台使用 `origence-deploy`。
 
 ## 直连 HTTP MCP
 
@@ -107,14 +107,14 @@ codex mcp add origence --url "$env:OC_SERVER_URL/mcp" --bearer-token-env-var OC_
 最后重新启动并在 Codex 的 `/hooks` 审查新入口。两端共用 Node.js 代码，各自使用客户端提供的私有数据目录。
 队列继续使用原 v1 JSON 文件和事件 ID。升级期间请让旧会话退出，因为新旧版本使用不同的进程锁。
 
-### 按项目自动归档会话
+### 自动归档会话
 
-`origence-setup install` 使用可写 Key 时，默认将 `OC_TURN_SYNC_PROJECT` 设为安装时所在项目的根目录。
-手工安装插件时，在客户端的启动环境将它设为项目根目录的绝对路径。提供可写的 `OC_API_KEY`，并沿用 MCP 的
-`OC_SERVER_URL` 和 `OC_WORKSPACE_ID`。Git 项目可从仓库子目录启动。此开关独立于 `OC_PLUGIN_RUN_HOOK`。
+使用可写 Key 首次接入时，`origence-setup install` 默认归档任意目录的新问答，包括用户主目录，并显示接收问答的工作区名称。
+重新安装时沿用保存的归档范围。可用 `--turn-sync-project <目录>` 限定到一个项目，或用 `--turn-sync-all-projects` 切换到不限目录。
 
-用 `origence-setup install --turn-sync-all-projects` 可归档任意目录的新问答，包括用户主目录。
-安装器显示接收问答的工作区名称。手工配置使用插件 0.4.1 或以上版本，并将 `OC_TURN_SYNC_PROJECT` 设为 `*`。
+手工配置时，在客户端的启动环境将 `OC_TURN_SYNC_PROJECT` 设为 `*`（插件需为 0.4.1 或以上版本）或项目根目录的绝对路径。
+提供可写的 `OC_API_KEY`，并沿用 MCP 的 `OC_SERVER_URL` 和 `OC_WORKSPACE_ID`。
+按项目归档时支持从 Git 仓库的子目录启动。此开关独立于 `OC_PLUGIN_RUN_HOOK`。
 不限目录模式使用客户端提供的私有插件数据目录，可在用户主目录内存放队列，并拒绝在 Git 工作树中存放队列。
 
 插件在本地过滤 `<private>…</private>`、当前 Origence 凭据和常见凭据，只暂存启用后能配对的主会话问答。

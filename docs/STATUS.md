@@ -2,7 +2,7 @@
 
 **简体中文** · [English](STATUS.en.md)
 
-更新于 2026-11-27，本地实现基于 main `a542ff0`。
+更新于 2026-11-28，本地实现基于 main `1a71dc7`。
 Origence 是面向智能体的统一数据底座，涵盖记忆、知识、Skill 和 Trace。首版目标见[产品路线图](ROADMAP.md)与[架构规划](design/agent-data-foundation.md)。
 
 AML 评测协议的 HTTP 入口与启动开关已移除。消息批次通过[通用 Rust 库接口](API.md#消息批次-rust-库接口)继续提供。
@@ -66,7 +66,7 @@ Codex 用 `turn_id` 记录轮次，Claude Code 用 `prompt_id` 记录单个提�
 并通过有界私有队列和 Run API 上报元数据。MCP 仅在调用方显式传递同一 Run 标识时合用。
 接入与事件边界见[客户端接入](CLIENTS.md#验证默认-run-hook)。原生 Windows runner 已通过合成数据的安装、跨工作区检索、
 历史版本读取和默认 Hook，见 [VALIDATION](VALIDATION.md)。正式冻结因题集、模型授权和独立角色缺失而阻塞。
-`origence-setup` 使用可写 Key 时默认[自动归档当前项目的会话](CLIENTS.md#按项目自动归档会话)，也可显式开启不限目录归档。
+`origence-setup` 使用可写 Key 首次接入时，默认[自动归档任意目录的新问答](CLIENTS.md#自动归档会话)。可限定到一个项目或暂停归档。
 
 应用直接驱动的任务还可使用[受管 Run 上报](MANAGED-RUNS.md)。Codex App Server 提供命令状态及可用的退出码和耗时，Claude Agent SDK 提供取消回执及对应轮次的结果。
 

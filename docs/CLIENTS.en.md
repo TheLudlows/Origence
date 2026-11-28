@@ -4,7 +4,7 @@
 
 Claude Code and Codex use Origence's Streamable HTTP MCP endpoint for retrieval. Register it directly or install the plugin with an automatic Run hook.
 
-Use [`origence-setup`](INSTALLER.en.md#connect-an-agent) to configure the Claude Code or Codex plugin, Run hook, and automatic session archiving by project. Use `origence-deploy` to run the API and console locally.
+Use [`origence-setup`](INSTALLER.en.md#connect-an-agent) to configure the Claude Code or Codex plugin, Run hook, and automatic session archiving. Use `origence-deploy` to run the API and console locally.
 
 ## Direct HTTP MCP
 
@@ -114,15 +114,14 @@ then restart and review the new definition in Codex `/hooks`. Both clients share
 use their own private plugin data directories. The original v1 JSON spool and event IDs carry forward.
 The old and new versions use different process locks, so finish old sessions before upgrading.
 
-### Automatic session archiving by project
+### Automatic session archiving
 
-`origence-setup install` sets `OC_TURN_SYNC_PROJECT` to the current project root by default with a writable key. For a
-manual plugin installation, set it to the absolute project root in the client's launch environment.
+With a writable key, a fresh `origence-setup install` archives new turns from any directory by default, including your home directory, and shows the destination workspace name.
+Setup reruns reuse the saved scope. Use `--turn-sync-project <directory>` to limit archiving to one project or `--turn-sync-all-projects` to switch to all directories.
+
+For manual setup, set `OC_TURN_SYNC_PROJECT` in the client's launch environment to `*` (plugin 0.4.1 or later) or the absolute project root.
 Use a writable `OC_API_KEY` and reuse the MCP settings for `OC_SERVER_URL` and `OC_WORKSPACE_ID`.
-Git subdirectories are supported. This setting is independent of `OC_PLUGIN_RUN_HOOK`.
-
-Use `origence-setup install --turn-sync-all-projects` to archive new turns from any directory, including your home directory.
-Setup shows the destination workspace name. For manual setup with plugin 0.4.1 or later, set `OC_TURN_SYNC_PROJECT` to `*`.
+Project-scoped archiving supports Git subdirectories. This setting is independent of `OC_PLUGIN_RUN_HOOK`.
 All-directory mode uses the client's private plugin data directory. The queue can live under the home directory and is rejected inside Git working trees.
 
 The plugin removes private spans, the current Origence credential, and common credential forms locally.

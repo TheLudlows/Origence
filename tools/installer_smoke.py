@@ -318,8 +318,13 @@ def smoke(binary, claude, codex, root, browser):
         require("claude-code" in claude_only and "codex" not in claude_only,
                 "Selecting Claude must leave Codex untouched")
         require(claude_only["installation"]["detail"]["private_turn_sync"] is True,
-                "Setup with a writable Key must enable project archiving")
+                "Setup with a writable Key must enable private turn archiving")
+        destination = {"scope": "all-projects", "workspace_name": "Installer synthetic",
+                       "workspace_id": credentials["workspace_id"]}
         split = json.loads(state.read_text(encoding="utf-8"))
+        require(claude_only.get("turn-sync", {}).get("detail") == destination
+                and split["agent"]["config"]["turnSyncProject"] == "*",
+                "Fresh setup must default to all directories and name the destination workspace")
         if WINDOWS:
             sanitized(split["agent"], forbidden)
         legacy = {"version": 1, **split["deploy"],
@@ -379,9 +384,7 @@ def smoke(binary, claude, codex, root, browser):
 
         all_projects = installer(env_key, ["install", "--from-env", *setup_args, "--turn-sync-all-projects"],
                                  forbidden, entry=setup_cmd, cwd=root)
-        target = all_projects["turn-sync"]["detail"]
-        require(target == {"scope": "all-projects", "workspace_name": "Installer synthetic",
-                           "workspace_id": credentials["workspace_id"]}
+        require(all_projects["turn-sync"]["detail"] == destination
                 and json.loads(state.read_text(encoding="utf-8"))["agent"]["config"]["turnSyncProject"] == "*",
                 "All-directory setup must report the destination workspace and save the new mode")
         if WINDOWS:

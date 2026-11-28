@@ -7,6 +7,13 @@
 最新本地检查见首节；后续历史结果只适用于各自注明的提交，不代表本次 CI 状态。
 当前能力和后续工作见 [STATUS](STATUS.md)，本文只登记证据与限制。
 
+## 2026-11-28 · Agent 默认不限目录归档
+
+基于 main `1a71dc7`，在 Windows 上使用 Rust 1.98.0 MSVC、Node.js 24.15.0 和 Python 3.13.11 验证。
+
+- 7 次隔离安装器运行通过。通过合成 Origence API、Claude Code 桩和临时文件模拟的 Windows 用户环境，验证无参数首次安装报告目标工作区且保存不限目录，显式指定项目和暂停可覆盖默认值，重跑沿用保存的范围，首次运行接受已有的 `OC_TURN_SYNC_PROJECT`，显式不限目录可恢复归档。
+- `node --disable-warning=ExperimentalWarning --test tools/managed-run/managed-run.test.mjs tools/plugin-hook.test.mjs` 通过 16 项。`cargo test --locked --offline -j 3 --test local turn_sync::` 通过 1 项。`cargo fmt --all -- --check`、`cargo clippy --locked --offline --all-targets -j 4 -- -D warnings`、`node --check tools/install.mjs`、`python -m py_compile tools/installer_smoke.py` 和 `git diff --check` 通过。本轮未运行完整原生安装验收或 Linux 验收。
+
 ## 2026-11-28 · Agent 不限目录归档
 
 基于 `a02a62e` 的改动，在 Windows 上使用 Rust 1.98.0 MSVC、Node.js 24.15.0、Claude Code 2.1.332 和 Python 3.13.11 验证。
