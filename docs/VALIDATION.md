@@ -2776,3 +2776,9 @@ HTTP 回归验证待执行作业自动完成，并可用新凭据重试此前取
 - UI 类型检查、33 项 UI 测试、15 项 Node 工具测试、3 项 Python 测试及 Chromium 工作区轮换和原文核验通过。HTTP MCP 与内嵌及独立 AnySeek 的归档恢复均通过。
 
 现有归档支持读取和追加，旧删除接口已移除。Windows 与真实客户端未在本地执行。
+
+## 2026-11-28 — 修复安装器保存归档项目
+
+基于 main `877c515cb94e2c4f3e447d1764d63c5472ed886c`，实现 `ce184192c9e2e92bf17036bf35058a9d0bfe6b10`。PR #195 的 Windows 插件工作流中，Codex 与 Claude Code 插件通过，安装器在写入状态时因 `turnSync` 未定义而失败。
+
+Linux 隔离目录中用合成 HTTP MCP 和客户端夹具执行安装器。默认项目、显式项目路径、暂停归档和卸载通过。核对持久化项目和安装回执一致。`node --check tools/install.mjs`、15 项 Node 工具测试和差异检查通过。修复后的 Windows 原生安装器待复验。

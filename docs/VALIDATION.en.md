@@ -2309,3 +2309,9 @@ Main base `dc17b783e3afb9ee3a52577d20b29aad57254b32`, tested implementation
 - UI type checks, 33 UI tests, 15 Node tool tests, 3 Python tests, and Chromium workspace rotation and source verification passed. HTTP MCP and archive recovery with embedded and standalone AnySeek passed.
 
 Archived turns support append and read. The obsolete archive deletion endpoints were removed. Windows and vendor clients were not run locally.
+
+## 2026-11-28 — Installer archive project state fix
+
+Main base `877c515cb94e2c4f3e447d1764d63c5472ed886c`, implementation `ce184192c9e2e92bf17036bf35058a9d0bfe6b10`. Codex and Claude Code plugin checks passed in PR #195's Windows plugin workflow. The installer failed while saving state because `turnSync` was undefined.
+
+The Linux installer ran in a disposable directory against synthetic HTTP MCP and client fixtures. The default project, an explicit project path, archive pause, and uninstall passed. The persisted project matched the installation receipt. `node --check tools/install.mjs`, all 15 Node tool tests, and the diff check passed. Native Windows verification of the fix is pending.
