@@ -162,6 +162,10 @@ test("only administrator sessions can list or rotate the selected workspace key"
       assert.equal(req.headers.authorization, `Bearer ${workspaceKey}`);
       return res.end(JSON.stringify({ id: adminId, workspace_id: adminWorkspace, role: "workspace" }));
     }
+    if (req.url === "/v1/workspaces") {
+      assert.equal(req.headers.authorization, `Bearer ${workspaceKey}`);
+      return res.end(JSON.stringify({ workspaces: [{ workspace_id: adminWorkspace, name: "Alpha", role: "workspace", is_default: true }] }));
+    }
     if (req.url === "/admin/deployment/me")
       return res.end(JSON.stringify({ role: "deployment_admin" }));
     calls.push([req.url, req.method, req.headers.authorization, req.headers["x-origence-workspace"], req.headers.cookie]);
@@ -185,10 +189,13 @@ test("only administrator sessions can list or rotate the selected workspace key"
   const { headers, session } = await signIn({ workspace_key: workspaceKey });
   assert.deepEqual(session.workspaces.map(({ workspace_id }) => workspace_id), [adminWorkspace]);
   const workspacePath = `/admin/deployment/workspaces/${readerWorkspace}`;
+  const overviewPath = workspacePath + "/runs/overview?window=7d";
   const keys = ui + "/api" + workspacePath + "/keys";
   assert.equal((await fetch(keys, { headers })).status, 403);
   assert.equal((await fetch(keys + "/rotate", { method: "POST", headers: { ...headers, Origin: ui } })).status, 403);
   const operator = await signIn({ username: "operator", password });
+  assert.equal((await fetch(ui + "/api" + overviewPath, { headers })).status, 403);
+  assert.equal((await fetch(ui + "/api" + overviewPath, { headers: operator.headers })).status, 200);
   assert.equal((await fetch(keys, { headers: { Authorization: "Bearer deployment-secret" } })).status, 401);
   const list = await fetch(keys + "?limit=1", { headers: operator.headers });
   assert.equal(list.status, 200);
@@ -207,6 +214,7 @@ test("only administrator sessions can list or rotate the selected workspace key"
   assert.equal((await fetch(agents, { headers: { Authorization: `Bearer ${workspaceKey}` } })).status, 401);
   assert.equal((await fetch(agents, { method: "POST", headers })).status, 404);
   assert.deepEqual(calls, [
+    [overviewPath, "GET", "Bearer deployment-secret", undefined, undefined],
     [workspacePath + "/keys?limit=1", "GET", "Bearer deployment-secret", undefined, undefined],
     [workspacePath + "/keys/rotate", "POST", "Bearer deployment-secret", undefined, undefined],
     ["/admin/agents", "GET", `Bearer ${workspaceKey}`, adminWorkspace, undefined],

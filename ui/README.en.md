@@ -25,6 +25,9 @@ After starting the API, create a workspace from the deployment console. Use the 
 
 Sign in with the `deployment-admin.key` created in the data directory on first startup. A local console installed with `origence-deploy install` also accepts its managed administrator account. The deployment administrator can create workspaces, manage credentials, and inspect archives and Runs.
 
+Choose a workspace and a page from the sidebar. When there is a single workspace, sign-in opens its Sessions page. The sidebar shows the workspace name and provides access to Run Overview, Traces, Memory, Knowledge, Skill Review, and API Key.
+To create a workspace, select **+ 新建** next to the workspace list heading. Global Knowledge Review is in the upper-right toolbar.
+
 ### Global knowledge
 
 Open an exact knowledge version in your workspace and select the submission action. The deployment administrator reviews the submitted text and can approve, reject, or withdraw a release. Approved releases appear in Global Knowledge, search, and context. To share an updated document, submit its new version for review.

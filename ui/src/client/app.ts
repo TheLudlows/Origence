@@ -5,6 +5,7 @@ import { assetDetail, assetsPage } from "./assets.js";
 import { deploymentConsole } from "./deployment.js";
 import { globalKnowledgePage } from "./global-knowledge.js";
 import {
+  brand,
   button,
   el,
   empty,
@@ -14,8 +15,8 @@ import {
   input,
   message,
   panel,
-  short,
   submit,
+  themeToggle,
   type ViewContext,
 } from "./components.js";
 import { contextPage } from "./context.js";
@@ -37,12 +38,6 @@ const sessionPath = "/console/session";
 let session: ConsoleSession | null = null;
 let user: ConsoleWorkspace | undefined;
 let route = new AbortController();
-
-function brand() {
-  const mark = el("span", "brand-mark");
-  mark.setAttribute("aria-hidden", "true");
-  return el("div", "brand", mark, "Origence");
-}
 
 function focusRoute(target: HTMLElement) {
   target.tabIndex = -1;
@@ -91,7 +86,7 @@ function showSession(result: ConsoleSessionResponse) {
     route.abort();
     route = new AbortController();
     api.setWorkspace(undefined, session.binding);
-    deploymentConsole(mount, route.signal, logout);
+    deploymentConsole(mount, session.account, route.signal, logout);
     return;
   }
   const workspace = session.workspaces[0];
@@ -211,19 +206,6 @@ async function render() {
     if (key === page) link.setAttribute("aria-current", "page");
     nav.append(link);
   }
-  const theme = button(
-    "",
-    () => {
-      const dark =
-        getComputedStyle(document.documentElement).colorScheme === "dark" ||
-        (!document.documentElement.dataset.theme &&
-          matchMedia("(prefers-color-scheme: dark)").matches);
-      document.documentElement.dataset.theme = dark ? "light" : "dark";
-    },
-    "icon-button",
-  );
-  theme.append(el("span", "theme-icon"));
-  theme.setAttribute("aria-label", "切换明暗主题");
   const workspaceHeading = el("h2", "", "工作区");
   workspaceHeading.id = "workspace-list-title";
   const workspaceList = el("ul", "workspace-list");
@@ -268,11 +250,11 @@ async function render() {
           el(
             "div",
             "breadcrumb",
-            el("span", "breadcrumb-workspace", user.name === user.workspace_id ? short(user.workspace_id) : user.name),
+            el("span", "breadcrumb-workspace", user.name),
             el("span", "breadcrumb-separator"),
             el("strong", "", title),
           ),
-          theme,
+          themeToggle(),
         ),
         content,
       ),

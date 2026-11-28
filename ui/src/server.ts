@@ -16,7 +16,7 @@ const deploymentWorkspacePath = new RegExp(`^/admin/deployment/workspaces/${uuid
 const deploymentKeys = new RegExp(`^/admin/deployment/workspaces/${uuid}/keys$`);
 const deploymentRotate = new RegExp(`^/admin/deployment/workspaces/${uuid}/keys/rotate$`);
 const agentPath = "/admin/agents";
-const deploymentPath = new RegExp(`^/admin/deployment/workspaces(?:/${uuid}/(?:sessions(?:/${uuid}/turns)?|runs(?:/${uuid})?|assets|skill-reviews(?:/${uuid})?))?$`);
+const deploymentPath = new RegExp(`^/admin/deployment/workspaces(?:/${uuid}/(?:sessions(?:/${uuid}/turns)?|runs(?:/(?:overview|${uuid}))?|assets|skill-reviews(?:/${uuid})?))?$`);
 const deploymentContentPost = new RegExp(`^/admin/deployment/workspaces/${uuid}/(?:knowledge|files|memories/(?:identified|semantic)|assets/${uuid}/restore|jobs/${uuid}/(?:retry|cancel)|skill-reviews/${uuid}/(?:decision|publish))$`);
 const deploymentContentItem = new RegExp(`^/admin/deployment/workspaces/${uuid}/(?:assets|events)/${uuid}$`);
 const deploymentJob = new RegExp(`^/admin/deployment/workspaces/${uuid}/jobs/${uuid}$`);
@@ -103,14 +103,14 @@ export function createUiServer(options: ServerOptions) {
     ? new URL(options.publicOrigin).origin
     : undefined;
   const sessions = new ConsoleSessions(options.accounts ?? [], async (authorization, signal) => {
-    const response = await fetch(new URL("/v1/whoami", upstream), {
-      headers: { authorization },
-      redirect: "manual",
-      signal,
-    });
-    if (response.status === 401 || response.status === 403) return null;
-    if (!response.ok) throw new HttpError(502, "暂时无法核验工作区权限");
-    return checkedConsoleIdentity(await response.json());
+    const request = { headers: { authorization }, redirect: "manual" as const, signal };
+    const [identity, access] = await Promise.all([
+      fetch(new URL("/v1/whoami", upstream), request),
+      fetch(new URL("/v1/workspaces", upstream), request),
+    ]);
+    if ([identity, access].some(({ status }) => status === 401 || status === 403)) return null;
+    if (!identity.ok || !access.ok) throw new HttpError(502, "暂时无法核验工作区权限");
+    return checkedConsoleIdentity(await identity.json(), await access.json());
   }, async (authorization, signal) => {
     const response = await fetch(new URL("/admin/deployment/me", upstream), {
       headers: { authorization }, redirect: "manual", signal,

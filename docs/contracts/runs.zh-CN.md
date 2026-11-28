@@ -41,7 +41,7 @@ Origence 对已配置 embedding 端点的请求可产生一条 `retrieval.contex
 
 ## Run 创建总览
 
-`GET /v1/runs` 和 `GET /v1/runs/overview?window=24h|7d` 按所选工作区的有效角色授权。管理员可列出并统计工作区全部 Run，其他角色查看自己的 Run。列表显示 Run ID、所属逻辑 Key、创建时间和最新的上报结果。缺少结果或上报未知时显示未知。列表仅包含所属 Key 自己的摘要；管理员可打开任一 Run 的详情读取摘要和事件。每条持久 Run 记录只计一次，轮换保持逻辑所有者。空范围返回零值，无需创建会话。
+工作区 Key 通过 `GET /v1/runs` 和 `GET /v1/runs/overview?window=24h|7d` 列出并统计所属逻辑 Key 的 Run。部署管理员通过 `/admin/deployment/workspaces/{id}/runs` 及其 `overview` 子路径查看所选工作区的全部 Run。列表显示 Run ID、所属逻辑 Key、创建时间和最新的上报结果。缺少结果或上报未知时显示未知。列表仅包含所属 Key 自己的摘要。部署管理员可打开 Run 详情读取摘要和事件。每条持久 Run 记录只计一次，轮换保持逻辑所有者。空范围返回零值，无需创建会话。
 
 滚动窗口结束时刻取一次服务时钟。区间为 UTC Unix 毫秒 `[end_ms - duration_ms, end_ms)`。各桶从窗口起点起连续左闭右开，`24h` 每桶一小时，`7d` 每桶 24 小时。它们以精确请求截止时刻为锚点，可跨整点或 UTC 午夜。服务在同一已授权 SQLite 读快照中计算全部桶，包括空桶，并以 `created_runs` 返回总和。
 

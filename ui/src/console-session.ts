@@ -6,7 +6,7 @@ import {
   workspaceIdPattern,
   type ConsoleAccount,
 } from "./console-accounts.js";
-import type { ConsoleSessionResponse, User } from "./client/types.js";
+import type { ConsoleSessionResponse, ConsoleWorkspace } from "./client/types.js";
 import { HttpError } from "./http-error.js";
 
 export const consoleSessionPath = "/api/console/session";
@@ -80,7 +80,7 @@ export class ConsoleSessions {
 
   constructor(
     accounts: readonly ConsoleAccount[],
-    private readonly identify: (authorization: string, signal: AbortSignal) => Promise<User | null>,
+    private readonly identify: (authorization: string, signal: AbortSignal) => Promise<ConsoleWorkspace | null>,
     private readonly identifyDeployment: (authorization: string, signal: AbortSignal) => Promise<boolean>,
   ) {
     this.accounts = new Map(accounts.map((account) => [account.username, account]));
@@ -176,13 +176,13 @@ export class ConsoleSessions {
     return this.response(session, identity);
   }
 
-  private response(session: Session, user: User | null): ConsoleSessionResponse {
+  private response(session: Session, workspace: ConsoleWorkspace | null): ConsoleSessionResponse {
     return {
       mode: session.kind,
       session: {
         account: session.account,
         binding: session.binding,
-        workspaces: user ? [{ ...user, name: user.workspace_id }] : [],
+        workspaces: workspace ? [workspace] : [],
       },
     };
   }
@@ -247,7 +247,7 @@ export class ConsoleSessions {
   }
 }
 
-export function checkedConsoleIdentity(value: unknown): User {
+export function checkedConsoleIdentity(value: unknown, access: unknown): ConsoleWorkspace {
   if (!value || typeof value !== "object")
     throw new HttpError(502, "无法读取工作区身份");
   const { id, workspace_id, role } = value as Record<string, unknown>;
@@ -257,9 +257,17 @@ export function checkedConsoleIdentity(value: unknown): User {
     typeof role !== "string"
   )
     throw new HttpError(502, "无法读取工作区身份");
+  const workspaceId = workspace_id.toLowerCase();
+  const workspaces = (access as { workspaces?: unknown } | null)?.workspaces;
+  const workspace = Array.isArray(workspaces)
+    ? workspaces.find((entry: { workspace_id?: unknown } | null) => entry?.workspace_id === workspaceId)
+    : undefined;
+  if (typeof workspace?.name !== "string" || !workspace.name.trim())
+    throw new HttpError(502, "无法读取工作区名称");
   return {
     id,
-    workspace_id: workspace_id.toLowerCase(),
+    workspace_id: workspaceId,
     role,
+    name: workspace.name,
   };
 }

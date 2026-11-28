@@ -473,6 +473,47 @@ async fn catalog_pages_preserve_visibility_ownership_and_rotation() {
         .await
         .unwrap();
     assert_eq!(admin_list, next);
+    let library_overview = s.run_creation_overview(&reader, "24h").await.unwrap();
+    assert_eq!(library_overview["created_runs"], 2);
+    for (workspace, expected) in [(scope.workspace_id, 2), (separate.workspace_id, 0)] {
+        let response = http
+            .get(format!(
+                "{base}/admin/deployment/workspaces/{workspace}/runs/overview?window=7d"
+            ))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        let value: Value = response.json().await.unwrap();
+        assert_eq!(value["scope"], "workspace");
+        assert_eq!(value["created_runs"], expected);
+        assert_eq!(value["series"].as_array().unwrap().len(), 7);
+    }
+    let overview_url = format!(
+        "{base}/admin/deployment/workspaces/{}/runs/overview",
+        scope.workspace_id
+    );
+    assert_eq!(
+        http.get(&overview_url)
+            .bearer_auth(&rotated.token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(
+        http.get(format!("{overview_url}?window=30d"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        422
+    );
     let admin_trace: Value = http
         .get(format!(
             "{base}/admin/deployment/workspaces/{}/runs/{other_run}?limit=1",

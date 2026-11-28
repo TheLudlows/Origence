@@ -86,7 +86,9 @@ test("default console account login needs no database path or initialization com
 
 test("a workspace Key signs in without an account and stays scoped after reload", async (t) => {
   const key = "oc_" + "a".repeat(64);
+  const name = "研发工作区";
   let active = true;
+  let listedWorkspace = a;
   const seen = [];
   const upstream = await listen(createServer((req, res) => {
     seen.push(req.url);
@@ -98,6 +100,9 @@ test("a workspace Key signs in without an account and stays scoped after reload"
     if (req.url === "/admin/agents") {
       assert.equal(req.headers["x-origence-workspace"], a);
       return res.end(JSON.stringify({ workspace_id: a, items: [] }));
+    }
+    if (req.url === "/v1/workspaces") {
+      return res.end(JSON.stringify({ workspaces: [{ workspace_id: listedWorkspace, name, role: "workspace", is_default: true }] }));
     }
     res.end(JSON.stringify({ id: b, workspace_id: a, role: "workspace" }));
   }), t);
@@ -113,8 +118,8 @@ test("a workspace Key signs in without an account and stays scoped after reload"
   assert.ok(!payload.includes(key) && !cookie.includes(key));
   const { mode, session } = JSON.parse(payload);
   assert.equal(mode, "workspace");
-  assert.deepEqual(session.workspaces.map((value) => value.workspace_id), [a]);
-  assert.deepEqual(seen, ["/v1/whoami"]);
+  assert.deepEqual(session.workspaces, [{ id: b, workspace_id: a, role: "workspace", name }]);
+  assert.deepEqual(seen.sort(), ["/v1/whoami", "/v1/workspaces"]);
   const request = (path, workspace = a) => fetch(ui + path, {
     headers: { Cookie: cookie, "X-Origence-Session": session.binding, "X-Origence-Workspace": workspace },
   });
@@ -130,6 +135,9 @@ test("a workspace Key signs in without an account and stays scoped after reload"
   })).status, 403);
   assert.equal((await request("/api/v1/assets")).status, 200);
   assert.deepEqual((await (await request(sessionPath)).json()).session, session);
+  listedWorkspace = b;
+  assert.equal((await request(sessionPath)).status, 502);
+  listedWorkspace = a;
   active = false;
   assert.equal((await request("/api/v1/assets")).status, 401);
   assert.equal((await (await request(sessionPath)).json()).session, null);
