@@ -70,6 +70,38 @@ async function uninstall(state) {
   }, "Removed Agent configuration owned by setup and rolled back its managed user environment settings.");
 }
 
+async function confirm(prompt, defaultYes) {
+  for (;;) {
+    const answer = (await ask(prompt)).trim().toLowerCase();
+    if (!answer) return defaultYes;
+    if (answer === "y" || answer === "yes") return true;
+    if (answer === "n" || answer === "no") return false;
+    process.stderr.write("Enter y or n.\n");
+  }
+}
+
+async function workspaceCredential(endpoint, token, interactive) {
+  if (interactive && token) {
+    let existing;
+    if (tokenPattern.test(token)) {
+      try { existing = await identity(endpoint, token); }
+      catch (error) {
+        if (error.status !== 401) throw error;
+        process.stderr.write("The current workspace API key was rejected (HTTP 401).\n");
+      }
+    } else {
+      process.stderr.write("The current workspace API key has an invalid format.\n");
+    }
+    if (existing && await confirm("Reuse the current workspace API key? [Y/n] ", true)) {
+      return { token, who: existing };
+    }
+  }
+  if (interactive) token = (await ask("Workspace API key: ", true)).trim();
+  check(token, "Supply a workspace API key for the existing Origence API.");
+  check(tokenPattern.test(token), "The workspace token is not valid printable credential text.");
+  return { token, who: await identity(endpoint, token) };
+}
+
 async function install(state, args) {
   const target = args.agent ?? "claude";
   check(["claude", "codex", "both"].includes(target), "Choose --agent claude, codex, or both.");
@@ -85,23 +117,34 @@ async function install(state, args) {
   const endpointInput = args.endpoint ?? (args["from-env"] ? process.env.OC_SERVER_URL : old?.endpoint ?? process.env.OC_SERVER_URL)
     ?? (interactive ? (await ask("Origence API endpoint [" + defaultEndpoint + "]: ")).trim() || defaultEndpoint : defaultEndpoint);
   const endpoint = endpointUrl(endpointInput).origin;
+  const allInstalledSelected = installed.every(name => selected.includes(name));
+  const forceAllowed = args.force && allInstalledSelected;
+  const changeMessage = "This endpoint and key are shared by installed Agents. To change them, rerun with --force and select all installed Agents.";
+  check(!old || old.endpoint === endpoint || forceAllowed, changeMessage);
+
   const savedKey = () => windows
     ? windowsSettings({ action: "read", names: ["OC_API_KEY"] }).OC_API_KEY?.value || process.env.OC_API_KEY
     : old?.token ?? process.env.OC_API_KEY;
-  const token = args.token ?? (args["from-env"] ? process.env.OC_API_KEY : savedKey())
-    ?? (interactive ? (await ask("Workspace API key: ", true)).trim() : undefined);
-  check(token, "Supply a workspace API key for the existing Origence API.");
-  check(tokenPattern.test(token), "The workspace token is not valid printable credential text.");
-  const changeAllowed = args.force && installed.every(name => selected.includes(name));
-  const changeMessage = "This endpoint and key are shared by installed Agents. To change them, rerun with --force and select all installed Agents.";
+  const offerKeyChoice = interactive && args.token === undefined;
+  const initialKey = args.token ?? (args["from-env"] ? process.env.OC_API_KEY : savedKey());
+  const { token, who } = await workspaceCredential(endpoint, initialKey, offerKeyChoice);
   const previousFingerprint = state.value.registry?.OC_API_KEY?.fingerprint;
   const keyChanged = windows
-    ? previousFingerprint !== undefined && previousFingerprint !== keyFingerprint(token)
+    ? (previousFingerprint !== undefined && previousFingerprint !== keyFingerprint(token))
+      || (old?.key && old.key !== who.id)
     : old?.token !== token;
-  check(!old || (old.endpoint === endpoint && !keyChanged) || changeAllowed, changeMessage);
-
-  const who = await identity(endpoint, token);
-  check(!windows || !old?.key || old.key === who.id || changeAllowed, changeMessage);
+  if (old && keyChanged) {
+    if (offerKeyChoice) {
+      check(allInstalledSelected,
+        "Claude Code and Codex share one workspace API key. Rerun with --agent both to update both clients.");
+      if (installed.length > 1) {
+        check(await confirm("Claude Code and Codex share this workspace API key. Update both clients? [y/N] ", false),
+          "Workspace API key change canceled.");
+      }
+    } else {
+      check(forceAllowed, changeMessage);
+    }
+  }
   const turnSync = project ? turnSyncProject(project) : "";
   status("whoami", "success", { workspace_id: who.workspace_id, role: who.role });
   const mcp = await connectMcp(endpoint, token, who.workspace_id);
@@ -128,11 +171,11 @@ async function install(state, args) {
   check(executable("node", env.PATH), "Node.js 24 must be on the Agent hook PATH.");
   const vars = { OC_API_KEY: token, OC_SERVER_URL: endpoint, OC_WORKSPACE_ID: who.workspace_id,
     OC_TURN_SYNC_PROJECT: turnSync };
+  for (const name of selected) agents[name].connect(state, clients[name], { ...env, ...vars }, endpoint);
+  writeUserEnvironment(state, vars, dirs);
   state.value.config = { endpoint, ...(windows ? {} : { token }),
     workspace: who.workspace_id, key: who.id, turnSyncProject: turnSync };
   state.save();
-  for (const name of selected) agents[name].connect(state, clients[name], { ...env, ...vars }, endpoint);
-  writeUserEnvironment(state, vars, dirs);
   status("user-environment", "success", "Saved the Agent environment. Restart your terminal and the selected clients.");
   status("installation", "success", { endpoint, workspace_id: who.workspace_id, role: who.role,
     agents: selected, private_turn_sync: Boolean(turnSync) });

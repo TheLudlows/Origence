@@ -7,6 +7,15 @@
 最新本地检查见首节；后续历史结果只适用于各自注明的提交，不代表本次 CI 状态。
 当前能力和后续工作见 [STATUS](STATUS.md)，本文只登记证据与限制。
 
+## 2026-11-28 · Agent 安装器交互更换工作区 Key
+
+基于 main `67b5db5` 的改动，在 Windows 上使用 Rust 1.98.0 MSVC、Node.js 24.15.0 和 Python 3.13.11 验证。
+
+- 10 次隔离安装器命令通过。使用合成 HTTP API、终端输入、Windows 用户环境和客户端桩，覆盖首次输入、回车沿用、主动更换、401 后重输、共享 Key 审批、403 与 `--from-env` 的失败处理。验证了密钥不回显、取消后配置不变。
+- `node --disable-warning=ExperimentalWarning --test tools/managed-run/managed-run.test.mjs tools/plugin-hook.test.mjs` 通过 15 项。两个改动的 Node.js 文件通过 `node --check`，`python -m py_compile tools/installer_smoke.py` 通过。
+- `cargo test --locked --offline -j 3 --test local workspace_commands::` 通过 4 项，覆盖工作区身份隔离和 Key 撤销后的重试授权。
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline --all-targets -j 4 -- -D warnings` 和 `git diff --check` 通过。原生 Claude Code 和 Codex 的完整安装验收未运行。
+
 ## 2026-11-28 · 本地管理员固定密码
 
 基于 main `2602893` 的改动，在 Windows 上使用 Rust 1.98.0 MSVC 和 Node.js 24.15.0 验证。

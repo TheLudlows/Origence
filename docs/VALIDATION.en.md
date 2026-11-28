@@ -4,6 +4,15 @@
 
 The latest local verification was 2026-11-28. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
 
+## 2026-11-28 · Interactive workspace key replacement in Agent setup
+
+Verified changes based on main `67b5db5` on Windows with Rust 1.98.0 MSVC, Node.js 24.15.0, and Python 3.13.11.
+
+- Ten isolated installer commands passed using a synthetic HTTP API, terminal input, Windows user environment, and client stubs. The checks covered first entry, reuse with Enter, manual replacement, 401 recovery, shared key approval, and failure handling for a 403 and for `--from-env`. They verified that keys stayed hidden and cancellation preserved the saved configuration.
+- `node --disable-warning=ExperimentalWarning --test tools/managed-run/managed-run.test.mjs tools/plugin-hook.test.mjs` passed 15 tests. Both changed Node.js files passed `node --check`. `python -m py_compile tools/installer_smoke.py` passed.
+- `cargo test --locked --offline -j 3 --test local workspace_commands::` passed four tests covering workspace principal isolation and retry authorization after key revocation.
+- `cargo fmt --all -- --check`, `cargo clippy --locked --offline --all-targets -j 4 -- -D warnings`, and `git diff --check` passed. Full installation acceptance with native Claude Code and Codex was outside this run.
+
 ## 2026-11-28 · Fixed local administrator password
 
 Verified changes based on main `2602893` on Windows with Rust 1.98.0 MSVC and Node.js 24.15.0.

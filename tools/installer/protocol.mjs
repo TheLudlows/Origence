@@ -29,7 +29,7 @@ async function expect(response, status, operation) {
       : response.status === 403 ? "HTTP 403. Check the workspace and server policy"
       : response.status >= 300 && response.status < 400 ? "redirect refused. Use the final endpoint"
       : `HTTP ${response.status}. Check the configured service and endpoint`;
-    throw new Error(`${operation} failed (${cause}).`);
+    throw Object.assign(new Error(`${operation} failed (${cause}).`), { status: response.status });
   }
   return response;
 }

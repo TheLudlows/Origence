@@ -109,6 +109,35 @@ def installer(env, commands, forbidden, expected=0, *, entry=None, cwd=REPO):
             for item in [json.loads(line)]}
 
 
+def interactive_setup(env, commands, prompts, forbidden, expected=0, *, cwd=REPO):
+    # Drive the real readline prompts over a synthetic terminal on Windows and Linux.
+    terminal = """
+import { PassThrough } from "node:stream";
+import { pathToFileURL } from "node:url";
+const replies = JSON.parse(process.env.ORIGENCE_TEST_PROMPTS);
+delete process.env.ORIGENCE_TEST_PROMPTS;
+const input = new PassThrough();
+input.isTTY = true;
+Object.defineProperty(process, "stdin", { value: input });
+const write = process.stderr.write.bind(process.stderr);
+process.stderr.write = (chunk, ...args) => {
+    if (replies.length && String(chunk).includes(replies[0][0])) {
+        const [, answer] = replies.shift();
+        if (answer !== null) setImmediate(() => input.write(answer + "\\r"));
+    }
+    return write(chunk, ...args);
+};
+await import(pathToFileURL(process.argv[1]).href);
+if (replies.length) {
+    write("Expected workspace-key prompt was not reached.\\n");
+    process.exitCode = 2;
+}
+"""
+    entry = ["node", "--input-type=module", "--eval", terminal, "--", str(REPO / "tools/install.mjs")]
+    return installer(dict(env, ORIGENCE_TEST_PROMPTS=json.dumps(prompts)), commands, forbidden, expected,
+                     entry=entry, cwd=cwd)
+
+
 def check_hook(project, env, credentials, archive_project):
     ui = credentials["ui"]
     profile, session = request(ui + "/api/console/session", headers={"Origin": ui}, payload={
@@ -277,8 +306,11 @@ def smoke(binary, claude, codex, root, browser):
         require("401" in failure["installation"]["detail"], "Rejected key must yield an actionable 401")
 
         # The console is already listening. Agent setup only needs the API.
-        claude_only = installer(env_key, ["install", "--from-env", "--agent", "claude",
-                                         "--claude", str(claude)], forbidden, entry=setup_cmd, cwd=subdir)
+        if WINDOWS:
+            set_registry_workspace_key(None)
+        claude_only = interactive_setup(env, ["install", "--endpoint", endpoint, "--agent", "claude",
+                                              "--claude", str(claude)],
+                                        [("Workspace API key: ", credentials["token"])], forbidden, cwd=subdir)
         require("claude-code" in claude_only and "codex" not in claude_only,
                 "Selecting Claude must leave Codex untouched")
         require(claude_only["installation"]["detail"]["private_turn_sync"] is True,
@@ -308,7 +340,8 @@ def smoke(binary, claude, codex, root, browser):
                 "Agent setup must migrate a legacy journal without changing deployment settings")
         if WINDOWS:
             sanitized(replay["agent"], forbidden)
-        installer(rerun_env, ["install", *source_flags, "--agent", "both"], forbidden, entry=setup_cmd, cwd=root)
+        interactive_setup(rerun_env, ["install", "--agent", "both"],
+                          [("Reuse the current workspace API key? [Y/n]", "")], forbidden, cwd=root)
         require(json.loads(state.read_text(encoding="utf-8")) == replay,
                 "Agent setup rerun must reuse the same settings and ownership")
         actual = None
@@ -415,6 +448,27 @@ def smoke(binary, claude, codex, root, browser):
         current_session, _ = request(endpoint + "/v1/session",
                                      headers={"Authorization": "Bearer " + replacement_key["token"]})
         require(current_session == session, "The rotated Key must keep its logical session")
+        rejected_prompt = ("The current workspace API key was rejected (HTTP 401).", None)
+        invalid_replacement = interactive_setup(new_env, ["install", "--agent", "both"],
+                                                [rejected_prompt, ("Workspace API key: ", config["token"])],
+                                                forbidden, expected=1, cwd=root)
+        require("401" in invalid_replacement["installation"]["detail"]
+                and json.loads(state.read_text(encoding="utf-8"))["agent"] == agent,
+                "An invalid replacement must fail authentication and preserve the saved Agent configuration")
+        replacement_prompts = [rejected_prompt, ("Workspace API key: ", replacement_key["token"])]
+        single = interactive_setup(new_env, ["install", "--agent", "claude"], replacement_prompts, forbidden,
+                                   expected=1, cwd=root)
+        require("--agent both" in single["installation"]["detail"],
+                "Changing a shared Key must require selecting both clients")
+        declined = interactive_setup(new_env, ["install", "--agent", "both"],
+                                     [*replacement_prompts, ("Update both clients? [y/N]", "")], forbidden,
+                                     expected=1, cwd=root)
+        require("change canceled" in declined["installation"]["detail"]
+                and json.loads(state.read_text(encoding="utf-8"))["agent"] == agent,
+                "Declining a shared Key change must preserve the saved Agent configuration")
+        if WINDOWS:
+            require(registry_values()["OC_API_KEY"] == adopted_key,
+                    "Declining a shared Key change must preserve the Windows user Key")
         installer(env, ["uninstall"], forbidden, entry=deploy_cmd, cwd=root)
         user_url = "http://127.0.0.1:20123/mcp"
         subprocess.run([str(codex), "mcp", "add", "origence", "--url", user_url, "--bearer-token-env-var",

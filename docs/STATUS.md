@@ -47,7 +47,7 @@ SQLite 仍保存不可变经验候选，以及 Run 精确回放所需的普通�
 
 `origence serve --local` 通过 Rust SDK 在同一进程打开 AnySeek 本地 Catalog，目录为 `OC_DATA_DIR/anyseek`。启动恢复、已发布集合核验及正常关闭由同一宿主管理。Windows 开发脚本调用此入口，再按需启动 Node UI。云上镜像使用 `origence serve` 连接独立部署的 AnySeek，地址与凭据由部署环境提供。[运维说明](OPERATIONS.md#anyseek-全文与向量)
 
-`origence` 公开 `serve`。首次启动登记部署管理员。管理员通过控制台或 HTTP 创建工作空间。`origence-deploy` 管理本地 API 和控制台，`origence-setup` 使用已有工作区 Key 接入 Agent。两者独立卸载并保留数据。[安装说明](INSTALLER.md)
+`origence` 公开 `serve`。首次启动登记部署管理员。管理员通过控制台或 HTTP 创建工作空间。`origence-deploy` 管理本地 API 和控制台，`origence-setup` 使用工作区 Key 接入 Agent。交互安装可沿用或更换已有 Key，并在收到 401 时提示重新输入。两者独立卸载并保留数据。[安装说明](INSTALLER.md)
 
 本机 HTTP API 的回环管理员控制台使用固定密码，远程 API 的安装生成随机密码。[管理员登录](INSTALLER.md#本地部署-api-和控制台)
 
