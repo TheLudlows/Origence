@@ -102,7 +102,7 @@ async function install(state, args) {
 
   const who = await identity(endpoint, token);
   check(!windows || !old?.key || old.key === who.id || changeAllowed, changeMessage);
-  const archiveProject = project ? turnSyncProject(project) : "";
+  const turnSync = project ? turnSyncProject(project) : "";
   status("whoami", "success", { workspace_id: who.workspace_id, role: who.role });
   const mcp = await connectMcp(endpoint, token, who.workspace_id);
   status("http-mcp", "success", { tools: mcp.toolCount, workspace_id: who.workspace_id });
@@ -127,7 +127,7 @@ async function install(state, args) {
   env.PATH = prependPath(process.env.PATH, dirs);
   check(executable("node", env.PATH), "Node.js 24 must be on the Agent hook PATH.");
   const vars = { OC_API_KEY: token, OC_SERVER_URL: endpoint, OC_WORKSPACE_ID: who.workspace_id,
-    OC_TURN_SYNC_PROJECT: archiveProject };
+    OC_TURN_SYNC_PROJECT: turnSync };
   state.value.config = { endpoint, ...(windows ? {} : { token }),
     workspace: who.workspace_id, key: who.id, turnSyncProject: turnSync };
   state.save();
@@ -135,7 +135,7 @@ async function install(state, args) {
   writeUserEnvironment(state, vars, dirs);
   status("user-environment", "success", "Saved the Agent environment. Restart your terminal and the selected clients.");
   status("installation", "success", { endpoint, workspace_id: who.workspace_id, role: who.role,
-    agents: selected, private_turn_sync: Boolean(archiveProject) });
+    agents: selected, private_turn_sync: Boolean(turnSync) });
 }
 
 await runInstaller({
