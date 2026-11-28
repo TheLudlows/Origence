@@ -217,6 +217,25 @@ small {
   color: var(--muted);
   font-size: 12px;
 }
+.workspace-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+.workspace-heading h2 {
+  margin-bottom: 0;
+}
+.workspace-create {
+  min-height: 28px;
+  padding: 3px 7px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+  white-space: nowrap;
+}
 .workspace-list {
   display: grid;
   gap: 4px;
@@ -225,6 +244,13 @@ small {
   padding: 2px;
   max-height: 11rem;
   overflow-y: auto;
+}
+.workspace-list.deployment-workspaces {
+  grid-template-columns: minmax(0, 1fr);
+}
+.deployment-workspaces > :first-child {
+  display: grid;
+  gap: 4px;
 }
 .workspace-item {
   justify-content: flex-start;
@@ -256,6 +282,9 @@ small {
 .sidebar nav {
   display: grid;
   gap: 4px;
+}
+.deployment-console nav:empty {
+  display: none;
 }
 .nav-item {
   position: relative;
@@ -330,6 +359,21 @@ small {
   justify-content: space-between;
   gap: 14px;
   padding: 10px max(var(--page-gutter), calc((100% - var(--content-width)) / 2 + var(--page-gutter)));
+}
+.topbar-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+}
+.deployment-review {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.workspace-create[aria-current="page"],
+.deployment-review[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .breadcrumb {
   min-width: 0;
@@ -935,6 +979,9 @@ ins {
   .shell {
     grid-template-columns: minmax(0, 1fr);
   }
+  .deployment-console {
+    grid-template-rows: auto 1fr;
+  }
   .sidebar {
     position: static;
     height: auto;
@@ -1018,6 +1065,7 @@ ins {
   button.link,
   button.icon-button,
   button.sidebar-exit,
+  button.workspace-create,
   button.workspace-item {
     min-width: 44px;
     min-height: 44px;

@@ -4,6 +4,39 @@
 
 The latest local verification was 2026-11-28. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
 
+## 2026-11-28 · Administrator Run overview and traces
+
+Verified local changes based on main `877c515` on Windows with Rust 1.98.0 MSVC and Node.js 24.15.0.
+
+- `cargo test --locked --offline -j 2 --test local catalog::` passed seven tests. The checks cover the selected workspace, an empty workspace, no-store responses, rejection of workspace credentials, and invalid windows through the public Rust service and HTTP interfaces.
+- `npm --prefix ui test` passed 34 tests. The administrator view shares the creation chart, Run list, and read-only timeline. Tests cover workspace scope, proxy authorization, and visibility of operations that require the owning key.
+- Chrome verified the 24-hour and 7-day charts, a Run timeline, return to the list, and an empty workspace with isolated data. Both pages also opened in the running `dev` workspace after restart.
+- `cargo fmt --all -- --check`, `cargo clippy --locked --offline --all-targets -j 4 -- -D warnings`, and `git diff --check` passed. This verification ran on Windows.
+
+## 2026-11-28 · Administrator control placement
+
+Verified local changes based on main `877c515` on Windows with Rust 1.98.0 MSVC and Node.js 24.15.0.
+
+- `npm --prefix ui test` passed 34 tests. The navigation test opens workspace creation from the workspace list and Global Knowledge Review from the top toolbar, then checks the active controls.
+- Chrome opened both pages. Checks used 1440-, 375-, and 320-pixel layouts. The review toolbar fit at 320 pixels without horizontal overflow or clipped labels.
+- `cargo fmt --all -- --check`, `cargo clippy --locked --offline --all-targets -j 4 -- -D warnings`, and `git diff --check` passed.
+
+## 2026-11-28 · Administrator workspace sidebar
+
+Verified local changes based on main `877c515` on Windows with Rust 1.98.0 MSVC and Node.js 24.15.0.
+
+- `npm --prefix ui test` passed 34 tests. Administrator navigation coverage includes an empty workspace list, opening a sole workspace, choosing from multiple workspaces, and reading memory in the selected workspace.
+- Chrome connected to the local console. The check confirmed administrator sign-in, selecting `dev`, sidebar navigation and highlighting, Global Knowledge Review, and reload. Checks used 1440- and 375-pixel layouts. The narrow layout had no horizontal overflow.
+- `cargo fmt --all -- --check`, `cargo clippy --locked --offline --all-targets -j 4 -- -D warnings`, and `git diff --check` passed. This verification ran on Windows.
+
+## 2026-11-28 · Show the workspace name in the console
+
+Verified local changes based on main `877c515` on Windows with Rust 1.98.0 MSVC and Node.js 24.15.0.
+
+- `npm --prefix ui test` passed 33 tests. Coverage includes workspace sign-in, reload, a mismatched workspace identity, and credential revocation.
+- Chrome connected to the local API and console. The sidebar showed `dev` after Key sign-in and reload, and the header showed the same name. Workspace and administrator sign-in both passed.
+- `cargo fmt --all -- --check`, `cargo clippy --locked --offline --all-targets -j 4 -- -D warnings`, and `git diff --check` passed. Linux verification was outside this run.
+
 ## 2026-11-28 · Derive console sign-in from credentials
 
 Based on main `4f69478`, with Linux, Rust 1.98.0, Node.js 24.22.1, and isolated synthetic data.

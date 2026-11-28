@@ -124,9 +124,10 @@ Same-schema reopen retains associations. No migration or backfill is performed.
 
 ## Run creation overview
 
-`GET /v1/runs` and `GET /v1/runs/overview?window=24h|7d` use the effective role in
-the selected workspace. An admin lists and counts all workspace Runs. Other roles
-list and count their own Runs. The directory shows the Run ID, logical owner,
+Workspace keys use `GET /v1/runs` and `GET /v1/runs/overview?window=24h|7d` to list
+and count Runs belonging to their logical key. Deployment administrators use
+`/admin/deployment/workspaces/{id}/runs` and its `overview` subpath for Runs in the
+selected workspace. The directory shows the Run ID, logical owner,
 creation time and latest reported outcome. A missing or unknown result is unknown.
 Directory summaries are limited to the owner's rows. Administrators can read the
 summary and events on any Run detail page in their workspace. Each durable Run row counts once,

@@ -94,7 +94,7 @@ function creationChart(buckets: RunCreationBucket[], daily: boolean) {
   return chart;
 }
 
-export function runCreationTrend(signal: AbortSignal) {
+export function runCreationTrend(signal: AbortSignal, runsPath: string) {
   const range = select([
     ["24h", "最近 24 小时"],
     ["7d", "最近 7 天"],
@@ -118,7 +118,7 @@ export function runCreationTrend(signal: AbortSignal) {
     result.replaceChildren();
     try {
       const data = await api.get<RunCreationOverview>(
-        `/v1/runs/overview?window=${encodeURIComponent(range.value)}`,
+        `${runsPath}/overview?window=${encodeURIComponent(range.value)}`,
         requestSignal,
       );
       if (requestSignal.aborted) return;

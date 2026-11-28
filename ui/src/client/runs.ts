@@ -24,21 +24,25 @@ import { readRunPrefix } from "./run-prefix.js";
 import { runSkillDrafting } from "./run-skill.js";
 
 type RunDirectory = Page<Run> & { scope: "workspace" | "current_logical_key" };
+const workspaceRuns = "/v1/runs";
 
 export function citation(
   ref: Provenance,
   ctx: ViewContext,
-  { pdf, knowledgeQuote, label }: { pdf?: { path?: string }; knowledgeQuote?: string; label?: string } = {},
+  { pdf, knowledgeQuote, label, sourceLinks = true }: {
+    pdf?: { path?: string }; knowledgeQuote?: string; label?: string; sourceLinks?: boolean;
+  } = {},
 ) {
   if (ref.type === "global_knowledge" && typeof ref.publication_id === "string") {
     const publication = ref.publication_id;
+    const title = `全局知识 · v${ref.version}`;
     return el("div", "citation",
-      button(`全局知识 · v${ref.version}`, () => ctx.navigate("global-knowledge", publication), "link"),
+      sourceLinks ? button(title, () => ctx.navigate("global-knowledge", publication), "link") : badge(title),
       code(ref),
     );
   }
   const source = el("div");
-  const textSource = !pdf && ref.source_event_id
+  const textSource = sourceLinks && !pdf && ref.source_event_id
     ? sourcePreviewTarget()
     : null;
   const pdfPath = pdf?.path;
@@ -65,7 +69,7 @@ export function citation(
         )
       : badge(ref.type),
     code(ref),
-    pdf
+    sourceLinks && pdf
       ? openPdf ?? el("p", "muted", "没有可用于核验的页内来源。")
       : textSource
         ? button("核验原始引用", () =>
@@ -76,7 +80,7 @@ export function citation(
   );
 }
 
-export async function overview(root: HTMLElement, ctx: ViewContext, workspaceId: string) {
+export async function overview(root: HTMLElement, ctx: ViewContext, workspaceId: string, runsPath = workspaceRuns) {
   const readiness = el("span", "stat-health", "读取中");
   root.append(
     heading(
@@ -96,10 +100,10 @@ export async function overview(root: HTMLElement, ctx: ViewContext, workspaceId:
     ),
   );
   const recent = el("div");
-  root.append(runCreationTrend(ctx.signal), recent);
+  root.append(runCreationTrend(ctx.signal, runsPath), recent);
   const results = await Promise.allSettled([
     api.get<{ status: string }>("/health/ready", ctx.signal),
-    api.get<RunDirectory>("/v1/runs?limit=25", ctx.signal),
+    api.get<RunDirectory>(`${runsPath}?limit=25`, ctx.signal),
   ]);
   if (ctx.signal.aborted) return;
   const health = results[0],
@@ -147,9 +151,10 @@ export async function runsPage(
   root: HTMLElement,
   ctx: ViewContext,
   id?: string,
+  runsPath = workspaceRuns,
 ) {
   if (id) {
-    await trace(root, id, ctx);
+    await trace(root, id, ctx, runsPath);
     return;
   }
   const list = el("div"),
@@ -161,7 +166,7 @@ export async function runsPage(
   const load = async () => {
     more.disabled = true;
     try {
-      const path = "/v1/runs?limit=25";
+      const path = `${runsPath}?limit=25`;
       let page = await api.get<RunDirectory>(
         `${path}${after ? "&after=" + after : ""}`,
         ctx.signal,
@@ -375,9 +380,10 @@ function fixedPrefix(runId: string, sequence: number, signal: AbortSignal) {
   return el("div", "", load, notice, result);
 }
 
-async function trace(root: HTMLElement, id: string, ctx: ViewContext) {
+async function trace(root: HTMLElement, id: string, ctx: ViewContext, runsPath: string) {
   const events: RunEvent[] = [];
-  const drafting = runSkillDrafting(id, ctx);
+  const workspaceKeyView = runsPath === workspaceRuns;
+  const drafting = workspaceKeyView ? runSkillDrafting(id, ctx) : undefined;
   const assessments = el("div");
   const verificationSection = panel("外部核验记录", assessments);
   verificationSection.hidden = true;
@@ -435,7 +441,7 @@ async function trace(root: HTMLElement, id: string, ctx: ViewContext) {
     };
     for (const ref of refs) {
       if (!pdfLocator(ref.locator)) {
-        details.append(citation(ref, ctx));
+        details.append(citation(ref, ctx, { sourceLinks: workspaceKeyView }));
         continue;
       }
       const archived = pdfRefs.find((r) =>
@@ -444,7 +450,7 @@ async function trace(root: HTMLElement, id: string, ctx: ViewContext) {
         r.reference.asset_version === ref.asset_version &&
         r.source_event_id === ref.source_event_id,
       );
-      details.append(citation(ref, ctx, { pdf: { path: archived && pdfPath(archived) } }));
+      details.append(citation(ref, ctx, { pdf: { path: archived && pdfPath(archived) }, sourceLinks: workspaceKeyView }));
     }
     for (const ref of event.references) {
       if (archivedAsset(ref)) {
@@ -456,7 +462,7 @@ async function trace(root: HTMLElement, id: string, ctx: ViewContext) {
             asset_version: ref.reference.asset_version,
             source_event_id: ref.source_event_id,
             locator: ref.locator,
-          }, ctx, { pdf: { path: pdfPath(ref) } }));
+          }, ctx, { pdf: { path: pdfPath(ref) }, sourceLinks: workspaceKeyView }));
         } else if (!isPdf && event.evidence_origin === "reported" &&
           report.event?.kind === "context_reported") {
           // Only an archived reference can link a client report to an asset.
@@ -501,11 +507,11 @@ async function trace(root: HTMLElement, id: string, ctx: ViewContext) {
     more.setAttribute("aria-disabled", "true");
     try {
       const value = await api.get<Trace>(
-        `/v1/runs/${encodeURIComponent(id)}?after=${after}&limit=50`,
+        `${runsPath}/${encodeURIComponent(id)}?after=${after}&limit=50`,
         ctx.signal,
       );
       if (ctx.signal.aborted) return;
-      isOwner = value.is_owner !== false;
+      isOwner = workspaceKeyView && value.is_owner !== false;
       summary.textContent = value.run.summary;
       const firstPage = events.length === 0;
       events.push(...value.events);

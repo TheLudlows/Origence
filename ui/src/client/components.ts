@@ -21,6 +21,20 @@ export function button(
   control.addEventListener("click", () => void run());
   return control;
 }
+export function brand() {
+  const mark = el("span", "brand-mark");
+  mark.setAttribute("aria-hidden", "true");
+  return el("div", "brand", mark, "Origence");
+}
+export function themeToggle() {
+  const control = button("", () => {
+    const dark = getComputedStyle(document.documentElement).colorScheme === "dark" ||
+      (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.dataset.theme = dark ? "light" : "dark";
+  }, "icon-button");
+  control.append(el("span", "theme-icon"));
+  return labelControl(control, "切换明暗主题");
+}
 export function input(placeholder: string, value = "", type = "text") {
   const control = el("input");
   control.type = type;
@@ -48,7 +62,7 @@ export function heading(title: string, subtitle: Child, ...actions: Child[]) {
   return el(
     "header",
     "page-heading",
-    el("div", "", el("h1", "", title), el("p", "muted", subtitle)),
+    el("div", "", el("h1", "", title), subtitle == null ? null : el("p", "muted", subtitle)),
     el("div", "actions", ...actions),
   );
 }
@@ -64,6 +78,7 @@ export function paged<T, C extends string | number>(
   signal: AbortSignal,
   read: (after: C | null) => Promise<{ items: T[]; next_after: C | null }>,
   row: (item: T) => HTMLElement,
+  emptyState: () => HTMLElement = () => empty("暂无记录", "此范围内暂无可查看的记录。"),
 ) {
   const items = el("div"), feedback = el("div");
   let after: C | null = null;
@@ -80,7 +95,7 @@ export function paged<T, C extends string | number>(
       more.textContent = "加载更多";
       more.hidden = after === null;
       if (!items.childElementCount && more.hidden)
-        items.append(empty("暂无记录", "此范围内暂无可查看的记录。"));
+        items.append(emptyState());
     } catch (error) {
       if (signal.aborted) return;
       message(feedback, error);

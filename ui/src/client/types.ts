@@ -3,12 +3,10 @@ export interface Identity {
   predicate: string;
   context: Record<string, string>;
 }
-export interface User {
+export interface ConsoleWorkspace {
   id: string;
   workspace_id: string;
   role: string;
-}
-export interface ConsoleWorkspace extends User {
   name: string;
 }
 export interface ConsoleSession {

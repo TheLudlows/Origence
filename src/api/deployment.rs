@@ -1,5 +1,5 @@
 //! HTTP endpoints for deployment administrators.
-use super::foundation::{PublishInput, ReviewDecision};
+use super::foundation::{PublishInput, ReviewDecision, RunOverviewQuery};
 use super::http::{CursorPage, Upload, key, token, uncached_json};
 use crate::{
     error::Result,
@@ -38,6 +38,10 @@ pub(super) fn routes() -> Router<Service> {
             get(turns),
         )
         .route("/admin/deployment/workspaces/{workspace}/runs", get(runs))
+        .route(
+            "/admin/deployment/workspaces/{workspace}/runs/overview",
+            get(run_overview),
+        )
         .route(
             "/admin/deployment/workspaces/{workspace}/runs/{run}",
             get(run),
@@ -238,6 +242,22 @@ async fn runs(
                 page.after.unwrap_or_default(),
                 page.limit.unwrap_or(50),
             )
+            .await?,
+    ))
+}
+
+async fn run_overview(
+    State(service): State<Service>,
+    headers: HeaderMap,
+    Path(workspace): Path<Uuid>,
+    Query(query): Query<RunOverviewQuery>,
+) -> Result<impl IntoResponse> {
+    let auth = service
+        .authorize_deployment_workspace(token(&headers)?, workspace)
+        .await?;
+    Ok(uncached_json(
+        service
+            .run_creation_overview(&auth, query.window.as_deref().unwrap_or("24h"))
             .await?,
     ))
 }
