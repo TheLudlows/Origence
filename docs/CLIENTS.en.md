@@ -121,6 +121,10 @@ manual plugin installation, set it to the absolute project root in the client's 
 Use a writable `OC_API_KEY` and reuse the MCP settings for `OC_SERVER_URL` and `OC_WORKSPACE_ID`.
 Git subdirectories are supported. This setting is independent of `OC_PLUGIN_RUN_HOOK`.
 
+Use `origence-setup install --turn-sync-all-projects` to archive new turns from any directory, including your home directory.
+Setup shows the destination workspace name. For manual setup with plugin 0.4.1 or later, set `OC_TURN_SYNC_PROJECT` to `*`.
+All-directory mode uses the client's private plugin data directory. The queue can live under the home directory and is rejected inside Git working trees.
+
 The plugin removes private spans, the current Origence credential, and common credential forms locally.
 It stages paired main-session questions and answers observed after archiving is enabled. Transcripts, tool arguments,
 and output stay out of collection. Initial staging requires a confirmed host identity. Later turns can

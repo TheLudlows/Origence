@@ -254,6 +254,10 @@ def smoke(binary, claude, codex, root, browser):
     try:
         alone = installer(env, ["uninstall"], [], entry=setup_cmd, cwd=root)
         require(alone["uninstall"]["status"] == "skipped", "Empty setup must be a no-op")
+        overlap = installer(env, ["install", "--turn-sync-all-projects", "--no-turn-sync"], [],
+                            expected=1, entry=setup_cmd, cwd=root)
+        require("Choose one" in overlap["installation"]["detail"] and not state.exists(),
+                "Conflicting archive modes must fail before setup saves settings")
         absent = installer(env, ["install", *deploy_args, "--origence", str(root / "missing" / "origence")], [], expected=1, entry=deploy_cmd, cwd=root)
         require("requested Origence executable could not be found" in absent["installation"]["detail"]
                 and not data.exists(), "Missing Origence executable must be diagnosed before creating a workspace")
@@ -372,6 +376,17 @@ def smoke(binary, claude, codex, root, browser):
         hook_run = check_hook(subdir, env, credentials, inherited)
         if browser:
             check_browser(env, credentials, hook_run, forbidden)
+
+        all_projects = installer(env_key, ["install", "--from-env", *setup_args, "--turn-sync-all-projects"],
+                                 forbidden, entry=setup_cmd, cwd=root)
+        target = all_projects["turn-sync"]["detail"]
+        require(target == {"scope": "all-projects", "workspace_name": "Installer synthetic",
+                           "workspace_id": credentials["workspace_id"]}
+                and json.loads(state.read_text(encoding="utf-8"))["agent"]["config"]["turnSyncProject"] == "*",
+                "All-directory setup must report the destination workspace and save the new mode")
+        if WINDOWS:
+            require(fresh_windows_environment()["OC_TURN_SYNC_PROJECT"] == "*",
+                    "New Windows sessions must inherit all-directory archiving")
 
         if WINDOWS:
             # The Windows runner obtains its Node version on the job PATH.

@@ -8,7 +8,7 @@ import {
   check, executable, keyFingerprint, prependPath, restoreUserEnvironment,
   windows, windowsSettings, writeUserEnvironment,
 } from "./installer/platform.mjs";
-import { connectMcp, endpointUrl, identity } from "./installer/protocol.mjs";
+import { connectMcp, endpointUrl, identity, workspaceName } from "./installer/protocol.mjs";
 
 const agents = {
   claude: { label: "Claude Code", binary: "claude", package: "@anthropic-ai/claude-code@2.1.330",
@@ -22,7 +22,8 @@ const usage = `Usage: origence-setup install [--agent claude|codex|both] [--endp
 --agent CLIENT           Install Claude Code (default), Codex, or both
 --from-env               Read OC_SERVER_URL and OC_API_KEY
 --force                  Update settings for all installed agents
---turn-sync-project DIR  Archive private turns for this project (defaults to the current project)
+--turn-sync-project DIR    Archive private turns for this project (defaults to the current project)
+--turn-sync-all-projects   Archive new private turns from all directories
 --no-turn-sync           Pause private turn archiving
 --claude PATH            Claude Code executable, if it is outside PATH
 --codex PATH             Codex executable, if it is outside PATH
@@ -109,15 +110,19 @@ async function install(state, args) {
   const installed = Object.keys(agents).filter(name => state.value[name]);
   const old = state.value.config;
   const projectOption = args["turn-sync-project"];
-  check(projectOption === undefined || (projectOption && !args["no-turn-sync"]),
-    "Supply a project directory with --turn-sync-project, or use --no-turn-sync.");
-  const project = args["no-turn-sync"] ? "" : projectOption ?? old?.turnSyncProject
-    ?? process.env.OC_TURN_SYNC_PROJECT ?? process.cwd();
+  const archiveOptions = [projectOption !== undefined, args["turn-sync-all-projects"], args["no-turn-sync"]];
+  check(archiveOptions.filter(Boolean).length <= 1 && projectOption !== "",
+    "Choose one of --turn-sync-project DIR, --turn-sync-all-projects, or --no-turn-sync.");
+  const previousScope = old?.turnSyncProject ?? process.env.OC_TURN_SYNC_PROJECT ?? process.cwd();
+  const archiveScope = args["no-turn-sync"] ? "" : args["turn-sync-all-projects"] ? "*" : projectOption ?? previousScope;
+  const allProjects = projectOption === undefined && archiveScope === "*";
   const interactive = process.stdin.isTTY && !args["from-env"];
   const endpointInput = args.endpoint ?? (args["from-env"] ? process.env.OC_SERVER_URL : old?.endpoint ?? process.env.OC_SERVER_URL)
     ?? (interactive ? (await ask("Origence API endpoint [" + defaultEndpoint + "]: ")).trim() || defaultEndpoint : defaultEndpoint);
   const endpoint = endpointUrl(endpointInput).origin;
   const allInstalledSelected = installed.every(name => selected.includes(name));
+  check(!allProjects || allInstalledSelected,
+    "All-directory archiving is shared by installed Agents. Rerun with --agent both to configure both clients.");
   const forceAllowed = args.force && allInstalledSelected;
   const changeMessage = "This endpoint and key are shared by installed Agents. To change them, rerun with --force and select all installed Agents.";
   check(!old || old.endpoint === endpoint || forceAllowed, changeMessage);
@@ -145,10 +150,14 @@ async function install(state, args) {
       check(forceAllowed, changeMessage);
     }
   }
-  const turnSync = project ? turnSyncProject(project) : "";
+  const turnSync = !archiveScope || allProjects ? archiveScope : turnSyncProject(archiveScope);
   status("whoami", "success", { workspace_id: who.workspace_id, role: who.role });
   const mcp = await connectMcp(endpoint, token, who.workspace_id);
   status("http-mcp", "success", { tools: mcp.toolCount, workspace_id: who.workspace_id });
+  if (allProjects) {
+    const name = await workspaceName(endpoint, token, who.workspace_id);
+    status("turn-sync", "configured", { scope: "all-projects", workspace_name: name, workspace_id: who.workspace_id });
+  }
 
   const env = withoutWorkspaceKey(process.env);
   for (const name of selected) {
@@ -171,7 +180,7 @@ async function install(state, args) {
   check(executable("node", env.PATH), "Node.js 24 must be on the Agent hook PATH.");
   const vars = { OC_API_KEY: token, OC_SERVER_URL: endpoint, OC_WORKSPACE_ID: who.workspace_id,
     OC_TURN_SYNC_PROJECT: turnSync };
-  for (const name of selected) agents[name].connect(state, clients[name], { ...env, ...vars }, endpoint);
+  for (const name of selected) agents[name].connect(state, clients[name], { ...env, ...vars }, endpoint, allProjects);
   writeUserEnvironment(state, vars, dirs);
   state.value.config = { endpoint, ...(windows ? {} : { token }),
     workspace: who.workspace_id, key: who.id, turnSyncProject: turnSync };
@@ -183,5 +192,6 @@ async function install(state, args) {
 
 await runInstaller({
   name: "origence-setup", scope: "agent", usage, install, uninstall,
-  strings: ["agent", "endpoint", "token", "claude", "codex", "turn-sync-project"], flags: ["no-turn-sync"],
+  strings: ["agent", "endpoint", "token", "claude", "codex", "turn-sync-project"],
+  flags: ["turn-sync-all-projects", "no-turn-sync"],
 });

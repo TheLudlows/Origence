@@ -1,6 +1,6 @@
 {
   "name": "origence",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Retrieve Origence workspace materials and report private Run metadata.",
   "author": {
     "name": "TheLudlows"

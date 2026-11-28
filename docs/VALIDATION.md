@@ -7,6 +7,14 @@
 最新本地检查见首节；后续历史结果只适用于各自注明的提交，不代表本次 CI 状态。
 当前能力和后续工作见 [STATUS](STATUS.md)，本文只登记证据与限制。
 
+## 2026-11-28 · Agent 不限目录归档
+
+基于 `a02a62e` 的改动，在 Windows 上使用 Rust 1.98.0 MSVC、Node.js 24.15.0、Claude Code 2.1.332 和 Python 3.13.11 验证。
+
+- 隔离的 Windows 安装验证使用模拟 Origence 和模型端点，并将用户环境写入临时文件。安装器报告目标工作区，将现有 Claude 插件从 0.4.0 升级至 0.4.1，并持久化不限目录设置。原生 Claude Code 在临时用户主目录发出一轮问答，归档端收到一条完整记录。另在临时配置中验证了 Codex 插件从 0.4.0 升级到 0.4.1。
+- `node --disable-warning=ExperimentalWarning --test tools/managed-run/managed-run.test.mjs tools/plugin-hook.test.mjs` 通过 16 项，含按项目筛选、主目录归档和拒绝 Git 工作树内的队列。 `cargo test --locked --offline -j 3 --test local turn_sync::` 通过 1 项，覆盖两端配对和归档回执丢失后的重放。
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline --all-targets -j 4 -- -D warnings`、安装器语法检查和 `git diff --check` 通过。本轮使用模拟模型，完整部署安装验收和 Linux 运行验收未执行。
+
 ## 2026-11-28 · Agent 安装器交互更换工作区 Key
 
 基于 main `67b5db5` 的改动，在 Windows 上使用 Rust 1.98.0 MSVC、Node.js 24.15.0 和 Python 3.13.11 验证。

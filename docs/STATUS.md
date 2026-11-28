@@ -66,7 +66,7 @@ Codex 用 `turn_id` 记录轮次，Claude Code 用 `prompt_id` 记录单个提�
 并通过有界私有队列和 Run API 上报元数据。MCP 仅在调用方显式传递同一 Run 标识时合用。
 接入与事件边界见[客户端接入](CLIENTS.md#验证默认-run-hook)。原生 Windows runner 已通过合成数据的安装、跨工作区检索、
 历史版本读取和默认 Hook，见 [VALIDATION](VALIDATION.md)。正式冻结因题集、模型授权和独立角色缺失而阻塞。
-`origence-setup` 使用可写 Key 时默认[自动归档当前项目的会话](CLIENTS.md#按项目自动归档会话)。
+`origence-setup` 使用可写 Key 时默认[自动归档当前项目的会话](CLIENTS.md#按项目自动归档会话)，也可显式开启不限目录归档。
 
 应用直接驱动的任务还可使用[受管 Run 上报](MANAGED-RUNS.md)。Codex App Server 提供命令状态及可用的退出码和耗时，Claude Agent SDK 提供取消回执及对应轮次的结果。
 

@@ -4,6 +4,14 @@
 
 The latest local verification was 2026-11-28. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
 
+## 2026-11-28 · All-directory Agent archiving
+
+Verified changes based on `a02a62e` on Windows with Rust 1.98.0 MSVC, Node.js 24.15.0, Claude Code 2.1.332, and Python 3.13.11.
+
+- An isolated Windows setup used synthetic Origence and model endpoints and saved the user environment to a temporary file. Setup reported the destination workspace, upgraded the installed Claude plugin from 0.4.0 to 0.4.1, and persisted the all-directory mode. Native Claude Code ran one turn from its temporary home directory and the archive endpoint received the complete turn. A separate isolated profile verified the Codex plugin upgrade from 0.4.0 to 0.4.1.
+- `node --disable-warning=ExperimentalWarning --test tools/managed-run/managed-run.test.mjs tools/plugin-hook.test.mjs` passed 16 tests, including project selection, home-directory archiving, and rejection of Git working trees as spool locations. `cargo test --locked --offline -j 3 --test local turn_sync::` passed the two-client turn pairing and lost-receipt replay test.
+- `cargo fmt --all -- --check`, `cargo clippy --locked --offline --all-targets -j 4 -- -D warnings`, installer syntax checks, and `git diff --check` passed. This run used a simulated model. Full deployment acceptance and native Linux acceptance were outside its scope.
+
 ## 2026-11-28 · Interactive workspace key replacement in Agent setup
 
 Verified changes based on main `67b5db5` on Windows with Rust 1.98.0 MSVC, Node.js 24.15.0, and Python 3.13.11.

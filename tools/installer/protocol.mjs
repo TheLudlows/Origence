@@ -47,6 +47,15 @@ export async function identity(endpoint, token) {
   return result;
 }
 
+export async function workspaceName(endpoint, token, workspace) {
+  const headers = { Authorization: "Bearer " + token };
+  const response = await responseAt(endpoint, "/v1/workspaces", { headers });
+  const result = await json(await expect(response, 200, "Workspace list"), "Workspace list");
+  const name = result.workspaces?.find(item => item.workspace_id === workspace)?.name;
+  check(typeof name === "string" && name.trim(), "Could not confirm the destination workspace name.");
+  return name;
+}
+
 const requiredTools = [
   "context_search", "context_resolve", "context_bundle", "context_get",
   "context_run_create", "context_run_prepare", "context_run_report", "context_run_get",

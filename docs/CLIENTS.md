@@ -113,6 +113,10 @@ codex mcp add origence --url "$env:OC_SERVER_URL/mcp" --bearer-token-env-var OC_
 手工安装插件时，在客户端的启动环境将它设为项目根目录的绝对路径。提供可写的 `OC_API_KEY`，并沿用 MCP 的
 `OC_SERVER_URL` 和 `OC_WORKSPACE_ID`。Git 项目可从仓库子目录启动。此开关独立于 `OC_PLUGIN_RUN_HOOK`。
 
+用 `origence-setup install --turn-sync-all-projects` 可归档任意目录的新问答，包括用户主目录。
+安装器显示接收问答的工作区名称。手工配置使用插件 0.4.1 或以上版本，并将 `OC_TURN_SYNC_PROJECT` 设为 `*`。
+不限目录模式使用客户端提供的私有插件数据目录，可在用户主目录内存放队列，并拒绝在 Git 工作树中存放队列。
+
 插件在本地过滤 `<private>…</private>`、当前 Origence 凭据和常见凭据，只暂存启用后能配对的主会话问答。
 原始会话文件、工具参数和输出不采集。首次暂存前需在线确认归档归属，后续可离线排队。
 重试限于同一项目、服务、工作区和凭据，Windows 使用插件数据目录继承的 ACL。

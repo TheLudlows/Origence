@@ -5,6 +5,14 @@ import { defaultEndpoint, repo, status, withoutWorkspaceKey } from "./command.mj
 const plugin = "origence@origence-tools";
 const marketplace = "origence-tools";
 const fingerprint = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const archiveUpgrade = "All-directory archiving requires Origence plugin 0.4.1 or later. Refresh the Origence marketplace and run setup again.";
+
+function supportsAllProjects(installed) {
+  const parts = /^(\d+)\.(\d+)\.(\d+)$/.exec(installed?.version ?? "");
+  if (!parts) return false;
+  const [major, minor, patch] = parts.slice(1).map(Number);
+  return major > 0 || minor > 4 || minor === 4 && patch >= 1;
+}
 
 function pluginCommand(state, claude, env, args) {
   return execute(claude, args, {
@@ -19,7 +27,7 @@ function inventory(state, claude, env) {
   return { plugins, markets };
 }
 
-export function connectClaude(state, claude, env, endpoint) {
+export function connectClaude(state, claude, env, endpoint, allProjects) {
   const setupEnv = withoutWorkspaceKey(env);
   const { plugins, markets } = inventory(state, claude, setupEnv);
   const existing = plugins.find(item => item.id === plugin && item.scope === "user");
@@ -37,6 +45,14 @@ export function connectClaude(state, claude, env, endpoint) {
     pluginCommand(state, claude, setupEnv, ["plugin", "install", "--scope", "user", ...installArgs]);
   } else if (!existing.enabled) {
     pluginCommand(state, claude, setupEnv, ["plugin", "enable", plugin, "--scope", "user"]);
+  }
+  if (allProjects && !supportsAllProjects(existing)) {
+    if (existing) {
+      pluginCommand(state, claude, setupEnv, ["plugin", "marketplace", "update", marketplace]);
+      pluginCommand(state, claude, setupEnv, ["plugin", "update", plugin, "--scope", "user"]);
+    }
+    const updated = inventory(state, claude, setupEnv).plugins.find(item => item.id === plugin && item.scope === "user");
+    check(supportsAllProjects(updated), archiveUpgrade);
   }
   const listing = pluginCommand(state, claude, env, ["mcp", "list"]);
   const server = listing.split(/\r?\n/).find(line => line.includes("plugin:origence:origence:"));
@@ -105,7 +121,7 @@ function mayRemoveOverride(record, server) {
     ["enabled_tools", "disabled_tools", "startup_timeout_sec", "tool_timeout_sec"].every(key => server[key] == null);
 }
 
-export function connectCodex(state, codex, env, endpoint) {
+export function connectCodex(state, codex, env, endpoint, allProjects) {
   const safeEnv = withoutWorkspaceKey(env);
   const { plugins, markets } = codexInventory(state, codex, safeEnv);
   const existing = plugins.find(item => item.pluginId === plugin);
@@ -125,7 +141,12 @@ export function connectCodex(state, codex, env, endpoint) {
   state.value.codex = record;
   state.save();
   if (!marketExists) codexCommand(state, codex, safeEnv, ["plugin", "marketplace", "add", repo]);
-  if (!existing) codexCommand(state, codex, safeEnv, ["plugin", "add", plugin]);
+  if (!existing || allProjects && !supportsAllProjects(existing))
+    codexCommand(state, codex, safeEnv, ["plugin", "add", plugin]);
+  if (allProjects && !supportsAllProjects(existing)) {
+    const updated = codexInventory(state, codex, safeEnv).plugins.find(item => item.pluginId === plugin);
+    check(supportsAllProjects(updated), archiveUpgrade);
+  }
 
   if (needsOverride && !isExpectedMcp(current, url)) {
     if (ownedOverride) codexCommand(state, codex, safeEnv, ["mcp", "remove", "origence"]);

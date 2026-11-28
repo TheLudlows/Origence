@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { redact } from "../plugins/origence/hooks/archive.mjs";
+import { redact, syncArchive } from "../plugins/origence/hooks/archive.mjs";
 import { observation, report } from "../plugins/origence/hooks/observations.mjs";
 import { spool } from "../plugins/origence/hooks/spool.mjs";
 
@@ -87,4 +88,59 @@ test("private spans, credentials and key blocks are redacted before persistence"
   assert.match(filtered, /More context \[redacted\]/);
   assert.equal(redact("<private>unfinished", "token"), null);
   assert.equal(redact('{"password":"example"}', "token"), "[redacted]");
+});
+
+test("all-directory archiving accepts private plugin data under the home directory and rejects Git storage", async t => {
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), "origence archive home ")));
+  const project = join(home, "work");
+  const data = join(home, ".claude", "plugins", "data", "origence");
+  const repoData = join(project, "plugin data");
+  const workspace = "e32b3270-155d-4e09-bf00-288601fe1516";
+  const session = "ccbf6f29-3baa-417f-be31-cd22cf3cdb8d";
+  const key = "6018ceee-51e1-4d40-8740-e9289f2a9258";
+  const tenant = "c683dc0c-b5a3-4f0f-b6f9-2b0e3e012546";
+  const saved = [];
+  let requests = 0;
+  const server = createServer(async (req, res) => {
+    requests++;
+    res.setHeader("Content-Type", "application/json");
+    if (req.url === "/v1/whoami") {
+      res.end(JSON.stringify({ workspace_id: workspace, tenant_id: tenant, role: "workspace" }));
+    } else if (req.url === "/v1/session") {
+      res.end(JSON.stringify({ workspace_id: workspace, key_id: key, session_id: session }));
+    } else if (req.method === "POST" && req.url === `/v1/sessions/${session}/turns`) {
+      let body = "";
+      for await (const bytes of req) body += bytes.toString("utf8");
+      const turn = JSON.parse(body);
+      saved.push(turn);
+      res.end(JSON.stringify({ state: "archived", session_id: session, turn_id: turn.turn_id, source_event_id: key }));
+    } else {
+      res.writeHead(404);
+      res.end("{}");
+    }
+  });
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    rmSync(home, { recursive: true, force: true });
+  });
+  mkdirSync(join(project, ".git"), { recursive: true });
+  writeFileSync(join(project, ".git", "HEAD"), "ref: refs/heads/main\n");
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const context = { client: "claude-code", token: "archive-fixture", workspace, project: home, data,
+    base: `http://127.0.0.1:${server.address().port}` };
+  const turn = { session_id: "archive-session", prompt_id: "prompt-in-home" };
+  const prompt = { ...turn, hook_event_name: "UserPromptSubmit", prompt: "Question from home" };
+  const stop = { ...turn, hook_event_name: "Stop", last_assistant_message: "Answer from home" };
+
+  await syncArchive(context, prompt, project);
+  assert.equal(requests, 0);
+  await assert.rejects(syncArchive({ ...context, data: repoData }, prompt, "*"), /storage inside project/);
+  assert.equal(requests, 0);
+
+  assert.equal(await syncArchive(context, prompt, "*"), undefined);
+  assert.equal(await syncArchive(context, stop, "*"), undefined);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].question, "Question from home");
+  assert.equal(saved[0].answer, "Answer from home");
 });

@@ -164,14 +164,17 @@ async function deliver(queue, context, target) {
 
 export async function syncArchive(context, input, configured) {
   if (!configured) return;
-  if (!isAbsolute(configured)) throw new Error("invalid archive project");
-  if (realpathSync.native(configured) !== context.project) return;
+  const allProjects = configured === "*";
+  if (!allProjects) {
+    if (!isAbsolute(configured)) throw new Error("invalid archive project");
+    if (realpathSync.native(configured) !== context.project) return;
+  }
   const { client, token, data, project, base, workspace } = context;
   const event = archiveEvent(input, client, token);
   if (!event) return;
   const scope = scopedId("origence-private-turn-sync-scope-v1",
     client, pathBytes(project), base, rawUuid(workspace ?? undefined), token);
-  const directory = spoolDirectory(data, project, "turns-" + scope + ".queue");
+  const directory = spoolDirectory(data, project, "turns-" + scope + ".queue", { allProjects });
   const queue = spool(directory, "turns-v1.json", 16 * 1024 * 1024, initial, valid);
   let target = queue.read().target;
   if (!target) {

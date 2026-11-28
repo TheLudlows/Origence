@@ -108,11 +108,15 @@ function gitMarker(path) {
     statSync(join(git, "HEAD"), { throwIfNoEntry: false })?.isFile();
 }
 
-export function projectRoot(cwd) {
+export function gitRoot(cwd) {
   for (let path = cwd; ; path = dirname(path)) {
     if (gitMarker(path)) return path;
-    if (path === dirname(path)) return cwd;
+    if (path === dirname(path)) return null;
   }
+}
+
+export function projectRoot(cwd) {
+  return gitRoot(cwd) ?? cwd;
 }
 
 export function ownsDirectory(project, directory) {

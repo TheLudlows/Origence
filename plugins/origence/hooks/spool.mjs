@@ -4,7 +4,7 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { under } from "./protocol.mjs";
+import { gitRoot, under } from "./protocol.mjs";
 
 function privateFile(info, directory = false) {
   if (!(directory ? info.isDirectory() : info.isFile()) ||
@@ -13,19 +13,22 @@ function privateFile(info, directory = false) {
   }
 }
 
-export function spoolDirectory(data, project, name) {
+export function spoolDirectory(data, project, name, { allProjects = false } = {}) {
   if (!isAbsolute(data)) throw new Error("invalid plugin storage path");
+  // In all-project mode the private plugin data may be under a working directory
+  // such as the user's home, but must remain outside every Git checkout.
+  const insideProject = path => allProjects ? Boolean(gitRoot(path)) : under(project, path);
   let existing = data;
   while (!lstatSync(existing, { throwIfNoEntry: false })) {
     const parent = dirname(existing);
     if (parent === existing) throw new Error("unavailable plugin storage");
     existing = parent;
   }
-  if (under(project, realpathSync.native(existing))) throw new Error("storage inside project");
+  if (insideProject(realpathSync.native(existing))) throw new Error("storage inside project");
   mkdirSync(data, { recursive: true, mode: 0o700 });
   const parent = realpathSync.native(data);
-  if (under(project, parent)) throw new Error("storage inside project");
   const path = join(parent, name);
+  if (insideProject(path)) throw new Error("storage inside project");
   try {
     mkdirSync(path, { mode: 0o700 });
     syncDirectory(parent);
