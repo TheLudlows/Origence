@@ -123,15 +123,21 @@ def check_hook(project, env, credentials, archive_project):
     hook_env = dict(env, OC_API_KEY=credentials["token"], OC_SERVER_URL=credentials["endpoint"],
                     OC_WORKSPACE_ID=workspace, OC_TURN_SYNC_PROJECT=archive_project,
                     CLAUDE_PLUGIN_DATA=str(Path(archive_project).parent / "plugin data"))
-    event = {"session_id": str(uuid.uuid4()), "prompt_id": str(uuid.uuid4()), "cwd": str(project)}
-    question, answer = "Installer synthetic question", "Installer synthetic answer"
-    for payload in (dict(event, hook_event_name="UserPromptSubmit", prompt=question),
-                    dict(event, hook_event_name="Stop", last_assistant_message=answer)):
+    session_event = {"session_id": str(uuid.uuid4()), "cwd": str(project)}
+
+    def invoke_hook(kind, **fields):
+        payload = dict(session_event, hook_event_name=kind, **fields)
         hook = REPO / "plugins" / "origence" / "hooks" / "entry.mjs"
         child = subprocess.run(["node", "--disable-warning=ExperimentalWarning", str(hook), "claude-code"], cwd=project,
                                env=hook_env, input=json.dumps(payload), text=True, capture_output=True,
                                timeout=20, check=True)
         sanitized(child.stdout + child.stderr, [credentials["token"], credentials["deployment_admin_key"]])
+        return "Origence turn sync: delivery deferred" in child.stderr.splitlines()
+
+    prompt_id = str(uuid.uuid4())
+    question, answer = "Installer synthetic question", "Installer synthetic answer"
+    invoke_hook("UserPromptSubmit", prompt_id=prompt_id, prompt=question)
+    deferred = invoke_hook("Stop", prompt_id=prompt_id, last_assistant_message=answer)
     after, _ = request(ui + "/api/v1/runs", headers=headers)
     ids = {entry["run_id"] for entry in before["items"]}
     added = [entry for entry in after["items"] if entry["run_id"] not in ids]
@@ -143,10 +149,21 @@ def check_hook(project, env, credentials, archive_project):
     api = credentials["endpoint"]
     auth = {"Authorization": "Bearer " + credentials["token"], "X-Origence-Workspace": workspace}
     session, _ = request(api + "/v1/session", headers=auth)
-    page, _ = request(api + "/v1/sessions/" + session["session_id"] + "/turns", headers=auth)
-    require(len(page["turns"]) == 1, "Setup must archive a completed private turn inside the configured project")
+    turns_url = api + "/v1/sessions/" + session["session_id"] + "/turns"
+    page, _ = request(turns_url, headers=auth)
+    replayed = deferred and not page["turns"]
+    if replayed:
+        # First-use indexing can outlast the Hook's HTTP budget. A new Hook
+        # process must recover the queued turn without receiving its text again.
+        invoke_hook("SessionEnd", reason="other")
+        page, _ = request(turns_url, headers=auth)
+    require(len(page["turns"]) == 1,
+            f"Expected one archived private turn, found {len(page['turns'])} "
+            f"(initial delivery deferred: {deferred}; replay attempted: {replayed})")
     turn = page["turns"][0]
     require(turn["question"] == question and turn["answer"] == answer, "The archived turn did not round-trip")
+    if replayed:
+        print("PASS deferred private turn delivered by a subsequent Hook process")
     return added[0]["run_id"]
 
 

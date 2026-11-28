@@ -7,6 +7,14 @@
 最新本地检查见首节；后续历史结果只适用于各自注明的提交，不代表本次 CI 状态。
 当前能力和后续工作见 [STATUS](STATUS.md)，本文只登记证据与限制。
 
+## 2026-11-28 · 安装器归档延迟重放
+
+基于 main `772912e`，使用 Linux、Rust 1.98.0、Node.js 24.22.1 和新库合成数据。
+
+- 限制 CPU 时复现首次归档超时，控制台已可见私有 Run，归档列表暂为空。安装器验收在 Hook 报告延迟且列表为空时，以新的 `SessionEnd` 进程重放一次待发送归档。
+- 用回环代理延迟首次归档请求，验证两次请求的幂等键和载荷逐字节相同。服务最终返回一轮完整问答。持续不可用时，验收在一次重放后仍失败。
+- `tools/installer_smoke.py` 通过 Linux 上的部署、Codex/Claude Code 接入、归档、重装和卸载。Node Hook 测试通过 3 项，`cargo test --offline --locked --test local -j 3` 通过 211 项。Rust 格式、严格 Clippy 和 diff 检查通过。Windows 原生验收待复跑。
+
 ## 2026-11-28 · 控制台按凭据启用登录方式
 
 基于 main `4f69478`，使用 Linux、Rust 1.98.0、Node.js 24.22.1 和隔离合成数据。
