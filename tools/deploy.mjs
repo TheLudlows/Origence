@@ -162,10 +162,15 @@ async function install(state, args) {
   }
 
   const mode = deploymentKey ? "deployment" : "workspace";
-  const reconfigure = !old || args.force || old.mode !== mode || old.deploymentKey !== deploymentKey || old.workspace !== who?.workspace_id || old.key !== who?.id || old.endpoint !== endpoint.origin || old.ui !== ui;
+  const localAdmin = mode === "deployment" && local;
+  prepareConsole();
+  const accounts = await import("../ui/dist/console-accounts.js");
+  const reconfigure = !old || args.force || old.mode !== mode || Boolean(old.localAdmin) !== localAdmin ||
+    old.deploymentKey !== deploymentKey || old.workspace !== who?.workspace_id || old.key !== who?.id || old.endpoint !== endpoint.origin || old.ui !== ui;
   const config = { endpoint: endpoint.origin, token, workspace: who?.workspace_id, key: who?.id, ui,
     mode,
-    ...(mode !== "workspace" ? { password: !args.force && old?.password || randomBytes(24).toString("base64url") } : {}),
+    ...(mode === "deployment" ? { localAdmin, password: localAdmin ? accounts.localAdminPassword
+      : (!args.force && !old?.localAdmin && old?.password) || randomBytes(24).toString("base64url") } : {}),
     ...(deploymentKey ? { deploymentKey } : {}),
     binding: reconfigure ? randomUUID() : old.binding,
     dataDir, binary };
@@ -175,11 +180,9 @@ async function install(state, args) {
   state.save();
 
   const db = join(state.dir, "console-accounts.db");
-  prepareConsole();
   if (mode === "workspace") {
     if (state.value.accountOwned) {
       if (existsSync(db)) {
-        const accounts = await import("../ui/dist/console-accounts.js");
         accounts.configureConsoleAccount(db, { kind: "remove-account", username: account });
       }
       delete state.value.accountOwned;
@@ -188,12 +191,11 @@ async function install(state, args) {
       state.save();
     }
   } else if (state.value.accountBinding !== config.binding || !existsSync(db)) {
-    const accounts = await import("../ui/dist/console-accounts.js");
     accounts.prepareConsoleAccounts(db);
     state.value.accountOwned = true;
     state.save();
     accounts.configureConsoleAccount(db, { kind: "set-password", username: account,
-      passwordHash: await accounts.hashConsolePassword(config.password) });
+      passwordHash: localAdmin ? await accounts.hashLocalAdminPassword() : await accounts.hashConsolePassword(config.password) });
     state.value.accountBinding = config.binding;
     state.save();
   }

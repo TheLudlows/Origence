@@ -6,8 +6,10 @@ import { fileURLToPath } from "node:url";
 
 export const workspaceIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 export const deploymentKeyPattern = /^oc_admin_[a-f0-9]{64}$/;
+export const localAdminPassword = "123";
 const accountPattern = /^[a-zA-Z0-9_.@-]{1,64}$/;
-const hashPattern = /^scrypt-v1\$([a-f0-9]{32})\$([a-f0-9]{64})$/;
+const localAdminHashPrefix = "local-admin$";
+const hashPattern = /^(?:local-admin\$)?scrypt-v1\$([a-f0-9]{32})\$([a-f0-9]{64})$/;
 const scryptOptions = { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
 
 export interface ConsoleAccount {
@@ -32,9 +34,21 @@ export function validPasswordInput(value: unknown): value is string {
 export async function hashConsolePassword(password: string): Promise<string> {
   if (!validPasswordInput(password) || [...password].length < 15)
     throw new Error("Use at least 15 characters and no more than 1024 UTF-8 bytes.");
+  return encodePassword(password);
+}
+
+async function encodePassword(password: string) {
   const salt = randomBytes(16);
   const hash = await derive(password, salt);
   return `scrypt-v1$${salt.toString("hex")}$${hash.toString("hex")}`;
+}
+
+export async function hashLocalAdminPassword(): Promise<string> {
+  return localAdminHashPrefix + await encodePassword(localAdminPassword);
+}
+
+export function isLocalAdminHash(value?: string) {
+  return value?.startsWith(localAdminHashPrefix) === true;
 }
 
 export async function passwordMatches(password: string, stored: string): Promise<boolean> {
@@ -115,7 +129,8 @@ function withAccountsDatabase<T>(path: string, readOnly: boolean, run: (db: Data
 
 function validAccount(username: unknown, passwordHash: unknown) {
   return typeof username === "string" && accountPattern.test(username) &&
-    typeof passwordHash === "string" && hashPattern.test(passwordHash);
+    typeof passwordHash === "string" && hashPattern.test(passwordHash) &&
+    (!isLocalAdminHash(passwordHash) || username === "admin");
 }
 
 export function configureConsoleAccount(path: string, change: ConsoleAccountChange): void {

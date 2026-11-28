@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
+  isLocalAdminHash,
   passwordMatches,
   validPasswordInput,
   workspaceIdPattern,
@@ -14,7 +15,7 @@ const sessionSeconds = 8 * 60 * 60;
 const loginWindowMs = 10 * 60 * 1000;
 const cookieIdPattern = /^[A-Za-z0-9_-]{43}$/;
 const workspaceKeyPattern = /^oc_[a-f0-9]{64}$/;
-const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
+export const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 type Access =
   | { kind: "deployment"; authorization: string }
@@ -82,6 +83,7 @@ export class ConsoleSessions {
     accounts: readonly ConsoleAccount[],
     private readonly identify: (authorization: string, signal: AbortSignal) => Promise<User | null>,
     private readonly identifyDeployment: (authorization: string, signal: AbortSignal) => Promise<boolean>,
+    private readonly allowsLocalAdmin: (req: IncomingMessage) => boolean,
   ) {
     this.accounts = new Map(accounts.map((account) => [account.username, account]));
   }
@@ -96,6 +98,8 @@ export class ConsoleSessions {
     const id = cookieId(req, origin);
     const session = this.sessions.get(id);
     if (session?.origin !== origin.origin) return;
+    if (session.kind === "deployment" && isLocalAdminHash(this.accounts.get(session.account)?.passwordHash) &&
+        !this.allowsLocalAdmin(req)) return;
     if (session.expiresAt <= Date.now()) {
       this.sessions.delete(id);
       return;
@@ -161,7 +165,7 @@ export class ConsoleSessions {
     const payload = await loginPayload(req);
     const [session, identity] = Object.hasOwn(payload, "workspace_key")
       ? await this.keySession(payload, origin, signal)
-      : [await this.accountSession(payload, origin, signal), null] as const;
+      : [await this.accountSession(req, payload, origin, signal), null] as const;
     signal.throwIfAborted();
     const now = Date.now();
     for (const [id, entry] of this.sessions) {
@@ -187,13 +191,14 @@ export class ConsoleSessions {
     };
   }
 
-  private async accountSession(payload: Record<string, unknown>, origin: URL, signal: AbortSignal): Promise<Session> {
+  private async accountSession(req: IncomingMessage, payload: Record<string, unknown>, origin: URL, signal: AbortSignal): Promise<Session> {
     const { username, password } = payload;
     if (Object.keys(payload).length !== 2 || typeof username !== "string" || username.length > 64 || !validPasswordInput(password))
       throw new HttpError(400, "无效的登录请求");
     if (!this.accounts.size)
       throw new HttpError(503, "控制台尚未创建账号，请联系管理员");
-    const account = this.accounts.get(username);
+    const configured = this.accounts.get(username);
+    const account = isLocalAdminHash(configured?.passwordHash) && !this.allowsLocalAdmin(req) ? undefined : configured;
     const bucket = account?.username ?? "";
     const now = Date.now();
     const previous = this.attempts.get(bucket);

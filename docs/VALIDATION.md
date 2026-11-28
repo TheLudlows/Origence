@@ -7,6 +7,14 @@
 最新本地检查见首节；后续历史结果只适用于各自注明的提交，不代表本次 CI 状态。
 当前能力和后续工作见 [STATUS](STATUS.md)，本文只登记证据与限制。
 
+## 2026-11-28 · 本地管理员固定密码
+
+基于 main `2602893` 的改动，在 Windows 上使用 Rust 1.98.0 MSVC 和 Node.js 24.15.0 验证。
+
+- `npm --prefix ui test` 通过 34 项。回环控制台接受固定密码，通配地址监听、配置公开 origin 或连接远程 API 时拒绝。普通账号仍要求至少 15 个字符。
+- 隔离的 Windows `origence-deploy` 首次安装、重复安装和强制重装均通过，固定密码均可登录。退出测试环境后，安装器卸载了临时服务。
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline --all-targets -j 4 -- -D warnings` 和 `git diff --check` 均通过。验证范围为 Windows 部署和登录，未运行完整 Agent 安装验收。
+
 ## 2026-11-28 · 安装器归档延迟重放
 
 基于 main `772912e`，使用 Linux、Rust 1.98.0、Node.js 24.22.1 和新库合成数据。

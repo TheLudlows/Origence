@@ -3,6 +3,7 @@ import {
   configureConsoleAccount,
   consoleAccountsPath,
   hashConsolePassword,
+  hashLocalAdminPassword,
   initializeConsoleAccounts,
   prepareConsoleAccounts,
 } from "../dist/console-accounts.js";
@@ -10,6 +11,7 @@ import {
 const usage = `Usage: node scripts/console-accounts.mjs [--db PATH] COMMAND
   init
   set-password USERNAME                 read password from stdin
+  set-local-admin-password              configure the loopback admin account
   remove-account USERNAME`;
 
 async function readPassword() {
@@ -36,6 +38,10 @@ try {
     const passwordHash = await hashConsolePassword(await readPassword());
     prepareConsoleAccounts(path);
     configureConsoleAccount(path, { kind: command, username, passwordHash });
+  } else if (command === "set-local-admin-password" && length === 1) {
+    const passwordHash = await hashLocalAdminPassword();
+    prepareConsoleAccounts(path);
+    configureConsoleAccount(path, { kind: "set-password", username: "admin", passwordHash });
   }
   else if (command === "remove-account" && length === 2)
     configureConsoleAccount(path, { kind: command, username });
