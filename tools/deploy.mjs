@@ -5,26 +5,32 @@ import { check, execute } from "./installer/platform.mjs";
 import { activeService, listening, startService, stopService, waitForService } from "./installer/service.mjs";
 import { connectMcp, consoleLogin, endpointUrl, identity, isLoopback } from "./installer/protocol.mjs";
 import {
-  ask, credentialsPath, defaultEndpoint, npm, origenceBinary, repo, rollback, runInstaller,
+  ask, credentialsPath, defaultEndpoint, installationResult, npm, origenceBinary, progress, repo, rollback, runInstaller,
   saveCredentials, status, tokenPattern, withoutWorkspaceKey,
 } from "./installer/command.mjs";
 
 const account = "admin";
 const usage = `Usage: origence-deploy install [--endpoint URL] [--token KEY | --from-env]
-       origence-deploy uninstall
+       origence-deploy uninstall [--json]
 
---from-env               Read OC_SERVER_URL and OC_API_KEY
+--endpoint URL           Origence API origin, without /mcp (default ${defaultEndpoint})
+--token KEY              Workspace API key (prefer --from-env or the hidden prompt)
+--from-env               Read OC_SERVER_URL and OC_API_KEY without prompting
 --force                  Refresh deployment settings and reset a linked account password
 --data-dir PATH          Local backend data directory
 --ui-port PORT           Console port on 127.0.0.1 (default 3000)
 --origence PATH          Origence executable, if it is outside PATH and the checkout
 --verify-write           Create one labeled test Run and read it through the console
 --show-secrets           Print console and supplied workspace credentials to stdout
---credentials-file PATH  Write a new private JSON file outside Git (never overwrites)`;
+--credentials-file PATH  Write a new private JSON file outside Git (never overwrites)
+--json                   Emit JSON Lines, even in a terminal
+
+Use origence-setup to connect Claude Code or Codex after deployment.`;
 
 function prepareConsole() {
   const entry = join(repo, "ui", "dist", "server.js");
   if (!existsSync(entry) || !existsSync(join(repo, "ui", "dist", "public", "index.html"))) {
+    progress("Building the local web console. This may take a few minutes.");
     npm("--prefix", "ui", "ci", "--ignore-scripts", "--no-audit", "--no-fund");
     npm("--prefix", "ui", "run", "build");
   }
@@ -105,11 +111,12 @@ async function uninstall(state) {
   }, "Stopped the deployment's services and removed any managed console account. Backend data and backups are preserved.");
 }
 
-async function install(state, args) {
+async function install(state, args, terminalOutput) {
   const old = state.value.config;
   const interactive = process.stdin.isTTY && !args["from-env"];
+  progress("Preparing the Origence API and web console.");
   const endpointInput = args.endpoint ?? (args["from-env"] ? process.env.OC_SERVER_URL : old?.endpoint ?? process.env.OC_SERVER_URL)
-    ?? (interactive ? (await ask("Origence API endpoint [" + defaultEndpoint + "]: ")).trim() || defaultEndpoint : defaultEndpoint);
+    ?? (interactive ? (await ask("Origence API address [" + defaultEndpoint + "]: ")).trim() || defaultEndpoint : defaultEndpoint);
   const endpoint = endpointUrl(endpointInput);
   const sameEndpoint = old?.endpoint === endpoint.origin;
   const dataDir = localDataDir(args["data-dir"], state, sameEndpoint ? old : null);
@@ -122,7 +129,7 @@ async function install(state, args) {
   const local = isLoopback(endpoint) && endpoint.protocol === "http:";
   const token = args.token ?? (args["from-env"] ? process.env.OC_API_KEY : undefined)
     ?? (sameEndpoint ? old.token : undefined)
-    ?? (interactive && !local ? (await ask("Workspace API key (optional with a deployment key): ", true)).trim() || undefined : undefined);
+    ?? (interactive && !local ? (await ask("Workspace API key (press Enter to use an administrator credential): ", true)).trim() || undefined : undefined);
   check(!token || tokenPattern.test(token), "The workspace token is not valid printable credential text.");
   if (old && sameEndpoint && isLoopback(endpoint) && dataDir !== old.dataDir)
     check(!await listening(endpoint), "Stop the local API before selecting a different --data-dir.");
@@ -137,13 +144,14 @@ async function install(state, args) {
   delete env.ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY;
   execute(binary, ["--version"], { env, diagnosis: "Origence could not be executed" });
   status("executables", "success", "Origence is available.");
+  progress(local ? "Starting or checking the local Origence API." : "Checking the existing Origence API.");
   await ensureApi(state, endpoint, dataDir, binary, env);
   const managedKeyFile = join(dataDir, "deployment-admin.key");
   const managed = local && activeService(state, "api") && state.value.apiEndpoint === endpoint.origin;
   const deploymentKey = suppliedDeploymentKey
     ?? (sameEndpoint && old?.dataDir === dataDir ? old.deploymentKey : undefined)
     ?? (!token && managed && existsSync(managedKeyFile) ? readFileSync(managedKeyFile, "utf8").trimEnd() : undefined);
-  check(token || deploymentKey, "Supply a workspace API key or a deployment administrator credential.");
+  check(token || deploymentKey, "Supply a workspace API key, or set ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY for administrator sign-in.");
   if (deploymentKey) {
     check(/^oc_admin_[a-f0-9]{64}$/.test(deploymentKey), "Invalid deployment administrator credential format.");
     const response = await fetch(new URL("/admin/deployment/me", endpoint), {
@@ -207,6 +215,7 @@ async function install(state, args) {
     uiEnv.ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY = deploymentKey;
   }
   delete uiEnv.ORIGENCE_UI_ORIGIN;
+  progress("Starting or checking the console and verifying sign-in.");
   await ensureConsole(state, config, old, uiEnv);
   const login = mode === "workspace" ? { workspace_key: token } : { username: account, password: config.password };
   const consoleSession = await consoleLogin(ui, login, config.workspace, config.key, mode);
@@ -233,19 +242,39 @@ async function install(state, args) {
     login_mode: mode, token, ...(mode !== "workspace" ? login : {}),
     ...(deploymentKey ? { deployment_admin_key: deploymentKey } : {}) };
   if (credentialFile) saveCredentials(credentialFile, credentials);
-  if (args["show-secrets"] || interactive) {
-    const displayed = { ...credentials };
-    if (!args["show-secrets"]) {
-      delete displayed.token;
-      delete displayed.deployment_admin_key;
-    }
-    status("installation", "success", displayed);
-  } else {
-    status("installation", "success", { endpoint: endpoint.origin, workspace_id: who?.workspace_id, role: who?.role ?? "deployment_admin",
-      ui, login_mode: mode, credentials: "Use --show-secrets or --credentials-file to obtain console credentials." });
-  }
   delete state.value.bootstrap;
   state.save();
+
+  const showSecrets = args["show-secrets"];
+  const showPassword = showSecrets || interactive && terminalOutput;
+  const credentialHint = "Use --credentials-file PATH to export credentials, or --show-secrets to print them.";
+  const detail = showSecrets ? credentials : {
+    endpoint: endpoint.origin, workspace_id: who?.workspace_id, role: credentials.role,
+    ui, login_mode: mode, credentials: credentialHint,
+  };
+  installationResult(detail, {
+    title: "Origence deployment ready",
+    fields: [
+      ["Console", ui],
+      ["API", endpoint.origin],
+      ["Backend data", managed ? dataDir : undefined],
+      ["Sign-in method", mode === "deployment" ? "Administrator account" : "Workspace API key"],
+      ["Username", credentials.username],
+      ["Password", showPassword ? credentials.password : undefined],
+      ["Workspace", who?.workspace_id],
+      ["Credentials file", credentialFile],
+      ["Workspace key", showSecrets ? token : undefined],
+      ["Administrator key", showSecrets ? deploymentKey : undefined],
+    ],
+    next: mode === "deployment" ? [
+      "Open the console URL to sign in as the administrator.",
+      ...(!showPassword && !credentialFile ? [credentialHint] : []),
+      "Create or select a workspace, then run origence-setup with its key to connect an Agent.",
+    ] : [
+      "Open the console URL and sign in with your workspace API key.",
+      "Run origence-setup with the same key to connect an Agent.",
+    ],
+  });
 }
 
 await runInstaller({

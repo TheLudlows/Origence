@@ -2,7 +2,8 @@ import { realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { connectClaude, connectCodex, removeClaude, removeCodex } from "./installer/agents.mjs";
 import {
-  ask, defaultEndpoint, npm, repo, rollback, runInstaller, status, tokenPattern, withoutWorkspaceKey,
+  ask, defaultEndpoint, installationResult, npm, progress, repo, rollback, runInstaller, status,
+  tokenPattern, withoutWorkspaceKey,
 } from "./installer/command.mjs";
 import {
   check, executable, keyFingerprint, prependPath, restoreUserEnvironment,
@@ -17,16 +18,19 @@ const agents = {
     profile: "CODEX_HOME", connect: connectCodex },
 };
 const usage = `Usage: origence-setup install [--agent claude|codex|both] [--endpoint URL] [--token KEY | --from-env]
-       origence-setup uninstall
+       origence-setup uninstall [--json]
 
---agent CLIENT           Install Claude Code (default), Codex, or both
---from-env               Read OC_SERVER_URL and OC_API_KEY
---force                  Update settings for all installed agents
+--agent CLIENT             Install Claude Code (default), Codex, or both
+--endpoint URL             Origence API origin, without /mcp (default ${defaultEndpoint})
+--token KEY                Workspace API key (prefer --from-env or the hidden prompt)
+--from-env                 Read OC_SERVER_URL and OC_API_KEY without prompting
+--force                    Update settings for all installed agents
 --turn-sync-project DIR    Archive private turns for this project
 --turn-sync-all-projects   Archive new private turns from all directories (default for new setups)
---no-turn-sync           Pause private turn archiving
---claude PATH            Claude Code executable, if it is outside PATH
---codex PATH             Codex executable, if it is outside PATH
+--no-turn-sync             Pause private turn archiving
+--claude PATH              Claude Code executable, if it is outside PATH
+--codex PATH               Codex executable, if it is outside PATH
+--json                     Emit JSON Lines, even in a terminal
 
 Use origence-deploy to start a local API and console.`;
 
@@ -57,6 +61,7 @@ function clientBinary(state, name, selected) {
   const bin = join(prefix, "node_modules", ".bin", agent.binary);
   const installed = executable(agent.binary) ?? executable(bin);
   if (installed) return installed;
+  progress(`Installing the ${agent.label} client with npm.`);
   npm("install", "--prefix", prefix, "--no-audit", "--no-fund", agent.package);
   const binary = executable(bin);
   check(binary, `${agent.label} was not installed. Install it or pass its native executable with --${name}.`);
@@ -97,8 +102,11 @@ async function workspaceCredential(endpoint, token, interactive) {
       return { token, who: existing };
     }
   }
-  if (interactive) token = (await ask("Workspace API key: ", true)).trim();
-  check(token, "Supply a workspace API key for the existing Origence API.");
+  if (interactive) {
+    progress("Use the key for the workspace you want to connect. Your input is hidden.");
+    token = (await ask("Workspace API key: ", true)).trim();
+  }
+  check(token, "Enter a workspace API key at the terminal prompt, or set OC_SERVER_URL and OC_API_KEY and use --from-env.");
   check(tokenPattern.test(token), "The workspace token is not valid printable credential text.");
   return { token, who: await identity(endpoint, token) };
 }
@@ -117,8 +125,9 @@ async function install(state, args) {
   const archiveScope = args["no-turn-sync"] ? "" : args["turn-sync-all-projects"] ? "*" : projectOption ?? previousScope;
   const allProjects = projectOption === undefined && archiveScope === "*";
   const interactive = process.stdin.isTTY && !args["from-env"];
+  progress("Preparing Origence Agent setup.");
   const endpointInput = args.endpoint ?? (args["from-env"] ? process.env.OC_SERVER_URL : old?.endpoint ?? process.env.OC_SERVER_URL)
-    ?? (interactive ? (await ask("Origence API endpoint [" + defaultEndpoint + "]: ")).trim() || defaultEndpoint : defaultEndpoint);
+    ?? (interactive ? (await ask("Origence API address [" + defaultEndpoint + "]: ")).trim() || defaultEndpoint : defaultEndpoint);
   const endpoint = endpointUrl(endpointInput).origin;
   const allInstalledSelected = installed.every(name => selected.includes(name));
   check(!allProjects || allInstalledSelected,
@@ -132,6 +141,7 @@ async function install(state, args) {
     : old?.token ?? process.env.OC_API_KEY;
   const offerKeyChoice = interactive && args.token === undefined;
   const initialKey = args.token ?? (args["from-env"] ? process.env.OC_API_KEY : savedKey());
+  progress("Checking the workspace API key.");
   const { token, who } = await workspaceCredential(endpoint, initialKey, offerKeyChoice);
   const previousFingerprint = state.value.registry?.OC_API_KEY?.fingerprint;
   const keyChanged = windows
@@ -152,11 +162,13 @@ async function install(state, args) {
   }
   const turnSync = !archiveScope || allProjects ? archiveScope : turnSyncProject(archiveScope);
   status("whoami", "success", { workspace_id: who.workspace_id, role: who.role });
+  progress("Checking the Origence MCP connection.");
   const mcp = await connectMcp(endpoint, token, who.workspace_id);
   status("http-mcp", "success", { tools: mcp.toolCount, workspace_id: who.workspace_id });
-  if (allProjects) {
-    const name = await workspaceName(endpoint, token, who.workspace_id);
+  const name = allProjects ? await workspaceName(endpoint, token, who.workspace_id) : undefined;
+  if (name) {
     status("turn-sync", "configured", { scope: "all-projects", workspace_name: name, workspace_id: who.workspace_id });
+    progress(`Private archiving will send new turns from all directories to ${name} (${who.workspace_id}).`);
   }
 
   const env = withoutWorkspaceKey(process.env);
@@ -180,14 +192,31 @@ async function install(state, args) {
   check(executable("node", env.PATH), "Node.js 24 must be on the Agent hook PATH.");
   const vars = { OC_API_KEY: token, OC_SERVER_URL: endpoint, OC_WORKSPACE_ID: who.workspace_id,
     OC_TURN_SYNC_PROJECT: turnSync };
-  for (const name of selected) agents[name].connect(state, clients[name], { ...env, ...vars }, endpoint, allProjects);
+  for (const name of selected) {
+    progress(`Configuring the Origence plugin for ${agents[name].label}.`);
+    agents[name].connect(state, clients[name], { ...env, ...vars }, endpoint, allProjects);
+  }
   writeUserEnvironment(state, vars, dirs);
   state.value.config = { endpoint, ...(windows ? {} : { token }),
     workspace: who.workspace_id, key: who.id, turnSyncProject: turnSync };
   state.save();
   status("user-environment", "success", "Saved the Agent environment. Restart your terminal and the selected clients.");
-  status("installation", "success", { endpoint, workspace_id: who.workspace_id, role: who.role,
-    agents: selected, private_turn_sync: Boolean(turnSync) });
+  installationResult({ endpoint, workspace_id: who.workspace_id, role: who.role,
+    agents: selected, private_turn_sync: Boolean(turnSync) }, {
+    title: "Origence Agent setup complete",
+    fields: [
+      ["Clients", selected.map(name => agents[name].label).join(", ")],
+      ["API", endpoint],
+      ["Workspace", name ? `${name} (${who.workspace_id})` : who.workspace_id],
+      ["Private archiving", allProjects ? "On for all directories" : turnSync ? "On for the selected project" : "Paused"],
+      ["Project", turnSync && !allProjects ? turnSync : undefined],
+    ],
+    next: [
+      "Reopen your terminal and the configured clients.",
+      "In each client, use /mcp to check the connection and context_session to verify the workspace.",
+      ...(selected.includes("codex") ? ["In Codex, review the Origence hooks in /hooks and trust them if approved."] : []),
+    ],
+  });
 }
 
 await runInstaller({

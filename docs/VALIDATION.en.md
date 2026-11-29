@@ -2,7 +2,14 @@
 
 **English** · [简体中文](VALIDATION.md)
 
-The latest local verification was 2026-11-28. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
+The latest local verification was 2026-11-29. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
+
+## 2026-11-29 · Installer terminal prompts and results
+
+Verified changes based on main `59e6ce7` on Linux with Node.js 24.22.1, Rust 1.98.0, and isolated synthetic data.
+
+- `tools/installer_smoke.py` passed deployment, Claude Code and Codex setup, session archiving, reinstall, and uninstall. A synthetic terminal verified sign-in information in the deployment summary, archive scope in the Agent summary, an actionable error for a missing executable, and JSON Lines with credentials hidden when `--json` is used in an interactive terminal.
+- All 16 Node Hook and managed Run tests passed. Both Unix launchers passed checks for missing Node.js, help, and JSON uninstall output. Node, Python, and shell syntax checks, Rust formatting, strict Clippy, and diff checks passed. Native Windows acceptance has yet to run.
 
 ## 2026-11-28 · All-directory default for Agent archiving
 
