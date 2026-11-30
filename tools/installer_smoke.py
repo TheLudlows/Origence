@@ -96,7 +96,7 @@ def fresh_windows_environment():
         kernel.CloseHandle(token)
 
 
-def installer(env, commands, forbidden, expected=0, *, entry=None, cwd=REPO):
+def installer(env, commands, forbidden, expected=0, *, entry=None, cwd=REPO, text_output=False):
     entry = entry or ["node", str(REPO / "tools/install.mjs")]
     # On Windows the public launcher is a .cmd file. Its test arguments are fixture values.
     shell = WINDOWS and entry[0].lower().endswith(".cmd")
@@ -104,18 +104,21 @@ def installer(env, commands, forbidden, expected=0, *, entry=None, cwd=REPO):
                            creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0,
                            capture_output=True, text=True, encoding="utf-8", timeout=150)
     sanitized(child.stdout + child.stderr, forbidden)
-    require(child.returncode == expected, "Unexpected installer result: " + child.stdout[-3000:])
+    require(child.returncode == expected, "Unexpected installer result: " + (child.stdout + child.stderr)[-3000:])
+    if text_output:
+        return child.stdout, child.stderr
     return {item["step"]: item for line in child.stdout.splitlines() if line
             for item in [json.loads(line)]}
 
 
-def interactive_setup(env, commands, prompts, forbidden, expected=0, *, cwd=REPO):
-    # Drive the real readline prompts over a synthetic terminal on Windows and Linux.
+def interactive_installer(env, commands, prompts, forbidden, expected=0, *, cwd=REPO, script="install.mjs", tty=False):
+    # Drive the real prompts and output selection without depending on a Windows or Unix PTY.
     terminal = """
 import { PassThrough } from "node:stream";
 import { pathToFileURL } from "node:url";
 const replies = JSON.parse(process.env.ORIGENCE_TEST_PROMPTS);
 delete process.env.ORIGENCE_TEST_PROMPTS;
+if (process.env.ORIGENCE_TEST_TERMINAL === "1") process.stdout.isTTY = true;
 const input = new PassThrough();
 input.isTTY = true;
 Object.defineProperty(process, "stdin", { value: input });
@@ -129,13 +132,13 @@ process.stderr.write = (chunk, ...args) => {
 };
 await import(pathToFileURL(process.argv[1]).href);
 if (replies.length) {
-    write("Expected workspace-key prompt was not reached.\\n");
+    write("Expected installer prompt was not reached.\\n");
     process.exitCode = 2;
 }
 """
-    entry = ["node", "--input-type=module", "--eval", terminal, "--", str(REPO / "tools/install.mjs")]
-    return installer(dict(env, ORIGENCE_TEST_PROMPTS=json.dumps(prompts)), commands, forbidden, expected,
-                     entry=entry, cwd=cwd)
+    entry = ["node", "--input-type=module", "--eval", terminal, "--", str(REPO / "tools" / script)]
+    return installer(dict(env, ORIGENCE_TEST_PROMPTS=json.dumps(prompts), ORIGENCE_TEST_TERMINAL=str(int(tty))),
+                     commands, forbidden, expected, entry=entry, cwd=cwd, text_output=tty and "--json" not in commands)
 
 
 def check_hook(project, env, credentials, archive_project):
@@ -258,17 +261,20 @@ def smoke(binary, claude, codex, root, browser):
                             expected=1, entry=setup_cmd, cwd=root)
         require("Choose one" in overlap["installation"]["detail"] and not state.exists(),
                 "Conflicting archive modes must fail before setup saves settings")
-        absent = installer(env, ["install", *deploy_args, "--origence", str(root / "missing" / "origence")], [], expected=1, entry=deploy_cmd, cwd=root)
-        require("requested Origence executable could not be found" in absent["installation"]["detail"]
-                and not data.exists(), "Missing Origence executable must be diagnosed before creating a workspace")
+        stdout, stderr = interactive_installer(
+            env, ["install", *deploy_args, "--origence", str(root / "missing" / "origence")], [], [],
+            expected=1, cwd=root, script="deploy.mjs", tty=True)
+        require(not stdout.strip() and "Error: The requested Origence executable could not be found" in stderr
+                and "--origence" in stderr and not data.exists(),
+                "Missing Origence executable must produce a terminal diagnostic before creating a workspace")
         invalid = "invalid-installer-fixture-key"
         unreachable = installer(dict(env, OC_SERVER_URL=endpoint, OC_API_KEY=invalid),
                                 ["install", "--from-env", *setup_args], [invalid],
                                 expected=1, entry=setup_cmd, cwd=root)
         require("could not reach" in unreachable["installation"]["detail"] and not data.exists() and not state.exists(),
                 "Agent setup against an unreachable API must not deploy a service or save state")
-        initial = installer(env, ["install", *deploy_args, "--credentials-file", str(output)],
-                            forbidden, entry=deploy_cmd, cwd=root)
+        initial = interactive_installer(env, ["install", "--json", *deploy_args, "--credentials-file", str(output)],
+                                        [], forbidden, cwd=root, script="deploy.mjs", tty=True)
         credentials = json.loads(output.read_text(encoding="utf-8"))
         forbidden = [credentials["deployment_admin_key"]]
         sanitized(initial, forbidden)
@@ -277,6 +283,13 @@ def smoke(binary, claude, codex, root, browser):
                 and "password" not in initial["installation"]["detail"]
                 and initial["deployment-admin-session"]["status"] == "success",
                 "Fresh startup must register an administrator without provisioning a workspace")
+        stdout, stderr = interactive_installer(env, ["install", *deploy_args], [], forbidden,
+                                               cwd=root, script="deploy.mjs", tty=True)
+        lines = [" ".join(line.split()) for line in stdout.splitlines()]
+        require("Origence deployment ready" in stdout and credentials["ui"] in stdout and endpoint in stdout
+                and "Administrator account" in stdout and f"Password {credentials['password']}" in lines
+                and "origence-setup" in stdout and "verifying sign-in" in stderr,
+                "Terminal deployment must show where to sign in and how to connect an Agent")
         admin = {"Authorization": "Bearer " + credentials["deployment_admin_key"]}
         created, _ = request(endpoint + "/admin/deployment/workspaces/" + str(uuid.uuid4()),
                              payload={"name": "Installer synthetic"}, headers=admin, method="PUT")
@@ -312,9 +325,10 @@ def smoke(binary, claude, codex, root, browser):
         # The console is already listening. Agent setup only needs the API.
         if WINDOWS:
             set_registry_workspace_key(None)
-        claude_only = interactive_setup(env, ["install", "--endpoint", endpoint, "--agent", "claude",
-                                              "--claude", str(claude)],
-                                        [("Workspace API key: ", credentials["token"])], forbidden, cwd=subdir)
+        claude_only = interactive_installer(env, ["install", "--json", "--endpoint", endpoint, "--agent", "claude",
+                                                  "--claude", str(claude)],
+                                            [("Workspace API key: ", credentials["token"])], forbidden, cwd=subdir,
+                                            tty=True)
         require("claude-code" in claude_only and "codex" not in claude_only,
                 "Selecting Claude must leave Codex untouched")
         require(claude_only["installation"]["detail"]["private_turn_sync"] is True,
@@ -349,8 +363,14 @@ def smoke(binary, claude, codex, root, browser):
                 "Agent setup must migrate a legacy journal without changing deployment settings")
         if WINDOWS:
             sanitized(replay["agent"], forbidden)
-        interactive_setup(rerun_env, ["install", "--agent", "both"],
-                          [("Reuse the current workspace API key? [Y/n]", "")], forbidden, cwd=root)
+        stdout, stderr = interactive_installer(rerun_env, ["install", "--agent", "both"],
+                                               [("Reuse the current workspace API key? [Y/n]", "")], forbidden,
+                                               cwd=root, tty=True)
+        require("Origence Agent setup complete" in stdout and "Claude Code, Codex" in stdout
+                and "On for the selected project" in stdout and project.name in stdout
+                and credentials["workspace_id"] in stdout and "context_session" in stdout and "/hooks" in stdout
+                and "Checking the Origence MCP connection" in stderr,
+                "Terminal setup must show both clients, their workspace, archive scope, and how to verify access")
         require(json.loads(state.read_text(encoding="utf-8")) == replay,
                 "Agent setup rerun must reuse the same settings and ownership")
         actual = None
@@ -382,9 +402,11 @@ def smoke(binary, claude, codex, root, browser):
         if browser:
             check_browser(env, credentials, hook_run, forbidden)
 
-        all_projects = installer(env_key, ["install", "--from-env", *setup_args, "--turn-sync-all-projects"],
-                                 forbidden, entry=setup_cmd, cwd=root)
-        require(all_projects["turn-sync"]["detail"] == destination
+        stdout, stderr = interactive_installer(env_key, ["install", "--from-env", *setup_args, "--turn-sync-all-projects"],
+                                               [], forbidden, cwd=root, tty=True)
+        require("On for all directories" in stdout
+                and f"{destination['workspace_name']} ({destination['workspace_id']})" in stdout
+                and "Private archiving will send new turns from all directories" in stderr
                 and json.loads(state.read_text(encoding="utf-8"))["agent"]["config"]["turnSyncProject"] == "*",
                 "All-directory setup must report the destination workspace and save the new mode")
         if WINDOWS:
@@ -467,18 +489,18 @@ def smoke(binary, claude, codex, root, browser):
                                      headers={"Authorization": "Bearer " + replacement_key["token"]})
         require(current_session == session, "The rotated Key must keep its logical session")
         rejected_prompt = ("The current workspace API key was rejected (HTTP 401).", None)
-        invalid_replacement = interactive_setup(new_env, ["install", "--agent", "both"],
+        invalid_replacement = interactive_installer(new_env, ["install", "--agent", "both"],
                                                 [rejected_prompt, ("Workspace API key: ", config["token"])],
                                                 forbidden, expected=1, cwd=root)
         require("401" in invalid_replacement["installation"]["detail"]
                 and json.loads(state.read_text(encoding="utf-8"))["agent"] == agent,
                 "An invalid replacement must fail authentication and preserve the saved Agent configuration")
         replacement_prompts = [rejected_prompt, ("Workspace API key: ", replacement_key["token"])]
-        single = interactive_setup(new_env, ["install", "--agent", "claude"], replacement_prompts, forbidden,
+        single = interactive_installer(new_env, ["install", "--agent", "claude"], replacement_prompts, forbidden,
                                    expected=1, cwd=root)
         require("--agent both" in single["installation"]["detail"],
                 "Changing a shared Key must require selecting both clients")
-        declined = interactive_setup(new_env, ["install", "--agent", "both"],
+        declined = interactive_installer(new_env, ["install", "--agent", "both"],
                                      [*replacement_prompts, ("Update both clients? [y/N]", "")], forbidden,
                                      expected=1, cwd=root)
         require("change canceled" in declined["installation"]["detail"]

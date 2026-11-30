@@ -7,7 +7,9 @@ Run from a checkout or distribution containing `bin/`, `tools/`, `ui/`, and the 
 | Task | Command | Inputs |
 | --- | --- | --- |
 | Connect Claude Code or Codex to Origence | `origence-setup` | Client selection, running API URL, workspace key |
-| Run Origence and its console locally | `origence-deploy` | New workspace name, or existing API URL and workspace key |
+| Run Origence and its console locally | `origence-deploy` | Defaults for a fresh local install. For an existing API, provide its URL and a workspace key or administrator credential. |
+
+In a terminal, both commands show progress, a result summary, and next steps. Redirecting stdout produces JSON Lines. Pass `--json` to request that format explicitly. Both commands support `--help`.
 
 ## Connect an Agent
 
@@ -33,7 +35,7 @@ On Windows, Agent setup persists the workspace key only in the `OC_API_KEY` user
 
 With a writable key, `origence-setup` enables [automatic session archiving](CLIENTS.en.md#automatic-session-archiving) for new turns from all directories by default. A saved selection takes precedence, followed by an existing `OC_TURN_SYNC_PROJECT`. Use `--turn-sync-project <directory>` to limit archiving to one project, `--turn-sync-all-projects` to switch back to all directories, or `--no-turn-sync` to pause. All-directory mode displays the destination workspace name and checks for or updates to a compatible plugin version. Both clients share the setting. Use `--agent both` to configure all-directory mode if both are installed.
 
-Restart the terminal and clients, then use `/mcp` to check the connection and `context_session` to confirm the workspace. Follow Codex's trust flow in `/hooks` for the installed hooks. Claude Code and Codex share the endpoint and key. If both are connected, use `--agent both` to change the key interactively and confirm the update for both clients. When changing the endpoint or replacing a key non-interactively, use `--force` and select all connected clients.
+The setup summary lists the configured clients, API URL, workspace, and current archive scope. Restart the terminal and clients, then use `/mcp` to check the connection and `context_session` to confirm the workspace. Follow Codex's trust flow in `/hooks` for the installed hooks. Claude Code and Codex share the endpoint and key. If both are connected, use `--agent both` to change the key interactively and confirm the update for both clients. When changing the endpoint or replacing a key non-interactively, use `--force` and select all connected clients.
 
 Run `origence-setup uninstall` from a restarted terminal, or use the platform launcher above with `uninstall`. This rolls back the Agent plugins, MCP overrides, and environment changes it owns. The deployment command manages services and the console.
 
@@ -51,7 +53,7 @@ A local installation starts the API and console. The console defaults to `127.0.
 
 The installer enables account and password sign-in when it obtains a deployment administrator credential. If you supply only a workspace Key to connect to an existing service, use that Key to sign in.
 
-First startup creates the deployment administrator. A loopback console connected to a local HTTP API uses `admin` with the fixed password `123`. The installer generates a random administrator password when connecting to a remote API. Obtain sign-in details interactively, with `--credentials-file`, or with explicit `--show-secrets`. Create a workspace as the administrator, then use its key to connect an Agent. For an existing server, supply a workspace key or set `ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY` to install the console for an administrator. `--verify-write` requires a workspace key with write access.
+First startup creates the deployment administrator. A loopback console connected to a local HTTP API uses `admin` with the fixed password `123`. The installer generates a random administrator password when connecting to a remote API. The deployment summary shows the console URL and sign-in method. The interactive terminal summary also shows the administrator password. Use `--credentials-file <path>` to export sign-in details. Printing API keys in any output, or the password in JSON, requires explicit `--show-secrets`. Create a workspace as the administrator, then use its key to connect an Agent. For an existing server, supply a workspace key or set `ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY` to install the console for an administrator. `--verify-write` requires a workspace key with write access.
 
 Run `./bin/origence-deploy uninstall` or `.\bin\origence-deploy.cmd uninstall` from the checkout. It stops deployment-managed processes and removes account configuration that it owns. Databases, backups, exported credentials, and Agent plugins are retained. Existing all-in-one journals are read by ownership. To roll back a former all-in-one install completely, run both uninstall commands. Private state and service logs are under `%LOCALAPPDATA%\Origence\installer` on Windows or `~/.origence/installer` on Unix.
 

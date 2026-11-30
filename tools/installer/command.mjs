@@ -11,8 +11,37 @@ import {
 
 export const repo = resolve(fileURLToPath(new URL("../../", import.meta.url)));
 export const defaultEndpoint = "http://127.0.0.1:8080";
-export const status = (step, state, detail) => console.log(JSON.stringify({ step, status: state, detail }));
 export const tokenPattern = /^[\x21-\x7e]{1,512}$/;
+let terminalOutput = false;
+
+// A workspace name, file path or error must not introduce terminal control sequences.
+const terminalText = value => String(value).replace(/[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, "�");
+
+export function status(step, state, detail) {
+  if (!terminalOutput) {
+    console.log(JSON.stringify({ step, status: state, detail }));
+  } else if (state === "failure") {
+    const label = step === "installation" ? "Error" : step;
+    process.stderr.write(`${label}: ${terminalText(detail)}\n`);
+  } else if (step === "uninstall" || step === "codex-mcp") {
+    console.log(terminalText(detail));
+  }
+}
+
+export function progress(message) {
+  if (terminalOutput) process.stderr.write(terminalText(message) + "\n");
+}
+
+export function installationResult(detail, { title, fields, next }) {
+  if (!terminalOutput) {
+    status("installation", "success", detail);
+    return;
+  }
+  const rows = fields.filter(([, value]) => value !== undefined);
+  const width = Math.max(...rows.map(([label]) => label.length));
+  const lines = rows.map(([label, value]) => `  ${label.padEnd(width)}  ${terminalText(value)}`);
+  console.log(["", title, ...lines, "", "Next steps", ...next.map(line => "  " + line)].join("\n"));
+}
 
 function options(name, strings, flags) {
   const args = process.argv.slice(2);
@@ -21,14 +50,14 @@ function options(name, strings, flags) {
   try {
     ({ values } = parseArgs({ args, options: Object.fromEntries([
       ...strings.map(name => [name, { type: "string" }]),
-      ...["from-env", "force", "uninstall", "help", ...flags].map(name => [name, { type: "boolean" }]),
+      ...["from-env", "force", "uninstall", "help", "json", ...flags].map(name => [name, { type: "boolean" }]),
     ]) }));
   } catch {
     throw new Error(`Invalid arguments. Run ${name} --help.`);
   }
   check(command !== "install" || !values.uninstall, `Use ${name} uninstall to roll back the installation.`);
   if (command === "uninstall" || values.uninstall) {
-    check(Object.keys(values).every(name => name === "uninstall" || name === "help"),
+    check(Object.keys(values).every(name => ["uninstall", "help", "json"].includes(name)),
       "Uninstall accepts no setup options.");
     values.uninstall = true;
   }
@@ -133,6 +162,7 @@ export function origenceBinary(selected) {
   ]) if (file) return file;
   const cargo = executable("cargo");
   check(cargo, "Origence is missing. Provide --origence, or install the Rust toolchain and build dependencies.");
+  progress("Building the Origence executable. This may take a few minutes.");
   const target = resolve(process.env.CARGO_TARGET_DIR ?? join(repo, "target"));
   execute(cargo, ["build", "--locked", "--bin", "origence", "--target-dir", target], {
     cwd: repo, env: withoutWorkspaceKey(process.env), timeout: 1_800_000, diagnosis: "Origence could not be built. Check the Rust toolchain, native build tools and Cargo registry",
@@ -180,6 +210,7 @@ export async function rollback(state, steps, detail) {
 }
 
 export async function runInstaller({ name, scope, usage, strings, flags, install, uninstall }) {
+  terminalOutput = Boolean(process.stdout.isTTY && !process.argv.slice(2).includes("--json"));
   try {
     const args = options(name, strings, flags);
     if (args.help) {
@@ -198,7 +229,7 @@ export async function runInstaller({ name, scope, usage, strings, flags, install
     const release = lock(dir);
     try {
       const state = installerState(dir, scope);
-      if (!args.uninstall) await install(state, args);
+      if (!args.uninstall) await install(state, args, terminalOutput);
       else if (state.installed) await uninstall(state);
       else status("uninstall", "skipped", "No settings were found for this command.");
     } finally { release(); }

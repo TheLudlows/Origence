@@ -2,10 +2,17 @@
 
 **简体中文** · [English](VALIDATION.en.md)
 
-最近一次本地核验为 2026-11-28，代码基线按各节所列提交。2026-11-17 的验证记录已同步至 main
+最近一次本地核验为 2026-11-29，代码基线按各节所列提交。2026-11-17 的验证记录已同步至 main
 [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a)。
 最新本地检查见首节；后续历史结果只适用于各自注明的提交，不代表本次 CI 状态。
 当前能力和后续工作见 [STATUS](STATUS.md)，本文只登记证据与限制。
+
+## 2026-11-29 · 安装器终端提示与结果
+
+基于 main `59e6ce7`，在 Linux 使用 Node.js 24.22.1、Rust 1.98.0 和隔离合成数据验证。
+
+- `tools/installer_smoke.py` 通过部署、Claude Code 与 Codex 接入、会话归档、重装及卸载。使用合成终端验证部署摘要显示登录方式、双客户端摘要显示归档范围、缺少二进制时输出可操作的错误，以及 `--json` 在交互终端中保留逐行 JSON 并隐藏凭据。
+- 16 项 Node Hook 和托管 Run 测试通过。两个 Unix 入口的缺少 Node.js 提示、帮助和 JSON 卸载输出已核对。Node、Python、Shell 语法、Rust 格式、严格 Clippy 和 diff 检查通过。Windows 原生验收待运行。
 
 ## 2026-11-28 · Agent 默认不限目录归档
 
