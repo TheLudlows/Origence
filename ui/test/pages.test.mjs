@@ -593,12 +593,13 @@ test("five-page DOM flows preserve API contracts, retry identity, version links 
   await t.test("standalone evidence is captured and displayed without a user-facing version", async () => {
     click("记忆管理");
     await wait(() => document.body.textContent.includes(evidence.title));
-    const rows = [...document.querySelectorAll("tbody tr")];
+    const rows = [...document.querySelectorAll(".memory-entry")];
     const evidenceRow = rows.find((row) => row.textContent.includes(evidence.title));
     assert.ok(evidenceRow);
-    assert.equal(evidenceRow.querySelectorAll("td")[3].textContent, "—");
+    assert.match(evidenceRow.textContent, /独立证据/);
+    assert.doesNotMatch(evidenceRow.textContent, /版本 v1/);
     const confirmedRow = rows.find((row) => row.textContent.includes(asset.title));
-    assert.equal(confirmedRow.querySelectorAll("td")[3].textContent, "v1");
+    assert.match(confirmedRow.textContent, /版本 v1/);
 
     click("从文本提取");
     const dialog = document.querySelector("dialog");
@@ -665,7 +666,7 @@ test("five-page DOM flows preserve API contracts, retry identity, version links 
     assert.equal(first.has("after"), false);
     assert.deepEqual(JSON.parse(first.get("memory_filter")), {subject:{kind:"service",stable_id:"Atlas"},predicate:"release.rule",context:{env:"staging"}});
     click("加载下一页");
-    await wait(() => document.querySelector("table")?.textContent.includes("Atlas"));
+    await wait(() => document.querySelector(".memory-entry")?.textContent.includes("Atlas"));
     assert.equal(catalogQueries.at(-1).get("after"), ids.asset);
     assert.equal(catalogQueries.at(-1).get("memory_filter"), first.get("memory_filter"));
     control("完整适用条件").value = '{"env":"production"}';
@@ -1057,7 +1058,7 @@ test("deployment navigation opens a sole workspace and scopes sidebar actions", 
   assert.equal(activeWorkspace(), beta.name);
   assert.equal(title(), "记忆");
   assert.equal(memory.getAttribute("aria-current"), "page");
-  assert.equal(lastPath, `${prefix}/${beta.workspace_id}/assets?kind=memory`);
+  assert.equal(lastPath, `${prefix}/${beta.workspace_id}/assets?kind=memory&limit=12`);
   assert.equal(root.querySelector("main nav"), null);
 
   const create = root.querySelector('.sidebar .workspace-heading button[aria-label="新建工作区"]');

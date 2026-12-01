@@ -30,6 +30,7 @@ export interface Asset {
   semantic_status?: string;
   semantic_values?: unknown[];
   source_event_id: string;
+  source_turn?: { session_id: string; turn_id: string; sequence: number };
   content_hash: string;
   restored_from: number | null;
 }

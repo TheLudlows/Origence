@@ -1,3 +1,5 @@
+import { memoryCatalog, memoryTitle } from "./memory-catalog.js";
+import { questionAnswer } from "./sessions.js";
 import { api, ApiError } from "./api.js";
 import {
   badge,
@@ -87,7 +89,7 @@ export async function assetsPage(
           const source = !global ? sourcePreviewTarget() : null;
           hits.append(
             panel(
-              item.title || short(item.asset_id),
+              item.kind === "memory" ? memoryTitle(item) : item.title || short(item.asset_id),
               global ? badge("全局知识") : null,
               code(item.content),
               code(item.locator),
@@ -132,7 +134,6 @@ export async function assetsPage(
     ["", "不限"], ["true", "已知显式身份"], ["false", "未知身份"],
   ]);
   let appliedFilter = "{}";
-  let catalogRequest: AbortController | undefined;
   const applyFilter = form(async () => {
     try {
       if (Boolean(subjectKind.value) !== Boolean(subjectId.value))
@@ -144,11 +145,7 @@ export async function assetsPage(
       if (conditions.value.trim()) filter.context = parseObject(conditions.value);
       if (identified.value) filter.identified = identified.value === "true";
       appliedFilter = JSON.stringify(filter);
-      catalogRequest?.abort();
-      items = [];
-      after = null;
-      list.replaceChildren();
-      await load();
+      await memories?.reload();
     } catch (e) {
       message(error, e);
     }
@@ -168,7 +165,7 @@ export async function assetsPage(
   let items: Asset[] = [],
     after: string | null = null;
   const render = () => {
-    const filtered = kind === "memory" ? items : items.filter((a) =>
+    const filtered = items.filter((a) =>
       JSON.stringify([a.title, a.identity])
         .toLowerCase()
         .includes(search.value.toLowerCase()),
@@ -186,12 +183,8 @@ export async function assetsPage(
             : a.asset_id,
         ),
       ),
-      kind === "memory" && a.identity
-        ? code(a.identity.context)
-        : badge("来源有效"),
-      kind === "memory"
-        ? status(a.semantic_status ?? a.normalization_status)
-        : badge("已发布", "good"),
+      badge("来源有效"),
+      badge("已发布", "good"),
       a.normalization_status === "unnormalized" ? "—" : `v${a.version}`,
       button("查看详情 →", () => ctx.navigate("asset", a.asset_id), "link"),
     ]);
@@ -199,8 +192,8 @@ export async function assetsPage(
       filtered.length
         ? table(
             [
-              kind === "memory" ? "标题 / 主体" : "标题",
-              kind === "memory" ? "适用条件" : "来源",
+              "标题",
+              "来源",
               "状态",
               "版本",
               "操作",
@@ -218,34 +211,28 @@ export async function assetsPage(
   const more = button("加载下一页", () => load());
   const load = async () => {
     more.disabled = true;
-    catalogRequest?.abort();
-    const request = new AbortController();
-    catalogRequest = request;
     error.replaceChildren();
     try {
       const page = await api.get<Page<Asset>>(
-        `/v1/assets?kind=${kind}&limit=25${after ? "&after=" + after : ""}${kind === "memory" ? "&memory_filter=" + encodeURIComponent(appliedFilter) : ""}`,
-        AbortSignal.any([ctx.signal, request.signal]),
+        `/v1/assets?kind=knowledge&limit=25${after ? "&after=" + after : ""}`,
+        ctx.signal,
       );
-      if (ctx.signal.aborted || request.signal.aborted) return;
+      if (ctx.signal.aborted) return;
       items.push(...page.items);
       after = page.next_after;
       more.hidden = !after;
       render();
     } catch (e) {
-      if (!request.signal.aborted) message(error, e);
+      if (!ctx.signal.aborted) message(error, e);
     } finally {
-      if (catalogRequest === request) more.disabled = false;
+      more.disabled = false;
     }
   };
   search.addEventListener("input", render);
-  const catalog = panel(
-    `已发布${kindLabel}`,
-    kind === "memory" ? applyFilter : labelControl(search, "筛选已加载的知识"),
-    list,
-    more,
-  );
-  if (kind === "knowledge") catalog.classList.add("knowledge-catalog");
+  const memories = kind === "memory" ? memoryCatalog("/v1", ctx.signal,
+    asset => ctx.navigate("asset", asset.asset_id, asset.version), { form: applyFilter, value: () => appliedFilter }) : null;
+  const catalog = memories?.root ?? panel("已发布知识", labelControl(search, "筛选已加载的知识"), list, more);
+  if (!memories) catalog.classList.add("knowledge-catalog");
   root.append(
     heading(
       title,
@@ -287,7 +274,7 @@ export async function assetsPage(
     ),
     error,
   );
-  await load();
+  await (memories ? memories.reload() : load());
 }
 
 function assetContent(asset: Asset, ctx: ViewContext, base: string) {
@@ -303,8 +290,26 @@ function assetContent(asset: Asset, ctx: ViewContext, base: string) {
     loading.setAttribute("role", "status");
     source.replaceChildren(loading);
     try {
-      const event = await api.get(`${base}/events/${asset.source_event_id}`, signal);
-      if (!signal.aborted) source.replaceChildren(code(event));
+      const ref = asset.source_turn;
+      if (ref) {
+        const page = await api.get<{ turns: { session_id: string; turn_id: string; source_event_id: string;
+          sequence: number; question: string; answer: string }[] }>(
+          `${base}/sessions/${encodeURIComponent(ref.session_id)}/turns?after=${ref.sequence - 1}&limit=1`, signal);
+        const turn = page.turns[0];
+        if (!turn || turn.session_id !== ref.session_id || turn.turn_id !== ref.turn_id ||
+            turn.source_event_id !== asset.source_event_id || turn.sequence !== ref.sequence)
+          throw new Error("该轮会话来源已不可读取。");
+        if (!signal.aborted) source.replaceChildren(el("h3", "", `来源会话 · 第 ${turn.sequence} 轮`),
+          ...questionAnswer(turn.question, turn.answer));
+      } else {
+        const event = await api.get<{ kind: string; content: string }>(`${base}/events/${asset.source_event_id}`, signal);
+        if (signal.aborted) return;
+        if (event.kind === "session_turn") {
+          const turn = JSON.parse(event.content);
+          if (typeof turn.question !== "string" || typeof turn.answer !== "string") throw new Error("无法读取归档问答。");
+          source.replaceChildren(...questionAnswer(turn.question, turn.answer));
+        } else source.replaceChildren(code(event));
+      }
     } catch (e) {
       if (!signal.aborted) message(source, e);
     }
@@ -557,29 +562,26 @@ export async function assetDetail(
       share.disabled = false;
     }
   });
+  const reading = assetContent(asset, ctx, base);
   root.append(
     heading(
-      asset.title || `${kindLabel}详情`,
+      asset.kind === "memory" ? memoryTitle(asset) : asset.title || `${kindLabel}详情`,
       evidence ? `${kindLabel} · ${id}` : `${kindLabel} · v${asset.version} · ${id}`,
       button("返回列表", () => ctx.navigate(asset.kind)),
       !evidence ? button("更新内容", update, "primary") : null,
       !workspaceName && asset.kind === "knowledge" ? share : null,
     ),
     publicationFeedback,
-    panel(
-      evidence ? "证据信息" : "版本与身份",
-      el(
-        "div",
-        "actions",
-        versionStatus,
-        !evidence && badge(`v${asset.version}`),
-      ),
-      asset.identity ? code(asset.identity) : null,
-      el("p", "mono muted", `SHA256 ${asset.content_hash}`),
-      history,
-    ),
-    assetContent(asset, ctx, base),
   );
+  const metadata = panel(
+    evidence ? "证据信息" : "版本与身份",
+    el("div", "actions", versionStatus, !evidence && badge(`v${asset.version}`)),
+    asset.identity ? code(asset.identity) : null,
+    el("p", "mono muted", `SHA256 ${asset.content_hash}`),
+    history,
+  );
+  if (asset.kind === "memory") root.append(reading, metadata);
+  else root.append(metadata, reading);
   if (!evidence)
     root.append(panel(
       "版本比较",
@@ -609,7 +611,7 @@ export async function assetDetail(
         !evidence && !asset.semantic_status
           ? button("恢复此版本", restore)
           : null,
-        button("撤回来源", () => remove(`${base}/events/${asset.source_event_id}`), "danger"),
+        !asset.source_turn ? button("撤回来源", () => remove(`${base}/events/${asset.source_event_id}`), "danger") : null,
         button(`删除${kindLabel}`, () => remove(path), "danger"),
       ),
     ),

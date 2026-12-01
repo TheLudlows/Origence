@@ -55,7 +55,7 @@ impl SqliteTx {
     }
 
     /// Resolve stored provenance in this scope without reading the archive body.
-    pub(super) async fn native_archive_turn_for_source_local(
+    pub(crate) async fn native_archive_turn_for_source_local(
         &mut self,
         source: Uuid,
     ) -> StorageResult<Option<(Uuid, Uuid)>> {

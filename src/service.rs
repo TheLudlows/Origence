@@ -579,6 +579,15 @@ impl Service {
         {
             return Err(AppError::Conflict("document publication changed".into()));
         }
+        if matches!(access, ReadAccess::Deployment { .. })
+            && v["kind"] == "memory"
+            && let Some((session, turn)) = verify
+                .native_archive_turn_for_source_local(decode(v["source_event_id"].clone())?)
+                .await?
+            && let Some(sequence) = verify.archive_turn_sequence(session, turn).await?
+        {
+            v["source_turn"] = json!({"session_id":session, "turn_id":turn, "sequence":sequence});
+        }
         verify.commit().await?;
         v["content"] = json!(content);
         Ok(v)

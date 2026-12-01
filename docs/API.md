@@ -147,6 +147,8 @@ chunk IDs 筛选，返回前再复核权威状态。向量候选核对额外包�
 | `/admin/deployment/workspaces/{id}/assets?kind=memory\|knowledge` 和 `/admin/deployment/workspaces/{id}/assets/{asset}?version=N` | 已发布内容目录与指定版本正文 |
 | `/admin/deployment/workspaces/{id}/keys` | 当前工作区 Key 的 `key_id` 与 `created_at_ms`，放在 `key` 字段 |
 
+管理员读取记忆详情时，若该版本的来源可定位到归档问答，响应附带 `source_turn`，包含 `session_id`、`turn_id` 和 `sequence`。可在同一工作区的会话轮次接口使用 `after=sequence-1&limit=1`，核对轮次、会话、问答和来源事件 ID 后展示原文。归档来源的读取与撤回继续遵循各自接口的权限。
+
 部署管理员用 `PUT /admin/deployment/workspaces/{id}` 提交 `{name}` 创建平级单 Key 工作空间，同一事务签发首把 Key。回执只在首次成功时返回 `key:{key_id,token}`，同 ID 同名重试返回 `created:false`。响应禁止缓存，未收到首次 Key 时可用 `POST /admin/deployment/workspaces/{id}/keys/rotate` 补发并撤销旧 Key，保留逻辑身份与会话。
 
 管理员控制台在选定工作区后提供单 Key 轮换。

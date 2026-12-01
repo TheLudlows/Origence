@@ -64,7 +64,7 @@ async function run() {
       if (path === `${base}/${singleWorkspace}/sessions`)
         return send({ items: [singleWorkspace], next_after: null });
       if (path === `${base}/${singleWorkspace}/sessions/${singleWorkspace}/turns`)
-        return send({ turns: [{ question: "管理员可见问题", answer: "管理员查看原始会话" }], next_after: null });
+        return send({ turns: [{ sequence: 1, session_id: singleWorkspace, turn_id: beta, source_event_id: excluded, created_at: 1770000000000, question: "管理员可见问题", answer: "管理员查看原始会话" }], next_after: null });
       if (path === `${base}/${singleWorkspace}/runs/overview`)
         return send({ scope: "workspace", created_runs: 1, series: [] });
       if (path === `${base}/${singleWorkspace}/runs`)
@@ -75,9 +75,11 @@ async function run() {
           recorded_at_ms: 1770000000000, evidence_origin: "reported", references: [],
           report: { reporter: "client", event: { kind: "result_reported", outcome: "success" } } }], next_after: null });
       if (path === `${base}/${singleWorkspace}/assets`)
-        return send({ items: [{ asset_id: alpha, title: "Memory sample", version: 1 }], next_after: null });
+        return send({ items: [{ asset_id: alpha, title: "Unnormalized evidence", version: 1 }], next_after: null });
       if (path === `${base}/${singleWorkspace}/assets/${alpha}`)
-        return send({ content: "Recorded memory body" });
+        return send({ asset_id: alpha, kind: "memory", title: "Unnormalized evidence", normalization_status: "unnormalized",
+          version: 1, content: "Recorded memory body", source_event_id: excluded,
+          source_turn: { session_id: singleWorkspace, turn_id: beta, sequence: 1 } });
       return send({}, 404);
     }
     if (req.headers.authorization === `Bearer ${workspaceKey}`) {
@@ -101,7 +103,7 @@ async function run() {
       if (path === `/v1/global-knowledge/${publication}` && submission?.state === "approved") return send(submission);
       if (path === "/v1/session") return send({ session_id: singleWorkspace });
       if (path === `/v1/sessions/${singleWorkspace}/turns`)
-        return send({ turns: [{ turn_id: singleWorkspace, question: "归档问题", answer: "归档原文" }], next_after: null, through_sequence: "1" });
+        return send({ turns: [{ sequence: 1, created_at: 1770000000000, turn_id: singleWorkspace, question: "归档问题", answer: "归档原文" }], next_after: null, through_sequence: "1" });
       return send({}, 404);
     }
     return send({}, 401);
@@ -200,7 +202,6 @@ async function run() {
     await keyPage.getByRole("button", { name: "Beta space", exact: true }).waitFor();
     await keyPage.getByRole("button", { name: "Alpha space", exact: true }).click();
     await keyPage.getByRole("heading", { name: "会话", exact: true }).waitFor();
-    await keyPage.getByRole("button", { name: /^会话 55555555/ }).click();
     await keyPage.getByText("管理员查看原始会话", { exact: true }).waitFor();
     assert.equal(await keyPage.getByRole("button", { name: /删除|清空/ }).count(), 0);
     await keyPage.getByRole("button", { name: "运行总览", exact: true }).click();
@@ -210,8 +211,14 @@ async function run() {
     await keyPage.getByText("Trace sample", { exact: true }).waitFor();
     await keyPage.getByRole("heading", { name: "事件顺序", exact: true }).waitFor();
     await keyPage.getByRole("button", { name: "记忆", exact: true }).click();
-    await keyPage.getByRole("button", { name: "Memory sample", exact: true }).click();
-    await keyPage.getByText("Recorded memory body", { exact: true }).waitFor();
+    const findMemory = keyPage.getByLabel("查找已加载记忆");
+    await findMemory.fill("no such text");
+    await keyPage.getByText("没有匹配的记忆", { exact: true }).waitFor();
+    await findMemory.fill("memory body");
+    await keyPage.getByLabel("记忆类型").selectOption("evidence");
+    await keyPage.getByRole("button", { name: "Recorded memory body", exact: true }).click();
+    await keyPage.getByRole("tab", { name: "原始来源" }).click();
+    await keyPage.getByText("管理员查看原始会话", { exact: true }).waitFor();
     await keyPage.getByRole("button", { name: "全局知识审核", exact: true }).click();
     await keyPage.getByText("另一条待审核知识", { exact: true }).waitFor();
     await keyPage.getByRole("button", { name: "加载更多", exact: true }).click();

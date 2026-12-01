@@ -2,10 +2,24 @@
 
 **简体中文** · [English](VALIDATION.en.md)
 
-最近一次本地核验为 2026-11-29，代码基线按各节所列提交。2026-11-17 的验证记录已同步至 main
+最近一次本地核验为 2026-12-01，代码基线按各节所列提交。2026-11-17 的验证记录已同步至 main
 [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a)。
 最新本地检查见首节；后续历史结果只适用于各自注明的提交，不代表本次 CI 状态。
 当前能力和后续工作见 [STATUS](STATUS.md)，本文只登记证据与限制。
+
+## 2026-12-01 · 记忆查找与归档来源
+
+Windows，main `8c04bb2` 加本地改动。Rust 1.98.0 的格式检查、`cargo clippy --locked --all-targets -j 4 -- -D warnings`、`cargo build --locked --bin origence -j 4` 均通过。`cargo test --locked --test local workspace_access:: -j 2` 通过 5 项，包含归档提取记忆的精确轮次、跨空间隔离和归档撤回限制。未运行 Linux 测试。本次复用现有事务内的来源和序号查询。
+
+Node.js 24.15.0 的 `npm --prefix ui test` 通过 35 项。Chrome 合成场景验证正文标题、搜索无结果、关键词和类型组合以及来源问答。重启本地 API 后，使用管理员账号在浏览器中核对三条已有记忆的标题、搜索、390 像素宽度和来源，分别打开了第 8、8、7 轮的原始问答。
+
+## 2026-12-01 · 会话阅读与记忆目录
+
+Windows，main `8c04bb2` 加本地 UI 改动，Node.js 24.15.0、Rust 1.98.0。
+
+- `npm --prefix ui test` 构建成功，35 项通过。会话分页用例覆盖失败后重试同一游标，以及保留不连续的归档轮次编号。
+- `ui/scripts/check-console-session-browser.cjs` 通过本机 Chrome 合成场景。另在运行中的控制台核对单会话直接打开、7 轮问答的角色标签、390 像素视口下问答宽度，以及刷新前后 3 条记忆和记忆详情正文。仅读取已有记录。
+- `cargo fmt --all -- --check` 与 `cargo clippy --locked --all-targets -j 4 -- -D warnings` 均通过。本次仅修改控制台，未运行 Rust 测试或 Linux 浏览器验证。
 
 ## 2026-11-29 · 安装器终端提示与结果
 

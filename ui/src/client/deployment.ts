@@ -9,10 +9,11 @@ import { editor } from "./asset-editor.js";
 import { assetDetail } from "./assets.js";
 import { overview, runsPage } from "./runs.js";
 import { skillReviewPage } from "./skill-review.js";
+import { sessionHistory } from "./sessions.js";
+import { memoryCatalog } from "./memory-catalog.js";
 
 const prefix = "/admin/deployment/workspaces";
 type Workspace = { workspace_id: string; name: string };
-type Turn = { question: string; answer: string };
 type IssuedKey = { key_id: string; token: string };
 
 export function deploymentConsole(root: HTMLElement, account: string, signal: AbortSignal, logout: () => Promise<void>) {
@@ -132,16 +133,19 @@ export function deploymentConsole(root: HTMLElement, account: string, signal: Ab
       else content.replaceChildren(section);
       render(section, viewSignal);
     };
-    const openSession = (session: string) => show(`会话 ${short(session)}`, (target, viewSignal) => {
-      paged<Turn, number>(target, viewSignal, async (after) => {
-        const page = await api.get<{ turns: Turn[]; next_after: number | null }>(cursor(`${base}/sessions/${encodeURIComponent(session)}/turns`, after), viewSignal);
-        return { items: page.turns, next_after: page.next_after };
-      }, (turn) => panel(turn.question, el("p", "plain-text", turn.answer)),
-      () => empty("暂无问答", "Agent 归档到此会话后，问答会显示在这里。"));
+    const openSession = (session: string, sole: boolean) => show(null, (target, viewSignal) => {
+      target.append(heading("会话", sole ? workspace.name : `会话 ${short(session)}`,
+        sole ? null : button("返回会话列表", sessions)));
+      void sessionHistory(target, `${base}/sessions/${encodeURIComponent(session)}/turns`, viewSignal);
     });
     const sessions = () => show("会话", (target, viewSignal) =>
-      paged<string, string>(target, viewSignal, (after) => api.get<Page<string>>(cursor(`${base}/sessions`, after), viewSignal),
-        (session) => button(`会话 ${short(session)}`, () => openSession(session), "link"),
+      paged<string, string>(target, viewSignal, async (after) => {
+        const page = await api.get<Page<string>>(cursor(`${base}/sessions`, after), viewSignal);
+        if (!viewSignal.aborted && after === null && page.next_after === null && page.items.length === 1)
+          openSession(page.items[0]!, true);
+        return page;
+      },
+        (session) => button(`会话 ${short(session)}`, () => openSession(session, false), "catalog-row"),
         () => empty("暂无会话", "Agent 归档到此工作区后，问答会显示在这里。")));
     const runContext = (signal: AbortSignal): ViewContext => ({
       signal,
@@ -176,9 +180,17 @@ export function deploymentConsole(root: HTMLElement, account: string, signal: Ab
         });
     });
     const assets = (kind: Asset["kind"]) => show(label(kind), (target, viewSignal) => {
-      target.append(button(`新建${label(kind)}`, () => editor(kind, editContext(kind, viewSignal), undefined, base)));
+      target.append(el("div", "actions",
+        button(`新建${label(kind)}`, () => editor(kind, editContext(kind, viewSignal), undefined, base))));
+      if (kind === "memory") {
+        const catalog = memoryCatalog(base, viewSignal, a => openAsset(kind, a.asset_id, a.version));
+        target.append(catalog.root);
+        void catalog.reload();
+        return;
+      }
       paged<Asset, string>(target, viewSignal, (after) => api.get<Page<Asset>>(cursor(`${base}/assets?kind=${kind}`, after), viewSignal),
-        (asset) => button(asset.title, () => openAsset(kind, asset.asset_id, asset.version), "link"));
+        (asset) => button(asset.title || short(asset.asset_id), () => openAsset(kind, asset.asset_id, asset.version), "catalog-row"),
+        () => empty(`暂无已发布${label(kind)}`, `当前工作区：${workspace.name}`));
     });
     const keys = () => show("API Key", (target, viewSignal) => {
       const result = el("div");

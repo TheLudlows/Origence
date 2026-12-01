@@ -812,6 +812,15 @@ async fn workspace_archive_extracts_once_across_restart_and_rotation() {
     let memory = service.get(&auth, asset, None).await.unwrap();
     assert_eq!(memory["content"], "Atlas is deployed in Zürich.");
     assert_eq!(memory["source_event_id"], receipt["source_event_id"]);
+    let admin = store.rotate_deployment_admin().await.unwrap();
+    let inspected = service
+        .inspect_asset(&admin, scope.workspace_id, asset, Some(1))
+        .await
+        .unwrap();
+    assert_eq!(
+        inspected["source_turn"],
+        json!({"session_id":session, "turn_id":turn, "sequence":1})
+    );
     let query: origence::types::SearchInput =
         serde_json::from_value(json!({"query":"Zürich"})).unwrap();
     assert!(

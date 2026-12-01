@@ -24,9 +24,9 @@ test("session history remains read-only and retries the same page", async (t) =>
     if (pages.length === 2) return Response.json({ error: { message: "Unavailable" } }, { status: 503 });
     if (pages.length === 1) return Response.json({
       next_after: 16,
-      turns: [{ question: "第一轮", answer: "第一条答复" }],
+      turns: [{ sequence: 1, created_at: 1796135561551, question: "第一轮", answer: "第一条答复" }],
     });
-    return Response.json({ next_after: null, turns: [{ question: "第二轮", answer: "第二条答复" }] });
+    return Response.json({ next_after: null, turns: [{ sequence: 17, created_at: 1796136561551, question: "第二轮", answer: "第二条答复" }] });
   };
   const root = document.body;
   await sessionsPage(root, { signal: new AbortController().signal, navigate() {} });
@@ -51,4 +51,5 @@ test("session history remains read-only and retries the same page", async (t) =>
   assert.deepEqual(pages, [endpoint + "0", endpoint + "16", endpoint + "16"]);
   assert.match(root.textContent, /第一条答复/);
   assert.doesNotMatch(root.textContent, /清空会话记录|删除这一轮/);
+  assert.deepEqual([...root.querySelectorAll("article h2")].map((h) => h.textContent), ["第 1 轮", "第 17 轮"]);
 });

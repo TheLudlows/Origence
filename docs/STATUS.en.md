@@ -2,7 +2,7 @@
 
 **English** · [简体中文](STATUS.md)
 
-Updated 2026-11-28. The local implementation is based on main `1a71dc7`. Origence is the unified data foundation for AI agents, covering memory, knowledge, Skills, and Trace. See the [product roadmap](ROADMAP.en.md) and [architecture plan](design/agent-data-foundation.en.md) for first-release goals.
+Updated 2026-12-01. The local implementation is based on main `8c04bb2`. Origence is the unified data foundation for AI agents, covering memory, knowledge, Skills, and Trace. See the [product roadmap](ROADMAP.en.md) and [architecture plan](design/agent-data-foundation.en.md) for first-release goals.
 
 AML evaluation-protocol HTTP endpoints and startup switches have been removed. Message batches remain available via the [common Rust library APIs](API.en.md#message-batch-rust-library-apis).
 
@@ -19,6 +19,8 @@ Claude Code and Codex passed cross-client reads of session records under the sam
 | Node.js management UI | Workspace key sign-in, deployment administrator inspection across workspaces and global knowledge review, scoped catalogs, asynchronous ingestion, pinned versions and sources, and Run lists and creation trends. The workspace sidebar shows its name. The Run overview shows the active workspace ID as selectable text. Administrator accounts use a separate deployment credential. [#76](https://github.com/TheLudlows/Origence/issues/76) is closed. | End-to-end traceability on frozen tasks is part of [#91](https://github.com/TheLudlows/Origence/issues/91). |
 
 The administrator sidebar switches workspaces and opens Sessions, Run Overview, Traces, Memory, Knowledge, Skill Review, and API Key. When there is one workspace, sign-in opens its Sessions page.
+When a workspace has a single archived session, administrators see its questions, answers and archive times directly, grouped by turn. The memory catalog can be refreshed to show newly published memories.
+Administrators and workspace key users can filter loaded memories by text and type. Administrators can read the source question and answer from the details of an extracted memory.
 
 See [VALIDATION](VALIDATION.en.md) for exact environments, commits, and results.
 

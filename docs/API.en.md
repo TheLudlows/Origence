@@ -105,6 +105,8 @@ A content item here is a versioned memory or knowledge entry identified by `asse
 | `/admin/deployment/workspaces/{id}/assets?kind=memory\|knowledge` and `/admin/deployment/workspaces/{id}/assets/{asset}?version=N` | Published content directory and versioned body |
 | `/admin/deployment/workspaces/{id}/keys` | Active workspace key metadata in `key`, with `key_id` and `created_at_ms`. |
 
+When the source of the requested memory version resolves to an archived turn, the administrator detail response includes `source_turn` with `session_id`, `turn_id` and `sequence`. Read that session's turns in the same workspace with `after=sequence-1&limit=1`. Verify the session, turn, sequence and source event ID before displaying the original question and answer. Archive reads and source withdrawal retain their respective authorization checks.
+
 Use `PUT /admin/deployment/workspaces/{id}` with `{name}` to create a peer single-key workspace and issue its key in the same transaction. Only initial creation returns `key:{key_id,token}`. A retry with the same ID and name returns `created:false`. If the first credential is lost, `POST /admin/deployment/workspaces/{id}/keys/rotate` issues a replacement, revokes the previous key, and preserves logical identity and sessions.
 
 The administrator console rotates the single key of the selected workspace.

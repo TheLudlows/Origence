@@ -2,7 +2,21 @@
 
 **English** · [简体中文](VALIDATION.md)
 
-The latest local verification was 2026-11-29. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
+The latest local verification was 2026-12-01. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
+
+## 2026-12-01 · Finding memories and reading archived sources
+
+Windows, main `8c04bb2` plus local changes. Rust 1.98.0 formatting, `cargo clippy --locked --all-targets -j 4 -- -D warnings`, and `cargo build --locked --bin origence -j 4` passed. All five tests in `cargo test --locked --test local workspace_access:: -j 2` passed, covering exact extracted-memory turn references, workspace isolation and archive withdrawal restrictions. No Linux run. The change reuses existing scoped source and sequence queries within the transaction.
+
+With Node.js 24.15.0, all 35 tests in `npm --prefix ui test` passed. The synthetic Chrome check covered content-based titles, empty search results, combining keyword and type filters, and reading the source exchange. After restarting the local API, a separate administrator browser check verified three existing memories, keyword search, the 390 px layout and the original question and answer for turns 8, 8 and 7.
+
+## 2026-12-01 · Session reading and memory catalog refresh
+
+Windows, main `8c04bb2` with local UI changes, Node.js 24.15.0 and Rust 1.98.0.
+
+- `npm --prefix ui test` built the console and passed all 35 tests. The session history test covers retrying the same cursor and preserving gaps in archived turn numbers.
+- `ui/scripts/check-console-session-browser.cjs` passed with synthetic data in local Chrome. A separate read-only check in the running console opened a sole session directly, checked role labels across a seven-turn history and turn width in a 390 px viewport, found three memories before and after refresh, and opened a memory body.
+- `cargo fmt --all -- --check` and `cargo clippy --locked --all-targets -j 4 -- -D warnings` passed. This console-only change was not tested with the Rust test suite or a Linux browser.
 
 ## 2026-11-29 · Installer terminal prompts and results
 
