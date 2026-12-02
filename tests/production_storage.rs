@@ -872,13 +872,27 @@ async fn summary_and_matches_inside_one_native_chunk_without_cross_chunk_leakage
         .await
         .unwrap();
     let requests = remote.queries();
+    let reads_payload = |request: &Value| {
+        request["fields"]
+            .as_array()
+            .is_some_and(|fields| fields.iter().any(|field| field == "payload"))
+    };
     let preflights = requests.iter().filter(|request| {
-        request["query"] == "" && request["fields"].as_array().is_some_and(|f| !f.is_empty())
+        request["query"] == ""
+            && request["fields"].as_array().is_some_and(|f| !f.is_empty())
+            && !reads_payload(request)
     });
     let vector_requests = requests.iter().filter(|r| r.get("query_vector").is_some());
     assert_eq!(preflights.clone().count(), vector_requests.count());
     assert!(preflights.clone().count() > 0);
     for preflight in preflights {
+        assert_eq!(preflight["count"], true);
+        assert!(
+            preflight["fields"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("profile"))
+        );
         assert!(
             preflight["filter"]
                 .as_array()
@@ -891,6 +905,38 @@ async fn summary_and_matches_inside_one_native_chunk_without_cross_chunk_leakage
                     )
                 })
         );
+    }
+    for score in requests.iter().filter(|request| {
+        request.get("query_vector").is_some()
+            || request["query"]
+                .as_str()
+                .is_some_and(|terms| !terms.is_empty())
+    }) {
+        let fields = score["fields"].as_array().unwrap();
+        assert_eq!(score["count"], false);
+        assert!(fields.contains(&json!("source_version")));
+        assert!(fields.contains(&json!("generation")));
+        assert!(!fields.contains(&json!("payload")));
+        let vector = score.get("query_vector").is_some();
+        assert_eq!(fields.contains(&json!("profile")), vector);
+        assert_eq!(fields.contains(&json!("dimension")), vector);
+    }
+    let content_reads: Vec<_> = requests.iter().filter(|r| reads_payload(r)).collect();
+    assert_eq!(content_reads.len(), 1, "read the final hits as one batch");
+    let content_read = content_reads[0];
+    assert_eq!(content_read["count"], true);
+    let fields = content_read["fields"].as_array().unwrap();
+    for field in [
+        "source_version",
+        "generation",
+        "graph",
+        "graph_keys",
+        "endpoint_ids",
+    ] {
+        assert!(fields.iter().any(|f| f == field));
+    }
+    for field in ["vector", "terms", "summary_terms"] {
+        assert!(fields.iter().all(|f| f != field));
     }
     let (without, with) = (scores(&without), scores(&with));
     assert_eq!(without.len(), 3);

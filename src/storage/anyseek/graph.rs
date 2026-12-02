@@ -196,8 +196,8 @@ impl AnySeekFullTextStore {
         let mut filters = scope_filters(scope);
         filters.push(filter("kind", ["chunk".into()]));
         filters.extend(extra);
-        let mut fields = META.to_vec();
-        fields.extend(["graph", "graph_keys", "endpoint_ids"]);
+        let mut fields = metadata_fields(true);
+        fields.extend_from_slice(GRAPH_META);
         let (status,result)=self.request(scope, Request::Query(json!({"query":"","filter":filters,"fields":fields,"length":MAX_GRAPH_ROWS+1,"count":true}))).await?;
         if !status.is_success() {
             return Err(unavailable());

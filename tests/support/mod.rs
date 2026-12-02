@@ -612,7 +612,9 @@ async fn query(
     let gate = {
         let mut data = f.data.lock().unwrap();
         if q["query"] == ""
-            && q["fields"] == json!([])
+            && q["fields"]
+                .as_array()
+                .is_some_and(|fields| fields.iter().any(|field| field == "payload"))
             && q["filter"].as_array().is_some_and(|filters| {
                 filters
                     .iter()
@@ -689,7 +691,7 @@ async fn query(
                 .then_with(|| a.0["record_id"].as_str().cmp(&b.0["record_id"].as_str()))
         });
     }
-    let count = rows.len();
+    let count = q["count"].as_bool().unwrap_or(true).then_some(rows.len());
     let offset = q["offset"].as_u64().unwrap_or(0) as usize;
     let length = q["length"].as_u64().unwrap_or(10) as usize;
     let hits = rows

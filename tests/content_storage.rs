@@ -89,7 +89,9 @@ async fn stored_content_shares_index_records_and_restores_history_after_reopen()
         fixture
             .queries()
             .iter()
-            .all(|query| query["fields"] != json!([]))
+            .all(|query| query["fields"].as_array().is_some_and(|fields| {
+                !fields.is_empty() && fields.iter().all(|field| field != "payload")
+            }))
     );
     assert_eq!(original, "Atlas 正文🙂\r\n第二行 <literal>");
     for (table, removed) in [

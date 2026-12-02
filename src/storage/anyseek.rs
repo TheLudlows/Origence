@@ -42,9 +42,17 @@ const META: &[&str] = &[
     "source_version",
     "generation",
     "publication",
-    "profile",
-    "dimension",
 ];
+const VECTOR_META: &[&str] = &["profile", "dimension"];
+const GRAPH_META: &[&str] = &["graph", "graph_keys", "endpoint_ids"];
+
+fn metadata_fields(include_vector: bool) -> Vec<&'static str> {
+    let mut fields = META.to_vec();
+    if include_vector {
+        fields.extend_from_slice(VECTOR_META);
+    }
+    fields
+}
 
 /// Server-owned connection details. Credentials are deliberately not Debug.
 pub struct AnySeekConfig {
@@ -481,13 +489,14 @@ impl AnySeekFullTextStore {
         if ids.len() > MAX_CANDIDATES {
             return Err(invalid("AnySeek content read exceeds candidate budget"));
         }
+        let fields = [META, &["payload"], GRAPH_META].concat();
         let mut payloads = HashMap::new();
         for batch in ids.chunks(MAX_GROUP) {
             let mut filters = scope_filters(scope);
             filters.push(filter("kind", ["chunk".into()]));
             filters.push(filter("chunk_id", batch.iter().map(Uuid::to_string)));
             let result = self
-                .query(scope, filters, "", MAX_CANDIDATES, 0, true)
+                .browse(scope, filters, MAX_CANDIDATES, 0, &fields)
                 .await?;
             let hits = result["hits"].as_array().ok_or_else(unavailable)?;
             if result["count_total"].as_u64() != Some(hits.len() as u64) {
@@ -607,7 +616,7 @@ impl AnySeekFullTextStore {
 
     /// Exact collection configuration for a fresh dedicated lexical projection.
     pub fn collection_config() -> Value {
-        let mut schema: Vec<Value> = META.iter().map(|field| json!({"field":field,"field_type":"String","store":true,"index_lexical":false,"index_vector":false,"filterable":true,"boost":1.0})).collect();
+        let mut schema: Vec<Value> = META.iter().chain(VECTOR_META).map(|field| json!({"field":field,"field_type":"String","store":true,"index_lexical":false,"index_vector":false,"filterable":true,"boost":1.0})).collect();
         for field in ["terms", "summary_terms"] {
             schema.push(json!({"field":field,"field_type":"Text","store":true,"index_lexical":true,"index_vector":false,"filterable":false,"boost":1.0}));
         }
@@ -963,38 +972,32 @@ impl AnySeekFullTextStore {
         Ok(())
     }
 
-    async fn query(
+    async fn browse(
         &self,
         scope: Scope,
         filters: Vec<Value>,
-        query: &str,
         length: usize,
         offset: usize,
-        all_fields: bool,
+        fields: &[&str],
     ) -> StorageResult<Value> {
-        self.query_field(scope, filters, query, "terms", (length, offset), all_fields)
-            .await
-    }
-
-    async fn query_field(
-        &self,
-        scope: Scope,
-        filters: Vec<Value>,
-        query: &str,
-        field: &str,
-        (length, offset): (usize, usize),
-        all_fields: bool,
-    ) -> StorageResult<Value> {
-        let fields: Vec<&str> = if all_fields {
-            Vec::new()
-        } else {
-            META.to_vec()
-        };
-        let (status, result) = self.request(scope, Request::Query(json!({"query":query,"operator":"and","search_fields":[field],"filter":filters,"fields":fields,"length":length,"offset":offset,"count":true}))).await?;
-        if !status.is_success() {
+        let result = self
+            .query_result(
+                scope,
+                json!({
+                    "query":"", "operator":"and", "search_fields":["terms"], "filter":filters,
+                    "fields":fields, "length":length, "offset":offset, "count":true,
+                }),
+            )
+            .await?;
+        if result["count_total"].as_u64().is_none() {
             return Err(unavailable());
         }
-        if !result["hits"].is_array() || result["count_total"].as_u64().is_none() {
+        Ok(result)
+    }
+
+    async fn query_result(&self, scope: Scope, body: Value) -> StorageResult<Value> {
+        let (status, result) = self.request(scope, Request::Query(body)).await?;
+        if !status.is_success() || !result["hits"].is_array() {
             return Err(unavailable());
         }
         Ok(result)
@@ -1027,9 +1030,7 @@ impl AnySeekFullTextStore {
     async fn group_records(&self, scope: Scope, group: &str) -> StorageResult<Vec<Value>> {
         let mut filters = scope_filters(scope);
         filters.push(filter("publication", [group.into()]));
-        let result = self
-            .query(scope, filters, "", MAX_GROUP + 1, 0, true)
-            .await?;
+        let result = self.browse(scope, filters, MAX_GROUP + 1, 0, &[]).await?;
         if result["count_total"].as_u64().unwrap() > MAX_GROUP as u64 {
             return Err(inconsistent());
         }
@@ -1285,15 +1286,15 @@ impl AnySeekFullTextStore {
         // A vector-only filter could hide an extra Record that would have
         // failed the lexical completeness check for the same candidate ID.
         let preflight_filters = if shared_with_lexical { None } else { vector };
+        let fields = metadata_fields(vector.is_some());
         for batch in candidates.ids.chunks(MAX_GROUP) {
             let result = self
-                .query(
+                .browse(
                     candidates.scope,
                     candidates.filters(batch, preflight_filters),
-                    "",
                     batch.len() + 1,
                     0,
-                    false,
+                    &fields,
                 )
                 .await?;
             let hits = result["hits"].as_array().unwrap();
@@ -1326,13 +1327,13 @@ impl AnySeekFullTextStore {
         limit: usize,
     ) -> StorageResult<Vec<FullTextHit>> {
         let result = self
-            .query_field(
+            .query_result(
                 candidates.scope,
-                candidates.filters(&candidates.ids, None),
-                terms,
-                field,
-                (limit, 0),
-                false,
+                json!({
+                    "query":terms, "operator":"and", "search_fields":[field],
+                    "filter":candidates.filters(&candidates.ids, None),
+                    "fields":META, "length":limit, "offset":0, "count":false,
+                }),
             )
             .await?;
         let mut out = Vec::new();
@@ -1396,10 +1397,15 @@ impl AnySeekFullTextStore {
         self.preflight_candidates(&candidates, vector, shared)
             .await?;
         let filters = candidates.filters(&candidates.ids, vector);
-        let (status, result) = self.request(query.scope, Request::Query(json!({"query_vector":query.embedding,"all":true,"filter":filters,"fields":META,"length":query.limit,"count":true}))).await?;
-        if !status.is_success() || !result["hits"].is_array() {
-            return Err(unavailable());
-        }
+        let result = self
+            .query_result(
+                query.scope,
+                json!({
+                    "query_vector":query.embedding, "all":true, "filter":filters,
+                    "fields":metadata_fields(true), "length":query.limit, "count":false,
+                }),
+            )
+            .await?;
         let mut out = Vec::new();
         let mut seen = HashSet::new();
         let hits = result["hits"].as_array().unwrap();
@@ -1430,6 +1436,7 @@ impl AnySeekFullTextStore {
         }
         let wanted: Vec<_> = ids.iter().copied().collect();
         let mut groups = HashSet::new();
+        let fields = metadata_fields(true);
         for batch in wanted.chunks(MAX_GROUP) {
             let mut filters = scope_filters(scope);
             filters.push(filter("kind", ["chunk".into()]));
@@ -1437,7 +1444,7 @@ impl AnySeekFullTextStore {
             let mut offset = 0;
             loop {
                 let result = self
-                    .query(scope, filters.clone(), "", MAX_GROUP, offset, false)
+                    .browse(scope, filters.clone(), MAX_GROUP, offset, &fields)
                     .await?;
                 let count = result["count_total"].as_u64().unwrap();
                 if count > MAX_CANDIDATES as u64 {
