@@ -132,7 +132,7 @@ data directory’s inherited ACL. To pause an installer-managed configuration, r
 with the original `--agent` selection, then restart the terminal and client. With a manual installation,
 clear the variable and restart the client. Staged turns can retry if the same configuration is enabled again.
 
-View saved questions and answers under **Sessions** in the console. The private `session` route of
+With the 0.5.0 or later plugin and corresponding server, **Sessions** lists archived Codex and Claude Code threads. Select a thread to read its questions and answers. The hook derives a grouping ID from the native session ID. The private `session` route of
 `context_bundle` can recall synced turns from the same workspace and logical key. They carry unknown
 evidence use. See the [session API](API.en.md#session-archiving-and-idempotent-feedback).
 

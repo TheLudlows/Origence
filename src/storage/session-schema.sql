@@ -9,9 +9,19 @@ CREATE TABLE oc_session_turns (
     session_id BLOB NOT NULL, turn_id BLOB NOT NULL,
     source_event_id BLOB NOT NULL, request_hash TEXT NOT NULL,
     created_by BLOB NOT NULL, created_at INTEGER NOT NULL,
+    archive_thread_id BLOB, archive_sequence INTEGER CHECK (archive_sequence > 0),
+    archive_client TEXT CHECK (archive_client IN ('codex','claude_code')),
+    CHECK ((archive_thread_id IS NULL) = (archive_sequence IS NULL)),
+    CHECK (archive_thread_id IS NOT NULL OR archive_client IS NULL),
     PRIMARY KEY (tenant_id, workspace_id, session_id, turn_id),
     UNIQUE (tenant_id, workspace_id, source_event_id)
 );
+CREATE INDEX oc_archive_thread_turns
+    ON oc_session_turns(tenant_id,workspace_id,session_id,archive_thread_id,archive_sequence)
+    WHERE archive_thread_id IS NOT NULL;
+CREATE INDEX oc_archive_threads
+    ON oc_session_turns(tenant_id,workspace_id,archive_thread_id)
+    WHERE archive_thread_id IS NOT NULL;
 CREATE TABLE oc_session_turn_evidence (
     tenant_id BLOB NOT NULL, workspace_id BLOB NOT NULL,
     session_id BLOB NOT NULL, turn_id BLOB NOT NULL,

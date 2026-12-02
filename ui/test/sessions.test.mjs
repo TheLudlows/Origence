@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { Window } from "happy-dom";
 import { sessionsPage } from "../dist/client/sessions.js";
 
-test("session history remains read-only and retries the same page", async (t) => {
+test("session list opens one thread and keeps read-only paging and return navigation", async (t) => {
   const window = new Window();
   const saved = new Map(["window", "document", "Node", "fetch"].map(
     (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)],
@@ -17,9 +17,13 @@ test("session history remains read-only and retries the same page", async (t) =>
   });
   Object.assign(globalThis, { window, document: window.document, Node: window.Node });
   const pages = [];
+  const endpoint = "/api/v1/sessions/private-session/threads/thread-one/turns?after=";
   globalThis.fetch = async (path, request) => {
     assert.equal(request.method, "GET");
-    if (path === "/api/v1/session") return Response.json({ session_id: "private-session" });
+    if (path === "/api/v1/session-threads") return Response.json({
+      items: [{ session_id: "private-session", thread_id: "thread-one", client: "codex", turn_count: 2, last_turn_at: 1796135561551 }],
+      next_after: null,
+    });
     pages.push(path);
     if (pages.length === 2) return Response.json({ error: { message: "Unavailable" } }, { status: 503 });
     if (pages.length === 1) return Response.json({
@@ -29,9 +33,10 @@ test("session history remains read-only and retries the same page", async (t) =>
     return Response.json({ next_after: null, turns: [{ sequence: 17, created_at: 1796136561551, question: "第二轮", answer: "第二条答复" }] });
   };
   const root = document.body;
-  await sessionsPage(root, { signal: new AbortController().signal, navigate() {} });
+  sessionsPage(root, "/v1", new AbortController().signal);
   const click = (name) => {
-    const button = [...root.querySelectorAll("button")].find((control) => control.textContent === name);
+    const button = [...root.querySelectorAll("button")].find((control) =>
+      control.textContent === name && !control.closest("[hidden]"));
     assert.ok(button, name);
     button.click();
   };
@@ -42,14 +47,20 @@ test("session history remains read-only and retries the same page", async (t) =>
     }
     assert.fail("Missing text: " + text);
   }
-  assert.match(root.textContent, /第一条答复/);
+  await waitFor("Codex 会话");
+  const row = root.querySelector(".catalog-row");
+  assert.equal(pages.length, 0);
+  row.click();
+  await waitFor("第一条答复");
   click("加载更多");
   await waitFor("重试读取");
   click("重试读取");
   await waitFor("第二条答复");
-  const endpoint = "/api/v1/sessions/private-session/turns?after=";
   assert.deepEqual(pages, [endpoint + "0", endpoint + "16", endpoint + "16"]);
   assert.match(root.textContent, /第一条答复/);
   assert.doesNotMatch(root.textContent, /清空会话记录|删除这一轮/);
   assert.deepEqual([...root.querySelectorAll("article h2")].map((h) => h.textContent), ["第 1 轮", "第 17 轮"]);
+  click("返回会话列表");
+  assert.equal(root.querySelector("article"), null);
+  assert.equal(document.activeElement, row);
 });

@@ -159,6 +159,11 @@ fn uuid(value: &Value, field: &str) -> Uuid {
 #[tokio::test]
 async fn turn_sync_pairs_both_clients_and_replays_lost_receipts_without_leaking_scope() {
     let db = tempfile::tempdir().unwrap();
+    #[cfg(feature = "embedded-anyseek")]
+    let service = origence::service::Service::open_embedded(db.path(), Models::disabled())
+        .await
+        .unwrap();
+    #[cfg(not(feature = "embedded-anyseek"))]
     let service = super::support::open_service(db.path(), Models::disabled())
         .await
         .unwrap();
@@ -301,6 +306,7 @@ async fn turn_sync_pairs_both_clients_and_replays_lost_receipts_without_leaking_
     assert_eq!(first["answer"], "final answer\n[redacted]");
     assert_eq!(first["used_evidence"], json!([]));
     assert_eq!(first["evidence_use"], "unknown");
+    assert_eq!(first["client_thread"]["client"], "codex");
     assert!(!codex.saved().contains("final answer"));
     let continuation = codex
         .invoke(codex.stop("turn-1", "changed after Stop"), true)
@@ -400,6 +406,112 @@ async fn turn_sync_pairs_both_clients_and_replays_lost_receipts_without_leaking_
             .await
             .is_ok()
     );
+
+    for (turn, thread) in [
+        ("turn-2", "synthetic-native-session"),
+        ("turn-1", "another-native-session"),
+    ] {
+        let mut prompt = codex.open(turn, "Another Codex prompt");
+        let mut reply = codex.stop(turn, "Another Codex answer");
+        prompt["session_id"] = json!(thread);
+        reply["session_id"] = json!(thread);
+        assert!(codex.invoke(prompt, true).await.stderr.is_empty());
+        assert!(codex.invoke(reply, true).await.stderr.is_empty());
+    }
+
+    let threads = service
+        .session_threads(&owner_auth, Uuid::nil(), 10)
+        .await
+        .unwrap();
+    let items = threads["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    let thread = items
+        .iter()
+        .find(|item| item["client"] == "codex" && item["turn_count"] == 2)
+        .unwrap();
+    let thread = uuid(thread, "thread_id");
+    let first_catalog_page = authorized
+        .call(Method::GET, "/v1/session-threads?limit=1", None, None)
+        .await
+        .unwrap();
+    assert_eq!(first_catalog_page["items"], json!([items[0]]));
+    let next = uuid(&first_catalog_page, "next_after");
+    let rest = service
+        .session_threads(&owner_auth, next, 10)
+        .await
+        .unwrap();
+    assert_eq!(rest["items"], json!(items[1..]));
+
+    let detail = format!("/v1/sessions/{session}/threads/{thread}/turns");
+    let first_page = authorized
+        .call(Method::GET, &format!("{detail}?limit=1"), None, None)
+        .await
+        .unwrap();
+    assert_eq!(first_page["turns"], json!([first_view]));
+    let second_page = service
+        .session_thread_turns(
+            &owner_auth,
+            session,
+            thread,
+            first_page["next_after"].as_i64().unwrap(),
+            1,
+        )
+        .await
+        .unwrap();
+    assert_eq!(second_page["turns"].as_array().unwrap().len(), 1);
+    assert_eq!(second_page["turns"][0]["sequence"], 3);
+    assert!(second_page["next_after"].is_null());
+    assert!(matches!(
+        unauthorized.call(Method::GET, &detail, None, None).await,
+        Err(AppError::NotFound | AppError::Forbidden)
+    ));
+
+    let admin = HostClient::new(&base, store.rotate_deployment_admin().await.unwrap()).unwrap();
+    let workspace = format!("/admin/deployment/workspaces/{}", scope.workspace_id);
+    let admin_catalog = admin
+        .call(
+            Method::GET,
+            &format!("{workspace}/session-threads"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(admin_catalog, threads);
+    let admin_first_page = admin
+        .call(
+            Method::GET,
+            &format!("{workspace}/sessions/{session}/threads/{thread}/turns?limit=1"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(admin_first_page, first_page);
     server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
     service.engine.shutdown().await.unwrap();
+    #[cfg(feature = "embedded-anyseek")]
+    {
+        drop(service);
+        let reopened = origence::service::Service::open_embedded(db.path(), Models::disabled())
+            .await
+            .unwrap();
+        let auth = reopened.auth(&owner.token).await.unwrap();
+        assert_eq!(
+            reopened
+                .session_threads(&auth, Uuid::nil(), 10)
+                .await
+                .unwrap(),
+            threads
+        );
+        assert_eq!(
+            reopened
+                .session_thread_turns(&auth, session, thread, 0, 1)
+                .await
+                .unwrap(),
+            first_page
+        );
+        reopened.engine.shutdown().await.unwrap();
+    }
 }

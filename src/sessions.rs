@@ -283,6 +283,99 @@ impl Service {
             .await
     }
 
+    pub async fn session_threads(
+        &self,
+        a: &AuthContext,
+        after: Uuid,
+        limit: usize,
+    ) -> Result<Value> {
+        self.archive_threads(ReadAccess::Workspace(a), after, limit)
+            .await
+    }
+
+    pub async fn session_thread_turns(
+        &self,
+        a: &AuthContext,
+        session: Uuid,
+        thread: Uuid,
+        after: i64,
+        limit: usize,
+    ) -> Result<Value> {
+        self.archive_thread_page(ReadAccess::Workspace(a), session, thread, after, limit)
+            .await
+    }
+
+    pub(crate) async fn archive_threads(
+        &self,
+        access: ReadAccess<'_>,
+        after: Uuid,
+        limit: usize,
+    ) -> Result<Value> {
+        if !(1..=100).contains(&limit) {
+            return Err(AppError::Invalid("invalid archive thread page".into()));
+        }
+        let mut tx = self.read_with_access(access, Permission::Write).await?;
+        let session = match access {
+            ReadAccess::Workspace(_) => match tx.bound_private_session().await? {
+                Some(session) => Some(session),
+                None => return Ok(json!({"items":[],"next_after":null})),
+            },
+            ReadAccess::Deployment { .. } => None,
+        };
+        let page = tx.archive_threads(session, after, limit).await?;
+        tx.commit().await?;
+        Ok(page)
+    }
+
+    pub(crate) async fn archive_thread_page(
+        &self,
+        access: ReadAccess<'_>,
+        session: Uuid,
+        thread: Uuid,
+        after: i64,
+        limit: usize,
+    ) -> Result<Value> {
+        if thread.is_nil() || after < 0 || !(1..=32).contains(&limit) {
+            return Err(AppError::Invalid("invalid archive thread turn page".into()));
+        }
+        let (mut tx, domain) = self.read_archive_domain(access, session).await?;
+        let mut members = tx
+            .archive_thread_turns(session, thread, after, limit)
+            .await?;
+        tx.commit().await?;
+        let more = members.len() > limit;
+        members.truncate(limit);
+        let next = more.then(|| members.last().expect("nonempty thread page").1);
+        let archive = self.engine.vector().private_archive();
+        let mut records = Vec::with_capacity(members.len());
+        for (turn, sequence) in members {
+            let record = archive
+                .native_archive_read_candidate(domain, session, turn)
+                .await?;
+            records.push((turn, sequence, record));
+        }
+        let (mut tx, verified) = self.read_archive_domain(access, session).await?;
+        if verified != domain {
+            return Err(AppError::Conflict("archive scope changed".into()));
+        }
+        let mut turns = Vec::with_capacity(records.len());
+        for (turn, sequence, record) in records {
+            if !verify_archive_proof(&mut tx, session, turn, record.as_ref()).await? {
+                continue;
+            }
+            if let Some(record) = record {
+                if record.thread_id() != thread || record.sequence != sequence {
+                    return Err(AppError::Unavailable(
+                        "archive thread membership mismatch".into(),
+                    ));
+                }
+                turns.push(native_archive_fields(&mut tx, record).await?);
+            }
+        }
+        tx.commit().await?;
+        Ok(json!({"session_id":session,"thread_id":thread,"turns":turns,"next_after":next}))
+    }
+
     async fn read_archive_domain(
         &self,
         access: ReadAccess<'_>,
@@ -509,7 +602,9 @@ async fn verify_native_lookup(
     record: Option<&NativeArchiveTurn>,
 ) -> StorageResult<()> {
     tx.archive_domain(session).await?;
-    verify_archive_proof(tx, session, turn, record).await
+    verify_archive_proof(tx, session, turn, record)
+        .await
+        .map(|_| ())
 }
 
 async fn verify_archive_proof(
@@ -517,7 +612,7 @@ async fn verify_archive_proof(
     session: Uuid,
     turn: Uuid,
     record: Option<&NativeArchiveTurn>,
-) -> StorageResult<()> {
+) -> StorageResult<bool> {
     if let Some((source, digest)) = tx.native_archive_live_proof_digest(session, turn).await? {
         match record {
             Some(record) if record.source == source && record.request_hash == digest => {}
@@ -532,8 +627,9 @@ async fn verify_archive_proof(
                 ));
             }
         }
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
 }
 
 fn prefix(text: &str) -> &str {

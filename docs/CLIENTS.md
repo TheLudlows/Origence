@@ -123,7 +123,7 @@ codex mcp add origence --url "$env:OC_SERVER_URL/mcp" --bearer-token-env-var OC_
 安装器配置可用 `origence-setup install --no-turn-sync` 暂停（传入原来的 `--agent` 选项），然后重启终端和客户端。
 手工配置可清空变量并重启客户端。已暂存的问答会在同一配置再次启用时重试。
 
-已保存的问答可在控制台的「会话」中查看。同一工作区和逻辑 Key 可通过 `context_bundle` 的私有 `session` 路线召回。
+使用 0.5.0 起的插件与对应版本的服务端，控制台按 Codex 或 Claude Code 聊天线程列出已归档会话，点开可查看问答。Hook 从原生会话标识派生分组 ID。已保存的问答仍可由同一工作区和逻辑 Key 通过 `context_bundle` 的私有 `session` 路线召回。
 同步问答的证据使用状态为 `unknown`。见[归档契约](API.md#会话归档与幂等反馈)。
 
 ## 手工 MCP 接入

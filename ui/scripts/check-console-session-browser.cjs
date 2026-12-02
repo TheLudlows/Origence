@@ -12,6 +12,9 @@ const deploymentKey = "oc_admin_" + "b".repeat(64);
 const publication = "66666666-6666-4666-8666-666666666666";
 const reviewCursor = "77777777-7777-4777-8777-777777777777";
 const password = "console-fixture-密码-01";
+const threadPath = `sessions/${singleWorkspace}/threads/${alpha}/turns`;
+const threads = { items: [{ session_id: singleWorkspace, thread_id: alpha, client: "codex",
+  turn_count: 1, last_turn_at: 1770000000000 }], next_after: null };
 async function listen(server) {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -61,9 +64,9 @@ async function run() {
         return send(submission);
       }
       if (path === base) return send({ items: [{ workspace_id: singleWorkspace, name: "Alpha space" }, { workspace_id: beta, name: "Beta space" }], next_after: null });
-      if (path === `${base}/${singleWorkspace}/sessions`)
-        return send({ items: [singleWorkspace], next_after: null });
-      if (path === `${base}/${singleWorkspace}/sessions/${singleWorkspace}/turns`)
+      if (path === `${base}/${singleWorkspace}/session-threads`) return send(threads);
+      if (path === `${base}/${singleWorkspace}/${threadPath}` ||
+          path === `${base}/${singleWorkspace}/sessions/${singleWorkspace}/turns`)
         return send({ turns: [{ sequence: 1, session_id: singleWorkspace, turn_id: beta, source_event_id: excluded, created_at: 1770000000000, question: "管理员可见问题", answer: "管理员查看原始会话" }], next_after: null });
       if (path === `${base}/${singleWorkspace}/runs/overview`)
         return send({ scope: "workspace", created_runs: 1, series: [] });
@@ -101,8 +104,8 @@ async function run() {
       }
       if (path === "/v1/global-knowledge") return send({ items: submission?.state === "approved" ? [submission] : [], next_after: null });
       if (path === `/v1/global-knowledge/${publication}` && submission?.state === "approved") return send(submission);
-      if (path === "/v1/session") return send({ session_id: singleWorkspace });
-      if (path === `/v1/sessions/${singleWorkspace}/turns`)
+      if (path === "/v1/session-threads") return send(threads);
+      if (path === `/v1/${threadPath}`)
         return send({ turns: [{ sequence: 1, created_at: 1770000000000, turn_id: singleWorkspace, question: "归档问题", answer: "归档原文" }], next_after: null, through_sequence: "1" });
       return send({}, 404);
     }
@@ -161,8 +164,9 @@ async function run() {
     assert.equal(await alternateKeyField.inputValue(), "");
     await alternateKeyField.fill(workspaceKey);
     await page.getByRole("button", { name: "使用 Key 登录", exact: true }).click();
-    await page.getByText("归档原文", { exact: true }).waitFor();
     await page.getByRole("heading", { name: "会话", exact: true }).waitFor();
+    await page.getByRole("button", { name: /^Codex 会话/ }).click();
+    await page.getByText("归档原文", { exact: true }).waitFor();
     await page.getByRole("button", { name: "退出", exact: true }).click();
     await username.waitFor();
     console.log("PASS single-form account/Key switch, keyboard focus, credential reset, and Key sign-in with accounts configured (synthetic HTTP, Chromium)");
@@ -179,10 +183,16 @@ async function run() {
     await keyPage.getByRole("button", { name: "使用 Key 登录", exact: true }).click();
     await keyPage.waitForURL("**/#sessions");
     await keyPage.getByRole("heading", { name: "会话", exact: true }).waitFor();
+    const threadRow = keyPage.getByRole("button", { name: /^Codex 会话/ });
+    assert.equal(await keyPage.getByText("归档原文", { exact: true }).count(), 0);
+    await threadRow.click();
     await keyPage.getByText("归档原文", { exact: true }).waitFor();
     assert.equal(await keyPage.getByRole("list", { name: "工作区", exact: true }).innerText(), "Alpha space");
     assert.equal(await keyPage.getByRole("button", { name: /删除这一轮|清空会话记录|API Key/ }).count(), 0);
+    await keyPage.getByRole("button", { name: "返回会话列表" }).click();
+    assert.equal(await focused(threadRow), true);
     await keyPage.reload();
+    await threadRow.click();
     await keyPage.getByText("归档原文", { exact: true }).waitFor();
     assert.equal(await keyPage.evaluate(() => localStorage.length), 0);
     await keyPage.getByRole("button", { name: "Agent 连接", exact: true }).click();
@@ -202,6 +212,7 @@ async function run() {
     await keyPage.getByRole("button", { name: "Beta space", exact: true }).waitFor();
     await keyPage.getByRole("button", { name: "Alpha space", exact: true }).click();
     await keyPage.getByRole("heading", { name: "会话", exact: true }).waitFor();
+    await threadRow.click();
     await keyPage.getByText("管理员查看原始会话", { exact: true }).waitFor();
     assert.equal(await keyPage.getByRole("button", { name: /删除|清空/ }).count(), 0);
     await keyPage.getByRole("button", { name: "运行总览", exact: true }).click();

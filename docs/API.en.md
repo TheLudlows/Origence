@@ -98,6 +98,8 @@ A content item here is a versioned memory or knowledge entry identified by `asse
 | `/admin/deployment/workspaces` | All workspaces, paginated by workspace ID |
 | `/admin/deployment/workspaces/{id}/sessions` | Session IDs in the selected workspace |
 | `/admin/deployment/workspaces/{id}/sessions/{session}/turns` | Original Q&A and references, paginated by session sequence |
+| `/admin/deployment/workspaces/{id}/session-threads` | Archived client threads in the selected workspace |
+| `/admin/deployment/workspaces/{id}/sessions/{session}/threads/{thread}/turns` | Archived turns for the selected thread |
 | `/admin/deployment/workspaces/{id}/runs` and `/admin/deployment/workspaces/{id}/runs/{run}` | Run directory and recorded events |
 | `/admin/deployment/workspaces/{id}/runs/overview?window=24h\|7d` | Run creation and metering totals for the selected workspace. Defaults to `24h`. |
 | `/admin/deployment/workspaces/{id}/skill-reviews` | Skill reviews submitted to the administrator, paginated by ID |
@@ -427,6 +429,7 @@ Reading and writing archive turns and feedback require the Workspace Key. `sessi
 
 - Question and answer must be nonblank and no longer than 65,536 UTF-8 bytes each. `used_evidence` is required, with up to 64 distinct references. Submit only the subset actually used. When `evidence_use` is omitted or `reported`, an explicit `[]` reports that no evidence was used.
 - When use was not observed, submit `evidence_use:"unknown"` with `used_evidence:[]`. Turn GET and private EvidenceBundle provenance retain the `unknown` state. The text and any private feedback remain scoped to the logical key. Improve skips these turns with `evidence_use_unknown`.
+- Optional `client_thread:{client,thread_id}` reports the turn's client grouping. Use `codex` or `claude_code` and a stable, non-nil UUID derived from the native thread ID. Preserve it on retry.
 - Reference kind is chunk/entity/relation. A chunk id must equal chunk_id. A graph reference's id is the entity or relation ID; the caller selects chunk_id for the supporting chunk actually used. asset_version is the exact positive integer historical version, not an alias for current version.
 - The server verifies chunk, content item version, root source, all semantic-memory snapshot support sources, and scope. Graph citations also match kind/id/root source/version owner and committed graph ledger. Current graph ownership is at source/version level. The selected chunk must belong to the same support source/version. The API does not prove per-chunk graph extraction alignment.
 - Older versions with valid support can be archived after a newer update and need not match current_version. The archive stores the complete original locator, including parser, byte ranges, extraction, and semantic-memory support_sources. It does not reinterpret historic offsets.
@@ -437,6 +440,8 @@ Successful archival returns HTTP 200 and `{session_id,turn_id,source_event_id,st
 Single-key workspace receipts also include `memory_job_id`. Use `GET /v1/jobs/{job_id}` for asynchronous extraction status. The existing worker extracts reusable information from the archived question and answer and publishes it to the same workspace. Missing model configuration or failed extraction leaves the original turn archived. The job follows the normal retry rules. Replaying a turn returns the same job, including after an extracted memory has been deleted.
 
 Read one turn with `GET /v1/sessions/{session_id}/turns/{turn_id}` or page in registration order with `GET /v1/sessions/{session_id}/turns?after=0&limit=16`. Use `next_after` to continue. Write attempts and withdrawals can leave gaps. A missing established collection, incomplete known turn, or digest mismatch returns 503.
+
+`GET /v1/session-threads?limit=30` lists the current logical key's threads in server-issued `thread_id` order. Items contain `session_id`, `thread_id`, `client`, `turn_count`, and `last_turn_at`. Turns with no client thread form one entry per private archive with `client` set to null. Pass `next_after` as `after` for the next page. Use the returned IDs in `GET /v1/sessions/{session_id}/threads/{thread_id}/turns?after=0&limit=16` to read that thread in archive sequence order.
 
 Feedback request examples for the original turn or an exact archived reference returned by GET.
 

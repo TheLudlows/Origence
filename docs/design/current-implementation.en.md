@@ -100,6 +100,8 @@ Job completion removes the retry copies of chunk text, summaries, vectors, and e
 
 One atomic AnySeek group commits a new private turn's body, directory data, and search projection. Stable turn IDs and request digests confirm writes and retries. AnySeek confirms deletion of the group. SQLite reuses ordinary source retraction for existing dependency proofs. [Archive API](../API.en.md#session-archiving-and-idempotent-feedback)
 
+The console thread catalog uses the grouping ID, client type, and archive sequence saved in the final archive proof transaction. Reading a thread loads the AnySeek bodies outside the transaction and rechecks archive scope, group membership, sequence, and source proofs before delivery.
+
 <a id="storage-configuration"></a>
 ### A2.7 Configuration and failure boundaries
 

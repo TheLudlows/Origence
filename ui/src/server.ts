@@ -17,7 +17,7 @@ const deploymentWorkspacePath = new RegExp(`^/admin/deployment/workspaces/${uuid
 const deploymentKeys = new RegExp(`^/admin/deployment/workspaces/${uuid}/keys$`);
 const deploymentRotate = new RegExp(`^/admin/deployment/workspaces/${uuid}/keys/rotate$`);
 const agentPath = "/admin/agents";
-const deploymentPath = new RegExp(`^/admin/deployment/workspaces(?:/${uuid}/(?:sessions(?:/${uuid}/turns)?|runs(?:/(?:overview|${uuid}))?|assets|skill-reviews(?:/${uuid})?))?$`);
+const deploymentPath = new RegExp(`^/admin/deployment/workspaces(?:/${uuid}/(?:session-threads|sessions(?:/${uuid}/(?:threads/${uuid}/)?turns)?|runs(?:/(?:overview|${uuid}))?|assets|skill-reviews(?:/${uuid})?))?$`);
 const deploymentContentPost = new RegExp(`^/admin/deployment/workspaces/${uuid}/(?:knowledge|files|memories/(?:identified|semantic)|assets/${uuid}/restore|jobs/${uuid}/(?:retry|cancel)|skill-reviews/${uuid}/(?:decision|publish))$`);
 const deploymentContentItem = new RegExp(`^/admin/deployment/workspaces/${uuid}/(?:assets|events)/${uuid}$`);
 const deploymentJob = new RegExp(`^/admin/deployment/workspaces/${uuid}/jobs/${uuid}$`);
@@ -25,10 +25,10 @@ const globalReviewRead = new RegExp(`^/admin/deployment/global-knowledge(?:/${uu
 const globalReviewWrite = new RegExp(`^/admin/deployment/global-knowledge/${uuid}/review$`);
 const rules: [string, RegExp][] = [
   ["GET", /^\/health\/(live|ready)$/],
-  ["GET", /^\/v1\/(whoami|session|assets|runs)$/],
+  ["GET", /^\/v1\/(whoami|session|session-threads|assets|runs)$/],
   ["GET", new RegExp(`^/v1/global-knowledge(?:/${uuid})?$`)],
   ["POST", /^\/v1\/global-knowledge$/],
-  ["GET", new RegExp(`^/v1/sessions/${uuid}/turns$`)],
+  ["GET", new RegExp(`^/v1/sessions/${uuid}/(?:threads/${uuid}/)?turns$`)],
   ["DELETE", new RegExp(`^/v1/sessions/${uuid}(?:/turns/${uuid})?$`)],
   ["GET", /^\/v1\/runs\/overview$/],
   [

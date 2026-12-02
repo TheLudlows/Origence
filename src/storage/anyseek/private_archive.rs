@@ -21,6 +21,19 @@ pub(crate) struct NativeArchiveTurn {
 }
 
 impl NativeArchiveTurn {
+    pub(crate) fn thread_id(&self) -> Uuid {
+        let (client, thread) = self
+            .body
+            .client_thread
+            .map_or(("unassigned", Uuid::nil()), |thread| {
+                (thread.client.storage_name(), thread.thread_id)
+            });
+        crate::graph::entity_id(&format!(
+            "archive-thread-v1:{}:{client}:{thread}",
+            self.session
+        ))
+    }
+
     fn validate(&self) -> StorageResult<()> {
         let input = SessionTurnInput {
             turn_id: self.turn,
@@ -32,6 +45,7 @@ impl NativeArchiveTurn {
                 .map(|item| item.reference.clone())
                 .collect(),
             evidence_use: self.body.evidence_use,
+            client_thread: self.body.client_thread,
         };
         if self.session.is_nil()
             || self.source.is_nil()
@@ -749,6 +763,7 @@ mod tests {
             answer: "fixture reply".into(),
             used_evidence: Vec::new(),
             evidence_use: Default::default(),
+            client_thread: None,
         };
         NativeArchiveTurn {
             session,

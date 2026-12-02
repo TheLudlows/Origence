@@ -4,6 +4,15 @@
 
 The latest local verification was 2026-12-02. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
 
+## 2026-12-02 · Client thread list and archived turns
+
+Windows x86-64, Rust 1.98.0, Node.js 24.15.0, baseline `668bcbf` plus this change.
+`cargo +1.98.0 test --locked --offline -j 4 --test local turn_sync::` passed 1 test. A fresh database with embedded AnySeek covers two Codex threads, a Claude Code thread, lost-receipt retry, paging, workspace and deployment administrator permissions, and reads after restart.
+`cargo +1.98.0 test --locked --offline -j 4 --lib` passed 228 tests. `cargo +1.98.0 test --locked --offline -j 4 --test local --quiet` passed 211 tests.
+`cargo +1.98.0 clippy --locked --offline --all-targets -j 4 -- -D warnings` and `cargo +1.98.0 fmt --all -- --check` passed.
+`npm.cmd test` passed 35 tests in an isolated UI build directory, including opening a thread, restoring focus on return, and forwarding the new endpoints. `node --disable-warning=ExperimentalWarning --test tools/plugin-hook.test.mjs` passed 4 tests.
+Manual SQLite review verified single-relation catalog queries and scope and source rechecks after body retrieval. This run used fresh databases and left the running database untouched. The Linux and Chromium browser checks were outside this run.
+
 <a id="anyseek-issue-202"></a>
 ## 2026-12-02 · AnySeek retrieval follow-up (#202)
 

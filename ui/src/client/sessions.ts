@@ -1,15 +1,54 @@
 import { api } from "./api.js";
-import { button, date, el, empty, heading, message, type ViewContext } from "./components.js";
+import { button, cursor, date, el, empty, heading, message, paged, short } from "./components.js";
 
 interface SessionTurnsPage {
   turns: { sequence: number; created_at: number; question: string; answer: string }[];
   next_after: number | null;
 }
 
-export async function sessionsPage(root: HTMLElement, ctx: ViewContext) {
-  root.append(heading("会话", "查看本工作空间保存的问答。"));
-  const { session_id } = await api.get<{ session_id: string }>("/v1/session", ctx.signal);
-  await sessionHistory(root, "/v1/sessions/" + encodeURIComponent(session_id) + "/turns", ctx.signal);
+interface SessionThread {
+  session_id: string;
+  thread_id: string;
+  client: "codex" | "claude_code" | null;
+  turn_count: number;
+  last_turn_at: number;
+}
+
+const clientLabels = { codex: "Codex", claude_code: "Claude Code" };
+
+export function sessionsPage(root: HTMLElement, base: string, signal: AbortSignal) {
+  const catalog = el("div", "", heading("会话", null));
+  const details = el("div");
+  details.hidden = true;
+  root.append(catalog, details);
+  paged<SessionThread, string>(catalog, signal,
+    (after) => api.get(cursor(base + "/session-threads", after), signal),
+    (thread) => {
+      const label = thread.client
+        ? `${clientLabels[thread.client]} 会话 ${short(thread.thread_id)}`
+        : `未标注客户端的归档 ${short(thread.session_id)}`;
+      const row = button(label, open, "catalog-row");
+      row.append(el("span", "muted thread-meta", `${thread.turn_count} 轮 · ${date(thread.last_turn_at)}`));
+      return row;
+
+      function open() {
+        const view = new AbortController();
+        const back = button("返回会话列表", () => {
+          view.abort();
+          details.replaceChildren();
+          details.hidden = true;
+          catalog.hidden = false;
+          row.focus();
+        });
+        catalog.hidden = true;
+        details.hidden = false;
+        details.replaceChildren(heading(label, null, back));
+        back.focus();
+        const path = `${base}/sessions/${encodeURIComponent(thread.session_id)}/threads/${encodeURIComponent(thread.thread_id)}/turns`;
+        void sessionHistory(details, path, AbortSignal.any([signal, view.signal]));
+      }
+    },
+    () => empty("暂无会话", "Agent 完成并归档问答后，会话会显示在这里。"));
 }
 
 export function questionAnswer(question: string, answer: string) {
@@ -19,7 +58,7 @@ export function questionAnswer(question: string, answer: string) {
   ];
 }
 
-export async function sessionHistory(root: HTMLElement, path: string, signal: AbortSignal) {
+async function sessionHistory(root: HTMLElement, path: string, signal: AbortSignal) {
   const status = el("div", "");
   status.setAttribute("role", "status");
   const turns = el("div", "session-history");

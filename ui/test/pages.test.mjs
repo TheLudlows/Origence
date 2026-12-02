@@ -1033,7 +1033,7 @@ test("deployment navigation opens a sole workspace and scopes sidebar actions", 
   assert.equal(title(), "会话");
   assert.equal(workspaceNav().querySelector('[aria-current="page"]').textContent, "会话");
   assert.equal(root.querySelector("main h3").textContent, "暂无会话");
-  assert.equal(lastPath, `${prefix}/${alpha.workspace_id}/sessions`);
+  assert.equal(lastPath, `${prefix}/${alpha.workspace_id}/session-threads`);
 
   await mount([alpha, beta]);
   assert.equal(activeWorkspace(), undefined);

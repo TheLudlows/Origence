@@ -7,6 +7,15 @@
 最新本地检查见首节；后续历史结果只适用于各自注明的提交，不代表本次 CI 状态。
 当前能力和后续工作见 [STATUS](STATUS.md)，本文只登记证据与限制。
 
+## 2026-12-02 · 客户端会话列表与问答详情
+
+Windows x86-64、Rust 1.98.0、Node.js 24.15.0，基于 `668bcbf` 加本次改动。
+`cargo +1.98.0 test --locked --offline -j 4 --test local turn_sync::` 通过 1 项。使用新库与嵌入式 AnySeek，覆盖两个 Codex 线程、Claude Code 线程、归档回执重试、列表和详情分页、部署管理员及工作区权限、重启读回。
+`cargo +1.98.0 test --locked --offline -j 4 --lib` 通过 228 项，`cargo +1.98.0 test --locked --offline -j 4 --test local --quiet` 通过 211 项。
+`cargo +1.98.0 clippy --locked --offline --all-targets -j 4 -- -D warnings` 和 `cargo +1.98.0 fmt --all -- --check` 通过。
+`npm.cmd test` 在隔离的 UI 构建目录通过 35 项。进出详情、返回焦点和新接口转发均有断言。`node --disable-warning=ExperimentalWarning --test tools/plugin-hook.test.mjs` 通过 4 项。
+手工复核新增 SQLite 查询，列表和详情目录分别单表读取，详情取回正文后的范围与来源复核保留。现有数据库未迁移，本轮未运行 Linux 或 Chromium 浏览器脚本。
+
 <a id="anyseek-issue-202"></a>
 ## 2026-12-02 · AnySeek 检索后续优化（#202）
 

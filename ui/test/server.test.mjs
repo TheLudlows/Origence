@@ -196,6 +196,15 @@ test("only administrator sessions can list or rotate the selected workspace key"
   const operator = await signIn({ username: "operator", password });
   assert.equal((await fetch(ui + "/api" + overviewPath, { headers })).status, 403);
   assert.equal((await fetch(ui + "/api" + overviewPath, { headers: operator.headers })).status, 200);
+  const threadTurns = `/sessions/${adminId}/threads/${readerWorkspace}/turns?after=1`;
+  const workspaceHeaders = { Cookie: headers.Cookie, "X-Origence-Session": session.binding,
+    "X-Origence-Workspace": adminWorkspace };
+  for (const path of ["/v1/session-threads", "/v1" + threadTurns])
+    assert.equal((await fetch(ui + "/api" + path, { headers: workspaceHeaders })).status, 200);
+  for (const path of [workspacePath + "/session-threads", workspacePath + threadTurns]) {
+    assert.equal((await fetch(ui + "/api" + path, { headers })).status, 403);
+    assert.equal((await fetch(ui + "/api" + path, { headers: operator.headers })).status, 200);
+  }
   assert.equal((await fetch(keys, { headers: { Authorization: "Bearer deployment-secret" } })).status, 401);
   const list = await fetch(keys + "?limit=1", { headers: operator.headers });
   assert.equal(list.status, 200);
@@ -215,6 +224,10 @@ test("only administrator sessions can list or rotate the selected workspace key"
   assert.equal((await fetch(agents, { method: "POST", headers })).status, 404);
   assert.deepEqual(calls, [
     [overviewPath, "GET", "Bearer deployment-secret", undefined, undefined],
+    ["/v1/session-threads", "GET", `Bearer ${workspaceKey}`, undefined, undefined],
+    ["/v1" + threadTurns, "GET", `Bearer ${workspaceKey}`, undefined, undefined],
+    [workspacePath + "/session-threads", "GET", "Bearer deployment-secret", undefined, undefined],
+    [workspacePath + threadTurns, "GET", "Bearer deployment-secret", undefined, undefined],
     [workspacePath + "/keys?limit=1", "GET", "Bearer deployment-secret", undefined, undefined],
     [workspacePath + "/keys/rotate", "POST", "Bearer deployment-secret", undefined, undefined],
     ["/admin/agents", "GET", `Bearer ${workspaceKey}`, adminWorkspace, undefined],

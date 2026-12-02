@@ -112,6 +112,7 @@ mod tests {
             answer: "private answer".into(),
             used_evidence: vec![],
             evidence_use: Default::default(),
+            client_thread: None,
         };
         let (source, _) = tx.register_turn(session, &turn, "hash").await.unwrap();
         tx.commit().await.unwrap();
