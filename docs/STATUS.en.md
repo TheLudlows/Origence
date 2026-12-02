@@ -108,6 +108,8 @@ Local changes based on `01d4f82` distinguish preparation success, server-observe
 
 ## Next steps
 
+In the P2 local experiments, native Hybrid saved one engine scoring call. End-to-end p95 did not improve on the measured workload. ANN lost recall on the 1,000-vector fixture, so full-cluster scanning remains in use. Event-time and explicit one-hop entity retrieval passed HTTP and SDK engine checks. Application integration needs trusted projections and final authority checks. [P2 results](VALIDATION.en.md#anyseek-202-p2)
+
 Freeze clients, models, and task materials under [#91](https://github.com/TheLudlows/Origence/issues/91). Verify archives, Skill reuse, and traceability from Run through context or Skill to result, then obtain independent sign-off.
 
 ## Scope and evidence
