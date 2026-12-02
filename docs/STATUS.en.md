@@ -2,7 +2,7 @@
 
 **English** · [简体中文](STATUS.md)
 
-Updated 2026-12-02. The local implementation is based on main `a493f806`. Origence is the unified data foundation for AI agents, covering memory, knowledge, Skills, and Trace. See the [product roadmap](ROADMAP.en.md) and [architecture plan](design/agent-data-foundation.en.md) for first-release goals.
+Updated 2026-12-02. The local implementation is based on main `0067230`. Origence is the unified data foundation for AI agents, covering memory, knowledge, Skills, and Trace. See the [product roadmap](ROADMAP.en.md) and [architecture plan](design/agent-data-foundation.en.md) for first-release goals.
 
 AML evaluation-protocol HTTP endpoints and startup switches have been removed. Message batches remain available via the [common Rust library APIs](API.en.md#message-batch-rust-library-apis).
 
@@ -35,6 +35,8 @@ SQLite still stores immutable Learning candidates and the regular evidence items
 Embedded and standalone modes use the same pinned AnySeek revision. Collection admission validates the query candidate limit without relying on the old record count limit. See [deployment](OPERATIONS.en.md#anyseek-full-text-and-vector-retrieval) for the revision and fresh-directory requirements.
 
 Search shares candidate preflight across summary and body scoring. Vector scoring reuses the identity proof when the request shares the same scoped candidates, generation, and provenance. Exact single-chunk reads can use the verified record ID. Validation and outstanding experiments are tracked under [#202](https://github.com/TheLudlows/Origence/issues/202) and [VALIDATION](VALIDATION.en.md#anyseek-issue-202).
+
+The P1 local comparison covers evidence hydration, atomic group reads, compact group protocols, SDK conversion, and repeat readiness. Atomic batch reads reduced engine calls, and repeat HTTP readiness was faster. Integration remains subject to the group protocol and workload-specific verification. [P1 comparison](VALIDATION.en.md#anyseek-202-p1-gains) · [Group protocol design](design/current-implementation.en.md#anyseek-p1-group-protocol)
 
 ## Global knowledge content
 

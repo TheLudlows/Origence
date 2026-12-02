@@ -100,6 +100,18 @@ Job completion removes the retry copies of chunk text, summaries, vectors, and e
 
 One atomic AnySeek group commits a new private turn's body, directory data, and search projection. Stable turn IDs and request digests confirm writes and retries. AnySeek confirms deletion of the group. SQLite reuses ordinary source retraction for existing dependency proofs. [Archive API](../API.en.md#session-archiving-and-idempotent-feedback)
 
+<a id="anyseek-p1-group-protocol"></a>
+#### AnySeek group protocol requirements for P1
+
+The pinned SDK and HTTP API expose group replacement and a version lookup. Origence reads the group version, queries its members, and checks the version again. Normal publication recovery compares the complete group with the saved plan. These paths remain in use while the following protocol changes are evaluated.
+
+- **Read the version and members together.** The SDK and HTTP operation should bind the collection generation, group ID, version, and complete membership to one read point. An absent group, an empty group with a version witness, and an unavailable collection need distinct results. If the engine materializes a response outside its read guard, validate the group version again before handing off the body. Preserve private archive checks for exactly one canonical and one search member, sequence and digest, withdrawal during a read, and a stale directory or search hit. Origence still performs its final SQLite checks of authorization, archive scope, and source proof.
+- **Batch only after the single-group read is verified.** Return one result for each requested ID, in request order, with bounded group count and encoded bytes. Preserve per-group consistency, propagate missing groups and errors, and apply the existing page cursor and withdrawal rules in Origence. A consistent result for each group has the same scope as the current page hydration. The directory and candidate queries keep their own read point.
+- **Distinguish an original receipt from proof of current contents.** Replaying the original operation ID and complete request can return the original receipt within its retry window. That receipt alone cannot prove the group still contains the publication. Any compact current-state proof must bind collection generation, group ID, version, record count and a versioned canonical digest of all member identities and stored semantics, including text, vectors, graph fields, and any temporal metadata. Origence verifies that proof against the frozen input before publication. Keep the original CAS in any replay path. An expired or missing receipt leaves the outcome unresolved. A later empty group may be rebuilt under its current CAS when the original plan and job are still valid.
+- **Remove a subset atomically.** A deletion operation should bind the operation ID, expected group version, and exact member IDs. Commit removals, the new version, and the receipt together. Preserve retained records and the graph-anchor rule. A retry with the same request returns the original receipt. A stale CAS, a member owned by another group, or an operation ID reused with different parameters must fail before mutation.
+
+Acceptance covers concurrent withdrawal, missing and duplicate members, wrong group or collection generation, lost response and restart, unchanged retry receipts, and stale CAS. Validate both the SDK and HTTP paths on fresh data through the normal archive, source, evidence, publication, and cleanup callers. [P1 validation](../VALIDATION.en.md#anyseek-202-p1)
+
 <a id="storage-configuration"></a>
 ### A2.7 Configuration and failure boundaries
 
