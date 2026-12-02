@@ -53,7 +53,7 @@ pub struct IndexProgress {
     pub sampling: String,
 }
 
-/// One observed AnySeek query through HTTP or the embedded SDK, including preflights.
+/// One observed AnySeek query or point read through HTTP or the embedded SDK.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct QueryObservation {
     pub request_id: Uuid,

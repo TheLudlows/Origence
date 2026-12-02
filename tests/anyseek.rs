@@ -134,6 +134,19 @@ async fn real_anyseek_scoped_and_search_replay_cleanup_and_source_validation() {
         store.read_payloads(scope, &[allowed.id]).await.unwrap()[&allowed.id],
         allowed.payload
     );
+    assert_eq!(
+        store
+            .read_payload(scope, allowed.id, allowed.source, allowed.generation)
+            .await
+            .unwrap(),
+        allowed.payload
+    );
+    assert!(matches!(
+        store
+            .read_payload(scope, allowed.id, allowed.source, allowed.generation + 1)
+            .await,
+        Err(origence::storage::StorageError::Unavailable(_))
+    ));
     // A verified immutable group can settle an old/unknown publication without
     // regenerating an operation or mutating the group after receipt expiration.
     store

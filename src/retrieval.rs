@@ -399,7 +399,8 @@ impl Service {
             .await?;
         if !hits.is_empty() {
             verify.commit().await?;
-            self.hydrate_hits(scope(a), &mut hits).await?;
+            self.hydrate_hits(scope(a), &mut hits, &ranked_native)
+                .await?;
             verify = self.read(a, Permission::Read).await?;
             verify.verify_native_candidates(&ranked_native).await?;
             verify.verify_content_hits(&hits).await?;

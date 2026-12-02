@@ -163,6 +163,7 @@ enum Request {
     Info,
     Create(Value),
     Query(Value),
+    Get(String),
     GroupVersion(String),
     ReplaceGroup(Value),
 }
@@ -181,6 +182,7 @@ impl Request {
             Self::Info => (Method::GET, collection()?, None),
             Self::Create(body) => (Method::POST, root.into(), Some(body)),
             Self::Query(body) => (Method::POST, format!("{}/query", collection()?), Some(body)),
+            Self::Get(id) => (Method::GET, format!("{}/doc/{id}", collection()?), None),
             Self::GroupVersion(group) => (
                 Method::GET,
                 format!("{}/group?group_id={group}", collection()?),
@@ -377,16 +379,30 @@ fn scope_filters(scope: Scope) -> Vec<Value> {
 }
 
 fn record_id(doc: &Document) -> String {
+    chunk_record_id(
+        Scope {
+            tenant_id: doc.tenant,
+            workspace_id: doc.workspace,
+        },
+        doc.chunk_id,
+        doc.source_id,
+        &doc.source_version,
+        &doc.generation,
+    )
+}
+
+fn chunk_record_id(
+    scope: Scope,
+    chunk_id: Uuid,
+    source_id: Uuid,
+    source_version: &str,
+    generation: &str,
+) -> String {
     format!(
         "c{}",
         hash(format!(
-            "{}:{}:{}:{}:{}:{}",
-            doc.tenant,
-            doc.workspace,
-            doc.chunk_id,
-            doc.source_id,
-            doc.source_version,
-            doc.generation
+            "{}:{}:{chunk_id}:{source_id}:{source_version}:{generation}",
+            scope.tenant_id, scope.workspace_id
         ))
     )
 }
@@ -394,10 +410,11 @@ fn record_id(doc: &Document) -> String {
 fn decode_record(value: &Value, scope: Scope) -> StorageResult<(String, Document)> {
     let doc: Document =
         serde_json::from_value(value["document"].clone()).map_err(|_| inconsistent())?;
+    let id = record_id(&doc);
     if doc.format != FORMAT
         || doc.tenant != scope.tenant_id
         || doc.workspace != scope.workspace_id
-        || value["record_id"].as_str() != Some(record_id(&doc).as_str())
+        || value["record_id"].as_str() != Some(id.as_str())
         || doc
             .source_version
             .parse::<i32>()
@@ -414,10 +431,42 @@ fn decode_record(value: &Value, scope: Scope) -> StorageResult<(String, Document
         return Err(inconsistent());
     }
     graph::validate_document(&doc)?;
-    Ok((record_id(&doc), doc))
+    Ok((id, doc))
 }
 
 impl AnySeekFullTextStore {
+    /// Read the exact publication identified by the caller's authority snapshot.
+    /// The caller verifies the payload against its content proof and permission.
+    pub async fn read_payload(
+        &self,
+        scope: Scope,
+        chunk: Uuid,
+        source: SourceVersion,
+        generation: i64,
+    ) -> StorageResult<super::ChunkPayload> {
+        if source.version <= 0 || generation <= 0 {
+            return Err(invalid(
+                "AnySeek content read requires a publication identity",
+            ));
+        }
+        let id = chunk_record_id(
+            scope,
+            chunk,
+            source.source_id,
+            &source.version.to_string(),
+            &generation.to_string(),
+        );
+        let (status, result) = self.request(scope, Request::Get(id.clone())).await?;
+        if !status.is_success() {
+            return Err(unavailable());
+        }
+        let (received, doc) = decode_record(&result, scope)?;
+        if received != id {
+            return Err(inconsistent());
+        }
+        doc.payload.ok_or_else(inconsistent)
+    }
+
     /// Read immutable payloads by scoped chunk identity. Residual generations
     /// may repeat identical bytes; conflicting payloads never select a winner.
     /// Callers must verify these bytes against the authority's content proof.
@@ -588,21 +637,21 @@ impl AnySeekFullTextStore {
 
     async fn request(&self, scope: Scope, request: Request) -> StorageResult<(StatusCode, Value)> {
         self.ensure_scope(scope).await?;
-        let mut observation = if let Request::Query(body) = &request {
-            let mode = if body.get("query_vector").is_some() {
-                "vector"
-            } else if body["query"].as_str().is_some_and(|s| !s.is_empty()) {
-                "lexical"
-            } else {
-                "browse"
-            };
-            Some(crate::retrieval_diagnostics::QueryObservation::new(
+        let mode = match &request {
+            Request::Query(body) if body.get("query_vector").is_some() => Some("vector"),
+            Request::Query(body) if body["query"].as_str().is_some_and(|s| !s.is_empty()) => {
+                Some("lexical")
+            }
+            Request::Query(_) => Some("browse"),
+            Request::Get(_) => Some("point"),
+            _ => None,
+        };
+        let mut observation = mode.map(|mode| {
+            crate::retrieval_diagnostics::QueryObservation::new(
                 mode,
                 self.checked_config.get().cloned(),
-            ))
-        } else {
-            None
-        };
+            )
+        });
         let started = std::time::Instant::now();
         let result = self
             .request_inner(Some(scope), request, &mut observation)
@@ -735,6 +784,11 @@ impl AnySeekFullTextStore {
         observation: &mut Option<crate::retrieval_diagnostics::QueryObservation>,
     ) -> StorageResult<()> {
         if let Some(entry) = observation {
+            if entry.mode == "point" {
+                entry.returned_candidates = value["record_id"].as_str().map(|_| 1);
+                entry.outcome = "response_received_not_authority_verified".into();
+                return Ok(());
+            }
             let backend: crate::retrieval_diagnostics::BackendQuery =
                 serde_json::from_value(value["diagnostics"].clone()).map_err(|_| unavailable())?;
             if !backend.valid(
@@ -1600,7 +1654,19 @@ mod unified_tests {
             store.read_payloads(scope, &[id]).await.unwrap()[&id].content,
             "连接超时"
         );
+        assert_eq!(
+            store
+                .read_payload(scope, id, source, 1)
+                .await
+                .unwrap()
+                .content,
+            "连接超时"
+        );
         store.delete_objects(scope, vec![id]).await.unwrap();
+        assert!(matches!(
+            store.read_payload(scope, id, source, 1).await,
+            Err(StorageError::Unavailable(_))
+        ));
         assert!(
             store
                 .graph_seed_candidates(scope, "connection")

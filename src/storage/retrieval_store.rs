@@ -53,6 +53,17 @@ impl RetrievalStore {
     ) -> StorageResult<HashMap<Uuid, ChunkPayload>> {
         self.backend.read_payloads(scope, ids).await
     }
+    pub(crate) async fn read_payload(
+        &self,
+        scope: Scope,
+        id: Uuid,
+        source: SourceVersion,
+        generation: i64,
+    ) -> StorageResult<ChunkPayload> {
+        self.backend
+            .read_payload(scope, id, source, generation)
+            .await
+    }
     pub async fn open(anyseek: AnySeekConfig) -> StorageResult<Self> {
         Ok(Self {
             backend: AnySeekFullTextStore::new(anyseek)?,

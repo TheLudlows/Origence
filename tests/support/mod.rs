@@ -51,6 +51,7 @@ struct Data {
     lose_next_write: bool,
     posts: usize,
     queries: Vec<Value>,
+    point_reads: Vec<String>,
     profile: Option<String>,
     info_overrides: BTreeMap<String, Value>,
     bad_diagnostics: bool,
@@ -113,6 +114,7 @@ impl AnySeekFixture {
             .route("/api/v1/live", get(|| async { Json("fixture-1") }))
             .route("/api/v1/index", get(list).post(create))
             .route("/api/v1/index/{id}", get(info))
+            .route("/api/v1/index/{id}/doc/{record_id}", get(point_read))
             .route("/api/v1/index/{id}/group", get(group))
             .route("/api/v1/index/{id}/group/replace", post(replace))
             .route("/api/v1/index/{id}/query", post(query))
@@ -174,6 +176,9 @@ impl AnySeekFixture {
     }
     pub fn clear_queries(&self) {
         self.data.lock().unwrap().queries.clear();
+    }
+    pub fn point_reads(&self) -> Vec<String> {
+        self.data.lock().unwrap().point_reads.clone()
     }
     /// Retain exact old projection rows for fail-closed authority regression.
     pub fn snapshot_records(&self) -> Vec<Value> {
@@ -393,6 +398,37 @@ fn failure(status: StatusCode) -> (StatusCode, Json<Value>) {
         status,
         Json(json!({"error":"private test backend diagnostic"})),
     )
+}
+async fn point_read(
+    State(f): State<Arc<AnySeekFixture>>,
+    RoutePath((collection, id)): RoutePath<(String, String)>,
+    axum::extract::Extension(Namespace(tenant)): axum::extract::Extension<Namespace>,
+) -> (StatusCode, Json<Value>) {
+    let gate = f.data.lock().unwrap().content_read.take();
+    if let Some(gate) = gate {
+        gate.entered.notify_one();
+        gate.resume.notified().await;
+    }
+    let mut data = f.data.lock().unwrap();
+    data.point_reads.push(id.clone());
+    if data.unavailable
+        || !data
+            .collections
+            .contains(&(tenant.clone(), collection.clone()))
+    {
+        return failure(StatusCode::NOT_FOUND);
+    }
+    match data.records.get(&id) {
+        Some(row)
+            if row["document"]["tenant"] == tenant
+                && row["document"]["workspace"]
+                    .as_str()
+                    .is_some_and(|ws| collection == format!("ws_{}", ws.replace('-', ""))) =>
+        {
+            (StatusCode::OK, Json(row.clone()))
+        }
+        _ => failure(StatusCode::NOT_FOUND),
+    }
 }
 async fn group(
     State(f): State<Arc<AnySeekFixture>>,

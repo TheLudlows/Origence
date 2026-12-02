@@ -51,10 +51,10 @@ Run 所有者可针对精确前缀通过 HTTP 登记外部记录号，或转录�
 ## 检索诊断
 
 Search、Resolve 与 EvidenceBundle 返回 `retrieval:{requests,omitted_requests}`。
-每条记录一次真实 AnySeek 查询，包含 Origence 和后端请求标识、路由、
-实际模式（browse/lexical/vector/hybrid）、调用耗时、安全错误码、返回候选数量及可获得的后端诊断。
-独立服务查询记录 HTTP 状态。嵌入式 SDK 查询的 `http_status` 为 null，SDK 调用失败时记录 `sdk_error`。
-browse 包括候选预检。
+每条记录一次 AnySeek 读取请求，包含 Origence 和可获得的后端请求标识、路由、
+实际模式（browse/lexical/vector/hybrid/point）、调用耗时、安全错误码、返回候选数量及可获得的后端诊断。
+独立服务请求记录 HTTP 状态。嵌入式 SDK 请求的 `http_status` 为 null，SDK 调用失败时记录 `sdk_error`。
+browse 包括候选预检。point 按已核验的身份读取单条记录，查询诊断和 `visible_seq` 为 null。
 
 后端诊断格式为 v2，含服务版本、分析配置摘要、embedding 空间 SHA256（未配置为 null）、
 查询耗时与 `visible_seq`，以及查询后另行采样的

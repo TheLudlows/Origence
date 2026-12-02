@@ -306,8 +306,20 @@ async fn run_diagnostics_are_private_durable_and_replay_original_evidence() {
             .as_array()
             .unwrap()
             .iter()
+            .filter(|r| r["mode"] != "point")
             .all(|r| r["backend_request_id"] == r["backend"]["request_id"])
     );
+    let point = trace
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["mode"] == "point")
+        .unwrap();
+    assert_eq!(point["http_status"], 200);
+    assert_eq!(point["returned_candidates"], 1);
+    assert!(point["backend_request_id"].is_string());
+    assert!(point["backend"].is_null());
+    assert!(point["visible_seq"].is_null());
     let encoded = trace.to_string();
     assert!(!encoded.contains("token review"));
     assert!(!encoded.contains(&owner.token));
