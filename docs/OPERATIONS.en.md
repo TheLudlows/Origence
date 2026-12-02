@@ -99,6 +99,8 @@ At startup, the host validates the service credential and version through `/api/
 
 Each publication is limited to 64 chunks and 2 MiB of encoded request data. Text and vectors are written together as one Record group. SQLite publishes the authoritative version only after the remote commit. After an unknown timeout outcome, inspect the current group and recover eligible jobs from the original durable plan. Keep evidence for unresolved outcomes beyond the original operation window instead of guessing with a new ID. Retrieval filters by authorized identity, verifies index candidates, and then uses SQLite for a final visibility check. Withdrawal blocks reads first, then removes index data asynchronously. Local unit tests do not establish real model quality, production capacity, or online cross-system snapshots.
 
+The embedded point read waits up to 30 seconds for the SDK, matching the query deadline. Expiry returns a temporary read error. AnySeek work already running on a blocking thread can finish after the caller's wait ends.
+
 ## Local embedding service
 
 Set `OC_ENABLE_MODELS=true` and configure the model names you need. Origence

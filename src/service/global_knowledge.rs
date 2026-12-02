@@ -13,6 +13,7 @@ use std::{collections::HashMap, sync::Arc};
 
 // Rank bounded groups of approved IDs using one collection’s lexical scores.
 const GLOBAL_QUERY_BATCH: usize = 4 * MAX_GROUP;
+const GLOBAL_GENERATION: i64 = 1;
 
 pub(crate) const GLOBAL_SCOPE: Scope = Scope {
     tenant_id: Uuid::nil(),
@@ -84,7 +85,7 @@ impl Service {
                 let id = crate::graph::entity_id(&format!("global-chunk:{publication}:{start}:{end}"));
                 manifest.push(GlobalChunkRef { id, start, end, hash: crate::storage::hash(&chunk.content) });
                 entries.push(FullTextEntry {
-                    id, source: SourceVersion { source_id: publication, version }, generation: 1,
+                    id, source: SourceVersion { source_id: publication, version }, generation: GLOBAL_GENERATION,
                     search_terms: parsing::lexical(&chunk.content),
                     payload: ChunkPayload {
                         content: chunk.content,
@@ -150,17 +151,35 @@ impl Service {
 
     async fn read_global_content(&self, header: &GlobalRelease) -> Result<String> {
         let chunks = header.chunks()?;
-        let ids = chunks.iter().map(|chunk| chunk.id).collect::<Vec<_>>();
-        let mut payloads = self
-            .engine
-            .vector()
-            .read_payloads(GLOBAL_SCOPE, &ids)
-            .await?;
-        let mut content = String::new();
-        for chunk in &chunks {
-            let payload = payloads.remove(&chunk.id).ok_or_else(unavailable_release)?;
-            content.push_str(&checked_chunk(header.id, chunk, payload)?.content);
-        }
+        let content = if let [chunk] = chunks.as_slice() {
+            let payload = self
+                .engine
+                .vector()
+                .read_payload(
+                    GLOBAL_SCOPE,
+                    chunk.id,
+                    SourceVersion {
+                        source_id: header.id,
+                        version: header.version,
+                    },
+                    GLOBAL_GENERATION,
+                )
+                .await?;
+            checked_chunk(header.id, chunk, payload)?.content
+        } else {
+            let ids = chunks.iter().map(|chunk| chunk.id).collect::<Vec<_>>();
+            let mut payloads = self
+                .engine
+                .vector()
+                .read_payloads(GLOBAL_SCOPE, &ids)
+                .await?;
+            let mut content = String::new();
+            for chunk in &chunks {
+                let payload = payloads.remove(&chunk.id).ok_or_else(unavailable_release)?;
+                content.push_str(&checked_chunk(header.id, chunk, payload)?.content);
+            }
+            content
+        };
         if crate::storage::hash(&content) != header.content_hash {
             return Err(unavailable_release());
         }
@@ -212,7 +231,7 @@ impl Service {
                         FullTextQuery {
                             scope: GLOBAL_SCOPE,
                             artifact_ids: Some(batch.to_vec()),
-                            generation: 1,
+                            generation: GLOBAL_GENERATION,
                             search_terms: terms.to_owned(),
                             limit,
                         },
@@ -225,14 +244,23 @@ impl Service {
             hits.sort_by(|left, right| right.score.total_cmp(&left.score));
             hits.truncate(limit);
         }
-        let mut payloads = self
-            .engine
-            .vector()
-            .read_payloads(
-                GLOBAL_SCOPE,
-                &hits.iter().map(|hit| hit.id).collect::<Vec<_>>(),
-            )
-            .await?;
+        let mut payloads = if let [hit] = hits.as_slice() {
+            let source = *sources.get(&hit.id).ok_or_else(unavailable_release)?;
+            let payload = self
+                .engine
+                .vector()
+                .read_payload(GLOBAL_SCOPE, hit.id, source, GLOBAL_GENERATION)
+                .await?;
+            HashMap::from([(hit.id, payload)])
+        } else {
+            self.engine
+                .vector()
+                .read_payloads(
+                    GLOBAL_SCOPE,
+                    &hits.iter().map(|hit| hit.id).collect::<Vec<_>>(),
+                )
+                .await?
+        };
         hits.into_iter()
             .enumerate()
             .map(|(rank, hit)| {

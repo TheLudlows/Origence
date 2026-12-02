@@ -865,10 +865,79 @@ async fn summary_and_matches_inside_one_native_chunk_without_cross_chunk_leakage
         .search(&auth, query("alpha beta", "hybrid", false))
         .await
         .unwrap();
+    let remote = crate::support::fixture(dir.path(), Some(2));
+    remote.clear_queries();
     let with = service
         .search(&auth, query("alpha beta", "hybrid", true))
         .await
         .unwrap();
+    let requests = remote.queries();
+    let reads_payload = |request: &Value| {
+        request["fields"]
+            .as_array()
+            .is_some_and(|fields| fields.iter().any(|field| field == "payload"))
+    };
+    let preflights = requests.iter().filter(|request| {
+        request["query"] == ""
+            && request["fields"].as_array().is_some_and(|f| !f.is_empty())
+            && !reads_payload(request)
+    });
+    let vector_requests = requests.iter().filter(|r| r.get("query_vector").is_some());
+    assert_eq!(preflights.clone().count(), vector_requests.count());
+    assert!(preflights.clone().count() > 0);
+    for preflight in preflights {
+        assert_eq!(preflight["count"], true);
+        assert!(
+            preflight["fields"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("profile"))
+        );
+        assert!(
+            preflight["filter"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|filter| {
+                    !matches!(
+                        filter["String"]["field"].as_str(),
+                        Some("profile" | "dimension")
+                    )
+                })
+        );
+    }
+    for score in requests.iter().filter(|request| {
+        request.get("query_vector").is_some()
+            || request["query"]
+                .as_str()
+                .is_some_and(|terms| !terms.is_empty())
+    }) {
+        let fields = score["fields"].as_array().unwrap();
+        assert_eq!(score["count"], false);
+        assert!(fields.contains(&json!("source_version")));
+        assert!(fields.contains(&json!("generation")));
+        assert!(!fields.contains(&json!("payload")));
+        let vector = score.get("query_vector").is_some();
+        assert_eq!(fields.contains(&json!("profile")), vector);
+        assert_eq!(fields.contains(&json!("dimension")), vector);
+    }
+    let content_reads: Vec<_> = requests.iter().filter(|r| reads_payload(r)).collect();
+    assert_eq!(content_reads.len(), 1, "read the final hits as one batch");
+    let content_read = content_reads[0];
+    assert_eq!(content_read["count"], true);
+    let fields = content_read["fields"].as_array().unwrap();
+    for field in [
+        "source_version",
+        "generation",
+        "graph",
+        "graph_keys",
+        "endpoint_ids",
+    ] {
+        assert!(fields.iter().any(|f| f == field));
+    }
+    for field in ["vector", "terms", "summary_terms"] {
+        assert!(fields.iter().all(|f| f != field));
+    }
     let (without, with) = (scores(&without), scores(&with));
     assert_eq!(without.len(), 3);
     assert_eq!(with.len(), 3);
@@ -934,16 +1003,33 @@ async fn wrong_source_rows_cannot_silently_consume_the_authorized_candidate_budg
         dimension: 2,
         embedding: vec![1.0, 0.5],
     };
-    // A total row count is insufficient: one absent eligible chunk plus one
-    // wrong-source copy of another chunk still equals two physical rows.
-    crate::support::projection(&service)
-        .delete_objects(scope(&auth), vec![originals[1].id])
-        .await
-        .unwrap();
     let mut wrong = originals[0].clone();
     wrong.source.source_id = Uuid::new_v4();
     crate::support::projection(&service)
         .upsert_full_text(scope(&auth), vec![wrong.clone()])
+        .await
+        .unwrap();
+    // A lexical-only extra record is invisible behind the vector profile
+    // filter. The common hybrid check must still reject that duplicate.
+    assert_eq!(
+        scores(
+            &service
+                .search(&auth, query("Atlas", "vector", false))
+                .await
+                .unwrap()
+        )
+        .len(),
+        2
+    );
+    assert!(matches!(
+        service.search(&auth, query("Atlas", "hybrid", true)).await,
+        Err(AppError::Conflict(_) | AppError::Unavailable(_))
+    ));
+
+    // A total row count is insufficient: one absent eligible chunk plus one
+    // wrong-source copy of another chunk still equals two physical rows.
+    crate::support::projection(&service)
+        .delete_objects(scope(&auth), vec![originals[1].id])
         .await
         .unwrap();
     crate::support::projection(&service)

@@ -4,6 +4,68 @@
 
 The latest local verification was 2026-12-02. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
 
+<a id="anyseek-issue-202"></a>
+## 2026-12-02 · AnySeek retrieval follow-up (#202)
+
+The experiment starts from Origence `a493f806cb919a958ad9d4ca43c67688093a5cc1`. The embedded SDK and standalone fixture both use AnySeek `032faa359cd557122e4f80d40697c5942bad8012`. Checkouts and data directories were created for this experiment.
+
+| Stage | Local commit | Scope |
+| --- | --- | --- |
+| P0.1 | `2bc2416` | Shared identity preflight for Search summary, body, and exactly matching vector candidates. Vector metadata checks, per-branch ranking, and final authority checks remain. EvidenceBundle's original-chunk routes use their existing candidate reads. |
+| P0.2 | `16f476a`, `0dd397c` | Native GET and SDK `get` for a single exact ranked chunk or a single immutable global release chunk. Logical historical reads without a generation and multi-chunk reads use the scoped batch path. The follow-up restores the 30-second embedded waiter deadline. |
+| P0.3 | `afea5d2` | Scoring asks for metadata and receives `count_total:null`. Completeness and paging reads keep exact counts. Final batch hydration requests payload and validation fields. The pinned engine still computes its count when `count:false` suppresses the value. |
+
+### Correctness checks
+
+Windows x86-64 MSVC, Rust 1.98.0. The standalone engine was built from the pinned checkout with `cargo +1.98.0 build --locked --no-default-features --bin anyseek_server`.
+
+- At `0dd397c`, `cargo fmt --all -- --check` and `cargo clippy --locked --offline --all-targets -j 4 -- -D warnings` passed. `cargo test --locked --offline --lib -j 4` passed 228 tests. `cargo test --locked --offline --test anyseek -j 4` passed six tests and skipped the eight real-service contracts. Successful and missing SDK point reads were exercised. The run did not force an SDK read to wait for the full deadline.
+- The `host`-only `local` target passed the `content_storage` (5), `global_knowledge` (2), and `retrieval_diagnostics` (3) filters. Targeted tests also covered the shared proof count and projection, a duplicate with the wrong vector metadata, and authority changes during content reads.
+- At `0dd397c`, `tools/anyseek_smoke.py` with the standalone pinned server passed all eight real-service Rust contracts and the HTTP/MCP smoke. It verified publication, multilingual point reads, wrong generation, exact citations, history, withdrawal, Run replay, and recovery after restart. A final embedded Search smoke also returned the same ordered hit and a single `point` observation across four fresh snapshot runs. Linux was outside this local run.
+- The private archive smoke passed paired backup and restore in both modes using the Windows extended-path prefix for snapshot copies. In one earlier standalone run the gated key-rotation check returned 200 instead of its expected 403. A fresh repeat on the same host-only build and a repeat on the final default build passed. The baseline standalone check also passed. The intermittent result remains unexplained. Physical backup media and S3 were outside this run.
+
+### Paired performance check
+
+The local driver publishes the same synthetic corpus once per transport, with 8 and 72 authorized candidates in two workspaces and a deterministic loopback model. Each A–B–B–A pass starts from an independent copy of the freshly generated corpus and restarts the host and, for HTTP, the server. It compares ordered hits, scores, and bodies. It measures process startup and first queries with the OS file cache left in place. The measured commits precede the P0.2 deadline follow-up. The build manifest records each binary hash.
+
+The driver records all attempted request outcomes and read/write p50, p95, and p99. A read-after-write measurement follows each successful two-record group write. It records peak working sets, request types, query progress samples, and the host's search timing stages. The adapter duration includes transport and serialization. The engine's reported query duration and the post-query index progress are separate observations. The small sample p99s are exploratory.
+
+| Stage | Transport | 72-candidate read A p50 / p95 / p99 (ms) | B p50 / p95 / p99 (ms) |
+| --- | --- | --- | --- |
+| P0.1 | SDK | 452–536 / 635–637 / 635–637 | 508–531 / 578–613 / 578–613 |
+| P0.1 | HTTP | 521–666 / 845–860 / 845–860 | 474–514 / 655–794 / 655–794 |
+| P0.2 | SDK | 441–449 / 611–648 / 611–648 | 418–433 / 482–712 / 482–712 |
+| P0.2 | HTTP | 399–419 / 557–629 / 557–629 | 454–632 / 767–791 / 767–791 |
+| P0.3 | SDK | 434–490 / 533–615 / 533–615 | 457–517 / 535–686 / 535–686 |
+| P0.3 | HTTP | 527–536 / 622–645 / 622–645 | 485–582 / 677–816 / 677–816 |
+| P0.4 trial | SDK | 1369–1381 / 1482–1490 / 1540–1658 | 1340–1369 / 1439–1477 / 1489–1611 |
+| P0.4 trial | HTTP | 1368–1404 / 1452–1465 / 1573–1600 | 1361–1407 / 1442–1491 / 1537–1575 |
+
+The ranges cover the two passes for each variant. P0.2 returns top one. Other stages return top ten. P0.1 and P0.2 each use 12 warm reads per case and pass, P0.3 uses 16, and P0.4 uses 64 with 16 reader clients and one concurrent writer. All 1,968 measured requests succeeded, including startup first reads and the two-record write/read pairs. No client-visible Busy or timeout was observed. Returned chunk order, score, and body matched within each paired comparison. The post-query samples for the 72-candidate collection report committed, lexical, and vector sequence 72.
+
+- P0.1 cut the AnySeek reads per hybrid request from 7 to 5 for eight candidates and from 10 to 6 for 72 in both modes. The scoring requests still run separately.
+- P0.2 replaced one browse with one point read. At 72 candidates, the first query's hydration adapter duration was 2.456–2.659 → 0.636–0.644 ms in the SDK and 4.133–4.140 → 3.036–3.572 ms over HTTP. End-to-end latency was mixed, and the HTTP read tail increased in this sample.
+- P0.3 reduced the combined AnySeek HTTP response bodies from 45,417 to 38,602 bytes in a separate eight-candidate top-ten probe. The integration fixture checked counts and scores. The pinned engine still computes the count. The timed comparison did not show a consistent reduction in end-to-end latency.
+- P0.4 overlapped just summary and body scoring. Keep serial scoring. Read-tail gains varied, and two-record write p99 rose from 509–526 to 534–765 ms in the SDK, and 477–557 to 563–713 ms over HTTP. Write p50/p95/p99 and immediate read-back distributions for each pass are in the raw results. Peak working set for the standalone server was around 58 MiB before and 61 MiB in the trial. Embedded host peaks were 136–139 MiB before and 139–141 MiB in the trial. These are synthetic debug-build measurements.
+
+Run `python .local/issue-202-run-ab.py --output .local/issue-202-recheck` from the parent workspace with the experiment artifacts present. The wire check uses `issue-202-ab.py` with the standalone fixture, P0.2 and P0.3 binaries, and `--candidates 8 --limits 10 --samples 1 --wire`. `.local/issue-202-results/` holds the per-pass JSON Lines, build hashes, and the isolated concurrency experiment diff. Revert the dependent commits in reverse order to roll back a stage. Revert both P0.2 commits together when removing point reads.
+
+### Deferred replacements
+
+| Item | Finding and disposition |
+| --- | --- |
+| P1.5 Batch evidence | Keep deduplication, 64-ID batches, exact counts, and conflict checks. The pinned SDK and HTTP API provide individual GETs but no exact-ID batch read. No batch bottleneck was established. |
+| P1.6 Private sessions | Needs a protocol returning members and group version at the same read point. Keep the version–read–version check and per-turn page verification. |
+| P1.7 Retry and withdrawal | The exact original group replacement can replay its receipt. HTTP operation lookup covers ordinary writes, and a later version read proves neither the original CAS nor its contents. Keep the current group comparison and CAS replacement. A version-bound member digest or CAS member deletion needs its own protocol. |
+| P1.8 Typed SDK | Defer until conversion is profiled. Current conversion enforces the 2 MiB request and 8 MiB response bounds and normalizes floating-point JSON across transports for durable Run evidence. |
+| P1.9 Startup | Pinned HTTP collection Info opens a cold collection. Origence checks committed collections on startup and readiness. Embedded AnySeek already opens active collections with its Catalog. A catalog-only check needs equivalent missing/incompatible-data evidence before it can replace current checks. |
+| P2.10 Native Hybrid | Defer to a ranking and candidate-window experiment. AnySeek fuses a shared filtered stream. Origence combines per-generation and per-branch ranking and rechecks authoritative evidence. |
+| P2.11 Ordinary ANN | Defer until a large-set exact-vector comparison measures full evidence recall and tail latency. Keep `all:true` for current ordinary vector searches. |
+| P2.12 Time and entity | Needs trusted event time, entity and edge projections, and separate single-route acceptance first. The four-lane engine path also requires local storage without archive, one positive analyzed term, and exact vectors. |
+| P2.13 Retention and recovery | Deployment- or workload-specific. TTL enforces a retention policy. Vector patch is a conditional record write. Point-in-time recovery needs aligned Origence and AnySeek authority and separate physical-media evidence. |
+
+At this engine pin, group replacement, group receipts, and write-then-query improvements apply to the existing group path. Native get is now called by eligible singleton hydration. Record-count-limit removal and query-candidate admission are already in the baseline. HTTP response handoff and idle collection reclamation belong to the standalone runtime. Raw append-only publication, native Hybrid filtering, and ordinary-write receipts do not replace Origence group writes or establish their capacity. Local no-archive and archived/S3 recovery remain distinct. The #201 verification below records the previously exercised paired backup/restore path.
+
 ## 2026-12-02 · New AnySeek integration
 
 Linux x86-64, Origence baseline `40a72776` plus this change. Both embedded and standalone modes use AnySeek `032faa359cd557122e4f80d40697c5942bad8012`. Origence used Rust 1.98.0; the standalone AnySeek test server was built with Rust 1.99.1.

@@ -407,10 +407,10 @@ impl Service {
                 locator: candidate.hit.locator.clone(),
             })
             .collect();
-        for (candidate, chunk) in candidates
-            .iter_mut()
-            .zip(self.read_chunk_content(scope(auth), &references).await?)
-        {
+        for (candidate, chunk) in candidates.iter_mut().zip(
+            self.read_ranked_chunk_content(scope(auth), &references, &ranked_native)
+                .await?,
+        ) {
             candidate.hit.content = chunk.content;
         }
         Ok(ContextCandidateResult {

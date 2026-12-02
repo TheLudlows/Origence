@@ -31,6 +31,7 @@ const FORMAT: &str = "origence-content-sha256-v1";
 pub(crate) const MAX_GROUP: usize = 64;
 const MAX_RESPONSE: usize = 8 * 1024 * 1024;
 const MAX_REQUEST: usize = 2 * 1024 * 1024;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_CANDIDATES: usize = 10_000;
 const META: &[&str] = &[
     "format",
@@ -42,9 +43,17 @@ const META: &[&str] = &[
     "source_version",
     "generation",
     "publication",
-    "profile",
-    "dimension",
 ];
+const VECTOR_META: &[&str] = &["profile", "dimension"];
+const GRAPH_META: &[&str] = &["graph", "graph_keys", "endpoint_ids"];
+
+fn metadata_fields(include_vector: bool) -> Vec<&'static str> {
+    let mut fields = META.to_vec();
+    if include_vector {
+        fields.extend_from_slice(VECTOR_META);
+    }
+    fields
+}
 
 /// Server-owned connection details. Credentials are deliberately not Debug.
 pub struct AnySeekConfig {
@@ -163,6 +172,7 @@ enum Request {
     Info,
     Create(Value),
     Query(Value),
+    Get(String),
     GroupVersion(String),
     ReplaceGroup(Value),
 }
@@ -181,6 +191,7 @@ impl Request {
             Self::Info => (Method::GET, collection()?, None),
             Self::Create(body) => (Method::POST, root.into(), Some(body)),
             Self::Query(body) => (Method::POST, format!("{}/query", collection()?), Some(body)),
+            Self::Get(id) => (Method::GET, format!("{}/doc/{id}", collection()?), None),
             Self::GroupVersion(group) => (
                 Method::GET,
                 format!("{}/group?group_id={group}", collection()?),
@@ -239,6 +250,94 @@ struct Document {
     endpoint_ids: Option<Vec<String>>,
 }
 
+#[derive(PartialEq, Eq)]
+struct ChunkCandidates<'a> {
+    scope: Scope,
+    generation: i64,
+    ids: Vec<Uuid>,
+    sources: &'a HashMap<Uuid, SourceVersion>,
+}
+
+/// Request-local proof of a complete identity check without vector-only filters.
+pub(crate) struct CandidatePreflight<'a>(ChunkCandidates<'a>);
+
+#[derive(Clone, Copy)]
+struct VectorSpace<'a> {
+    profile: &'a str,
+    dimension: &'a str,
+}
+
+impl VectorSpace<'_> {
+    fn matches(self, doc: &Document) -> bool {
+        doc.profile.as_deref() == Some(self.profile)
+            && doc.dimension.as_deref() == Some(self.dimension)
+    }
+}
+
+impl<'a> ChunkCandidates<'a> {
+    fn new(
+        scope: Scope,
+        generation: i64,
+        ids: Option<Vec<Uuid>>,
+        limit: usize,
+        sources: &'a HashMap<Uuid, SourceVersion>,
+    ) -> StorageResult<Self> {
+        let mut ids = ids.ok_or_else(|| invalid("AnySeek requires authorized candidate IDs"))?;
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.len() > MAX_CANDIDATES || limit > 100 {
+            return Err(invalid("AnySeek candidate budget exceeded"));
+        }
+        Ok(Self {
+            scope,
+            generation,
+            ids,
+            sources,
+        })
+    }
+
+    fn filters(&self, ids: &[Uuid], vector: Option<VectorSpace<'_>>) -> Vec<Value> {
+        let mut filters = scope_filters(self.scope);
+        filters.push(filter("kind", ["chunk".into()]));
+        filters.push(filter("generation", [self.generation.to_string()]));
+        if let Some(vector) = vector {
+            filters.push(filter("profile", [vector.profile.into()]));
+            filters.push(filter("dimension", [vector.dimension.into()]));
+        }
+        filters.push(filter("chunk_id", ids.iter().map(Uuid::to_string)));
+        filters
+    }
+
+    fn check(
+        &self,
+        doc: &Document,
+        ids: &[Uuid],
+        seen: &mut HashSet<Uuid>,
+    ) -> StorageResult<SourceVersion> {
+        let source = SourceVersion {
+            source_id: doc.source_id,
+            version: doc.source_version.parse().map_err(|_| inconsistent())?,
+        };
+        if doc.kind != "chunk"
+            || ids.binary_search(&doc.chunk_id).is_err()
+            || !seen.insert(doc.chunk_id)
+            || doc.generation != self.generation.to_string()
+            || self.sources.get(&doc.chunk_id) != Some(&source)
+        {
+            return Err(inconsistent());
+        }
+        Ok(source)
+    }
+}
+
+fn candidate_score(hit: &Value) -> StorageResult<f32> {
+    hit["score"]
+        .as_f64()
+        .map(|score| score as f32)
+        .filter(|score| score.is_finite())
+        .ok_or_else(inconsistent)
+}
+
 fn invalid(message: &'static str) -> StorageError {
     StorageError::InvalidArgument(message)
 }
@@ -289,16 +388,30 @@ fn scope_filters(scope: Scope) -> Vec<Value> {
 }
 
 fn record_id(doc: &Document) -> String {
+    chunk_record_id(
+        Scope {
+            tenant_id: doc.tenant,
+            workspace_id: doc.workspace,
+        },
+        doc.chunk_id,
+        doc.source_id,
+        &doc.source_version,
+        &doc.generation,
+    )
+}
+
+fn chunk_record_id(
+    scope: Scope,
+    chunk_id: Uuid,
+    source_id: Uuid,
+    source_version: &str,
+    generation: &str,
+) -> String {
     format!(
         "c{}",
         hash(format!(
-            "{}:{}:{}:{}:{}:{}",
-            doc.tenant,
-            doc.workspace,
-            doc.chunk_id,
-            doc.source_id,
-            doc.source_version,
-            doc.generation
+            "{}:{}:{chunk_id}:{source_id}:{source_version}:{generation}",
+            scope.tenant_id, scope.workspace_id
         ))
     )
 }
@@ -306,10 +419,11 @@ fn record_id(doc: &Document) -> String {
 fn decode_record(value: &Value, scope: Scope) -> StorageResult<(String, Document)> {
     let doc: Document =
         serde_json::from_value(value["document"].clone()).map_err(|_| inconsistent())?;
+    let id = record_id(&doc);
     if doc.format != FORMAT
         || doc.tenant != scope.tenant_id
         || doc.workspace != scope.workspace_id
-        || value["record_id"].as_str() != Some(record_id(&doc).as_str())
+        || value["record_id"].as_str() != Some(id.as_str())
         || doc
             .source_version
             .parse::<i32>()
@@ -326,10 +440,42 @@ fn decode_record(value: &Value, scope: Scope) -> StorageResult<(String, Document
         return Err(inconsistent());
     }
     graph::validate_document(&doc)?;
-    Ok((record_id(&doc), doc))
+    Ok((id, doc))
 }
 
 impl AnySeekFullTextStore {
+    /// Read the exact publication identified by the caller's authority snapshot.
+    /// The caller verifies the payload against its content proof and permission.
+    pub async fn read_payload(
+        &self,
+        scope: Scope,
+        chunk: Uuid,
+        source: SourceVersion,
+        generation: i64,
+    ) -> StorageResult<super::ChunkPayload> {
+        if source.version <= 0 || generation <= 0 {
+            return Err(invalid(
+                "AnySeek content read requires a publication identity",
+            ));
+        }
+        let id = chunk_record_id(
+            scope,
+            chunk,
+            source.source_id,
+            &source.version.to_string(),
+            &generation.to_string(),
+        );
+        let (status, result) = self.request(scope, Request::Get(id.clone())).await?;
+        if !status.is_success() {
+            return Err(unavailable());
+        }
+        let (received, doc) = decode_record(&result, scope)?;
+        if received != id {
+            return Err(inconsistent());
+        }
+        doc.payload.ok_or_else(inconsistent)
+    }
+
     /// Read immutable payloads by scoped chunk identity. Residual generations
     /// may repeat identical bytes; conflicting payloads never select a winner.
     /// Callers must verify these bytes against the authority's content proof.
@@ -344,13 +490,14 @@ impl AnySeekFullTextStore {
         if ids.len() > MAX_CANDIDATES {
             return Err(invalid("AnySeek content read exceeds candidate budget"));
         }
+        let fields = [META, &["payload"], GRAPH_META].concat();
         let mut payloads = HashMap::new();
         for batch in ids.chunks(MAX_GROUP) {
             let mut filters = scope_filters(scope);
             filters.push(filter("kind", ["chunk".into()]));
             filters.push(filter("chunk_id", batch.iter().map(Uuid::to_string)));
             let result = self
-                .query(scope, filters, "", MAX_CANDIDATES, 0, true)
+                .browse(scope, filters, MAX_CANDIDATES, 0, &fields)
                 .await?;
             let hits = result["hits"].as_array().ok_or_else(unavailable)?;
             if result["count_total"].as_u64() != Some(hits.len() as u64) {
@@ -389,7 +536,7 @@ impl AnySeekFullTextStore {
             Endpoint::Http { base, key } => {
                 let mut http = reqwest::Client::builder()
                     .redirect(reqwest::redirect::Policy::none())
-                    .timeout(Duration::from_secs(30));
+                    .timeout(REQUEST_TIMEOUT);
                 if loopback(&base) {
                     http = http.no_proxy();
                 }
@@ -470,7 +617,7 @@ impl AnySeekFullTextStore {
 
     /// Exact collection configuration for a fresh dedicated lexical projection.
     pub fn collection_config() -> Value {
-        let mut schema: Vec<Value> = META.iter().map(|field| json!({"field":field,"field_type":"String","store":true,"index_lexical":false,"index_vector":false,"filterable":true,"boost":1.0})).collect();
+        let mut schema: Vec<Value> = META.iter().chain(VECTOR_META).map(|field| json!({"field":field,"field_type":"String","store":true,"index_lexical":false,"index_vector":false,"filterable":true,"boost":1.0})).collect();
         for field in ["terms", "summary_terms"] {
             schema.push(json!({"field":field,"field_type":"Text","store":true,"index_lexical":true,"index_vector":false,"filterable":false,"boost":1.0}));
         }
@@ -500,21 +647,21 @@ impl AnySeekFullTextStore {
 
     async fn request(&self, scope: Scope, request: Request) -> StorageResult<(StatusCode, Value)> {
         self.ensure_scope(scope).await?;
-        let mut observation = if let Request::Query(body) = &request {
-            let mode = if body.get("query_vector").is_some() {
-                "vector"
-            } else if body["query"].as_str().is_some_and(|s| !s.is_empty()) {
-                "lexical"
-            } else {
-                "browse"
-            };
-            Some(crate::retrieval_diagnostics::QueryObservation::new(
+        let mode = match &request {
+            Request::Query(body) if body.get("query_vector").is_some() => Some("vector"),
+            Request::Query(body) if body["query"].as_str().is_some_and(|s| !s.is_empty()) => {
+                Some("lexical")
+            }
+            Request::Query(_) => Some("browse"),
+            Request::Get(_) => Some("point"),
+            _ => None,
+        };
+        let mut observation = mode.map(|mode| {
+            crate::retrieval_diagnostics::QueryObservation::new(
                 mode,
                 self.checked_config.get().cloned(),
-            ))
-        } else {
-            None
-        };
+            )
+        });
         let started = std::time::Instant::now();
         let result = self
             .request_inner(Some(scope), request, &mut observation)
@@ -647,6 +794,11 @@ impl AnySeekFullTextStore {
         observation: &mut Option<crate::retrieval_diagnostics::QueryObservation>,
     ) -> StorageResult<()> {
         if let Some(entry) = observation {
+            if entry.mode == "point" {
+                entry.returned_candidates = value["record_id"].as_str().map(|_| 1);
+                entry.outcome = "response_received_not_authority_verified".into();
+                return Ok(());
+            }
             let backend: crate::retrieval_diagnostics::BackendQuery =
                 serde_json::from_value(value["diagnostics"].clone()).map_err(|_| unavailable())?;
             if !backend.valid(
@@ -821,38 +973,32 @@ impl AnySeekFullTextStore {
         Ok(())
     }
 
-    async fn query(
+    async fn browse(
         &self,
         scope: Scope,
         filters: Vec<Value>,
-        query: &str,
         length: usize,
         offset: usize,
-        all_fields: bool,
+        fields: &[&str],
     ) -> StorageResult<Value> {
-        self.query_field(scope, filters, query, "terms", (length, offset), all_fields)
-            .await
-    }
-
-    async fn query_field(
-        &self,
-        scope: Scope,
-        filters: Vec<Value>,
-        query: &str,
-        field: &str,
-        (length, offset): (usize, usize),
-        all_fields: bool,
-    ) -> StorageResult<Value> {
-        let fields: Vec<&str> = if all_fields {
-            Vec::new()
-        } else {
-            META.to_vec()
-        };
-        let (status, result) = self.request(scope, Request::Query(json!({"query":query,"operator":"and","search_fields":[field],"filter":filters,"fields":fields,"length":length,"offset":offset,"count":true}))).await?;
-        if !status.is_success() {
+        let result = self
+            .query_result(
+                scope,
+                json!({
+                    "query":"", "operator":"and", "search_fields":["terms"], "filter":filters,
+                    "fields":fields, "length":length, "offset":offset, "count":true,
+                }),
+            )
+            .await?;
+        if result["count_total"].as_u64().is_none() {
             return Err(unavailable());
         }
-        if !result["hits"].is_array() || result["count_total"].as_u64().is_none() {
+        Ok(result)
+    }
+
+    async fn query_result(&self, scope: Scope, body: Value) -> StorageResult<Value> {
+        let (status, result) = self.request(scope, Request::Query(body)).await?;
+        if !status.is_success() || !result["hits"].is_array() {
             return Err(unavailable());
         }
         Ok(result)
@@ -885,9 +1031,7 @@ impl AnySeekFullTextStore {
     async fn group_records(&self, scope: Scope, group: &str) -> StorageResult<Vec<Value>> {
         let mut filters = scope_filters(scope);
         filters.push(filter("publication", [group.into()]));
-        let result = self
-            .query(scope, filters, "", MAX_GROUP + 1, 0, true)
-            .await?;
+        let result = self.browse(scope, filters, MAX_GROUP + 1, 0, &[]).await?;
         if result["count_total"].as_u64().unwrap() > MAX_GROUP as u64 {
             return Err(inconsistent());
         }
@@ -1097,43 +1241,62 @@ impl AnySeekFullTextStore {
         query: FullTextQuery,
         expected: &HashMap<Uuid, SourceVersion>,
     ) -> StorageResult<Vec<FullTextHit>> {
-        self.search_field(query, expected, "terms").await
+        let (body, _) = self.search_lexical(query, expected, false, None).await?;
+        Ok(body)
     }
 
-    #[cfg(feature = "host")]
-    pub(crate) async fn search_summaries(
+    pub(crate) async fn search_lexical(
         &self,
         query: FullTextQuery,
         expected: &HashMap<Uuid, SourceVersion>,
-    ) -> StorageResult<Vec<FullTextHit>> {
-        self.search_field(query, expected, "summary_terms").await
+        summaries: bool,
+        validated: Option<&CandidatePreflight<'_>>,
+    ) -> StorageResult<(Vec<FullTextHit>, Vec<FullTextHit>)> {
+        let candidates = ChunkCandidates::new(
+            query.scope,
+            query.generation,
+            query.artifact_ids,
+            query.limit,
+            expected,
+        )?;
+        if candidates.ids.is_empty() || query.limit == 0 || query.search_terms.trim().is_empty() {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        if !validated.is_some_and(|proof| proof.0 == candidates) {
+            self.preflight_candidates(&candidates, None, false).await?;
+        }
+        let terms = encode_terms(&query.search_terms, MAX_REQUEST)?;
+        let summaries = if summaries {
+            self.score_full_text(&candidates, &terms, "summary_terms", query.limit)
+                .await?
+        } else {
+            Vec::new()
+        };
+        let body = self
+            .score_full_text(&candidates, &terms, "terms", query.limit)
+            .await?;
+        Ok((body, summaries))
     }
 
-    async fn search_field(
+    async fn preflight_candidates(
         &self,
-        mut query: FullTextQuery,
-        expected: &HashMap<Uuid, SourceVersion>,
-        field: &str,
-    ) -> StorageResult<Vec<FullTextHit>> {
-        let ids = query
-            .artifact_ids
-            .as_mut()
-            .ok_or_else(|| invalid("AnySeek requires authorized candidate IDs"))?;
-        ids.sort();
-        ids.dedup();
-        if ids.len() > MAX_CANDIDATES || query.limit > 100 {
-            return Err(invalid("AnySeek candidate budget exceeded"));
-        }
-        if ids.is_empty() || query.limit == 0 || query.search_terms.trim().is_empty() {
-            return Ok(Vec::new());
-        }
-        for batch in ids.chunks(MAX_GROUP) {
-            let mut filters = scope_filters(query.scope);
-            filters.push(filter("kind", ["chunk".into()]));
-            filters.push(filter("generation", [query.generation.to_string()]));
-            filters.push(filter("chunk_id", batch.iter().map(Uuid::to_string)));
+        candidates: &ChunkCandidates<'_>,
+        vector: Option<VectorSpace<'_>>,
+        shared_with_lexical: bool,
+    ) -> StorageResult<()> {
+        // A vector-only filter could hide an extra Record that would have
+        // failed the lexical completeness check for the same candidate ID.
+        let preflight_filters = if shared_with_lexical { None } else { vector };
+        let fields = metadata_fields(vector.is_some());
+        for batch in candidates.ids.chunks(MAX_GROUP) {
             let result = self
-                .query(query.scope, filters, "", batch.len() + 1, 0, false)
+                .browse(
+                    candidates.scope,
+                    candidates.filters(batch, preflight_filters),
+                    batch.len() + 1,
+                    0,
+                    &fields,
+                )
                 .await?;
             let hits = result["hits"].as_array().unwrap();
             if result["count_total"].as_u64() != Some(batch.len() as u64)
@@ -1143,33 +1306,105 @@ impl AnySeekFullTextStore {
             }
             let mut seen = HashSet::new();
             for hit in hits {
-                let (_, doc) = decode_record(&hit["record"], query.scope)?;
-                if doc.kind != "chunk"
-                    || batch.binary_search(&doc.chunk_id).is_err()
-                    || !seen.insert(doc.chunk_id)
-                    || doc.generation != query.generation.to_string()
-                    || expected.get(&doc.chunk_id)
-                        != Some(&SourceVersion {
-                            source_id: doc.source_id,
-                            version: doc.source_version.parse().map_err(|_| inconsistent())?,
-                        })
-                {
-                    return Err(inconsistent());
+                let (_, doc) = decode_record(&hit["record"], candidates.scope)?;
+                candidates.check(&doc, batch, &mut seen)?;
+                if vector.is_some_and(|space| !space.matches(&doc)) {
+                    return Err(if shared_with_lexical {
+                        unavailable() // The vector filter would have excluded it.
+                    } else {
+                        inconsistent()
+                    });
                 }
             }
         }
-        let mut filters = scope_filters(query.scope);
-        filters.push(filter("kind", ["chunk".into()]));
-        filters.push(filter("generation", [query.generation.to_string()]));
-        filters.push(filter("chunk_id", ids.iter().map(Uuid::to_string)));
+        Ok(())
+    }
+
+    async fn score_full_text(
+        &self,
+        candidates: &ChunkCandidates<'_>,
+        terms: &str,
+        field: &str,
+        limit: usize,
+    ) -> StorageResult<Vec<FullTextHit>> {
         let result = self
-            .query_field(
+            .query_result(
+                candidates.scope,
+                json!({
+                    "query":terms, "operator":"and", "search_fields":[field],
+                    "filter":candidates.filters(&candidates.ids, None),
+                    "fields":META, "length":limit, "offset":0, "count":false,
+                }),
+            )
+            .await?;
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        let hits = result["hits"].as_array().unwrap();
+        if hits.len() > limit {
+            return Err(inconsistent());
+        }
+        for hit in hits {
+            let (_, doc) = decode_record(&hit["record"], candidates.scope)?;
+            let source = candidates.check(&doc, &candidates.ids, &mut seen)?;
+            out.push(FullTextHit {
+                id: doc.chunk_id,
+                source,
+                score: candidate_score(hit)?,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Vector candidates from the same scoped, versioned projection as lexical search.
+    pub async fn search_vector(
+        &self,
+        query: VectorQuery,
+        expected: &HashMap<Uuid, SourceVersion>,
+    ) -> StorageResult<Vec<VectorHit>> {
+        let (hits, _) = self.search_vector_validated(query, expected, None).await?;
+        Ok(hits)
+    }
+
+    pub(crate) async fn search_vector_validated<'a>(
+        &self,
+        query: VectorQuery,
+        expected: &'a HashMap<Uuid, SourceVersion>,
+        lexical: Option<(&[Uuid], &HashMap<Uuid, SourceVersion>)>,
+    ) -> StorageResult<(Vec<VectorHit>, Option<CandidatePreflight<'a>>)> {
+        if self.embedding.as_ref() != Some(&(query.profile.clone(), query.dimension))
+            || query.embedding.len() != query.dimension
+            || query.embedding.iter().any(|v| !v.is_finite())
+            || query.embedding.iter().all(|v| *v == 0.0)
+        {
+            return Err(invalid("invalid query embedding"));
+        }
+        let candidates = ChunkCandidates::new(
+            query.scope,
+            query.generation,
+            query.artifact_ids,
+            query.limit,
+            expected,
+        )?;
+        if candidates.ids.is_empty() || query.limit == 0 {
+            return Ok((Vec::new(), None));
+        }
+        let dimension = query.dimension.to_string();
+        let vector = Some(VectorSpace {
+            profile: &query.profile,
+            dimension: &dimension,
+        });
+        let shared = lexical
+            .is_some_and(|(ids, sources)| candidates.ids == ids && candidates.sources == sources);
+        self.preflight_candidates(&candidates, vector, shared)
+            .await?;
+        let filters = candidates.filters(&candidates.ids, vector);
+        let result = self
+            .query_result(
                 query.scope,
-                filters,
-                &encode_terms(&query.search_terms, MAX_REQUEST)?,
-                field,
-                (query.limit, 0),
-                false,
+                json!({
+                    "query_vector":query.embedding, "all":true, "filter":filters,
+                    "fields":metadata_fields(true), "length":query.limit, "count":false,
+                }),
             )
             .await?;
         let mut out = Vec::new();
@@ -1179,137 +1414,18 @@ impl AnySeekFullTextStore {
             return Err(inconsistent());
         }
         for hit in hits {
-            let (_, doc) = decode_record(&hit["record"], query.scope)?;
-            let source = SourceVersion {
-                source_id: doc.source_id,
-                version: doc.source_version.parse().map_err(|_| inconsistent())?,
-            };
-            let score = hit["score"]
-                .as_f64()
-                .map(|s| s as f32)
-                .filter(|s| s.is_finite())
-                .ok_or_else(inconsistent)?;
-            if doc.kind != "chunk"
-                || ids.binary_search(&doc.chunk_id).is_err()
-                || !seen.insert(doc.chunk_id)
-                || doc.generation != query.generation.to_string()
-                || expected.get(&doc.chunk_id) != Some(&source)
-            {
-                return Err(inconsistent());
-            }
-            out.push(FullTextHit {
-                id: doc.chunk_id,
-                source,
-                score,
-            });
-        }
-        Ok(out)
-    }
-
-    /// Vector candidates from the same scoped, versioned projection as lexical search.
-    pub async fn search_vector(
-        &self,
-        mut query: VectorQuery,
-        expected: &HashMap<Uuid, SourceVersion>,
-    ) -> StorageResult<Vec<VectorHit>> {
-        if self.embedding.as_ref() != Some(&(query.profile.clone(), query.dimension))
-            || query.embedding.len() != query.dimension
-            || query.embedding.iter().any(|v| !v.is_finite())
-            || query.embedding.iter().all(|v| *v == 0.0)
-        {
-            return Err(invalid("invalid query embedding"));
-        }
-        let ids = query
-            .artifact_ids
-            .as_mut()
-            .ok_or_else(|| invalid("AnySeek requires authorized candidate IDs"))?;
-        ids.sort();
-        ids.dedup();
-        if ids.len() > MAX_CANDIDATES || query.limit > 100 {
-            return Err(invalid("AnySeek candidate budget exceeded"));
-        }
-        if ids.is_empty() || query.limit == 0 {
-            return Ok(Vec::new());
-        }
-        for batch in ids.chunks(MAX_GROUP) {
-            let mut filters = scope_filters(query.scope);
-            filters.push(filter("kind", ["chunk".into()]));
-            filters.push(filter("generation", [query.generation.to_string()]));
-            filters.push(filter("profile", [query.profile.clone()]));
-            filters.push(filter("dimension", [query.dimension.to_string()]));
-            filters.push(filter("chunk_id", batch.iter().map(Uuid::to_string)));
-            let result = self
-                .query(query.scope, filters, "", batch.len() + 1, 0, false)
-                .await?;
-            let hits = result["hits"].as_array().unwrap();
-            if result["count_total"].as_u64() != Some(batch.len() as u64)
-                || hits.len() != batch.len()
-            {
-                return Err(unavailable());
-            }
-            let mut seen = HashSet::new();
-            for hit in hits {
-                let (_, doc) = decode_record(&hit["record"], query.scope)?;
-                if doc.kind != "chunk"
-                    || batch.binary_search(&doc.chunk_id).is_err()
-                    || !seen.insert(doc.chunk_id)
-                    || doc.generation != query.generation.to_string()
-                    || doc.profile.as_deref() != Some(query.profile.as_str())
-                    || doc.dimension.as_deref() != Some(query.dimension.to_string().as_str())
-                    || expected.get(&doc.chunk_id)
-                        != Some(&SourceVersion {
-                            source_id: doc.source_id,
-                            version: doc.source_version.parse().map_err(|_| inconsistent())?,
-                        })
-                {
-                    return Err(inconsistent());
-                }
-            }
-        }
-        let mut filters = scope_filters(query.scope);
-        filters.push(filter("kind", ["chunk".into()]));
-        filters.push(filter("generation", [query.generation.to_string()]));
-        filters.push(filter("profile", [query.profile.clone()]));
-        filters.push(filter("dimension", [query.dimension.to_string()]));
-        filters.push(filter("chunk_id", ids.iter().map(Uuid::to_string)));
-        let (status, result) = self.request(query.scope, Request::Query(json!({"query_vector":query.embedding,"all":true,"filter":filters,"fields":META,"length":query.limit,"count":true}))).await?;
-        if !status.is_success() || !result["hits"].is_array() {
-            return Err(unavailable());
-        }
-        let mut out = Vec::new();
-        let mut seen = HashSet::new();
-        let hits = result["hits"].as_array().unwrap();
-        if hits.len() > query.limit {
-            return Err(inconsistent());
-        }
-        for hit in hits {
-            let (_, doc) = decode_record(&hit["record"], query.scope)?;
-            let source = SourceVersion {
-                source_id: doc.source_id,
-                version: doc.source_version.parse().map_err(|_| inconsistent())?,
-            };
-            let score = hit["score"]
-                .as_f64()
-                .map(|s| s as f32)
-                .filter(|s| s.is_finite())
-                .ok_or_else(inconsistent)?;
-            if doc.kind != "chunk"
-                || ids.binary_search(&doc.chunk_id).is_err()
-                || !seen.insert(doc.chunk_id)
-                || doc.generation != query.generation.to_string()
-                || doc.profile.as_deref() != Some(query.profile.as_str())
-                || doc.dimension.as_deref() != Some(query.dimension.to_string().as_str())
-                || expected.get(&doc.chunk_id) != Some(&source)
-            {
+            let (_, doc) = decode_record(&hit["record"], candidates.scope)?;
+            let source = candidates.check(&doc, &candidates.ids, &mut seen)?;
+            if vector.is_some_and(|space| !space.matches(&doc)) {
                 return Err(inconsistent());
             }
             out.push(VectorHit {
                 id: doc.chunk_id,
                 source,
-                score,
+                score: candidate_score(hit)?,
             });
         }
-        Ok(out)
+        Ok((out, shared.then_some(CandidatePreflight(candidates))))
     }
 
     /// Reconcile orphan removal against a current group version. A lost cleanup
@@ -1321,6 +1437,7 @@ impl AnySeekFullTextStore {
         }
         let wanted: Vec<_> = ids.iter().copied().collect();
         let mut groups = HashSet::new();
+        let fields = metadata_fields(true);
         for batch in wanted.chunks(MAX_GROUP) {
             let mut filters = scope_filters(scope);
             filters.push(filter("kind", ["chunk".into()]));
@@ -1328,7 +1445,7 @@ impl AnySeekFullTextStore {
             let mut offset = 0;
             loop {
                 let result = self
-                    .query(scope, filters.clone(), "", MAX_GROUP, offset, false)
+                    .browse(scope, filters.clone(), MAX_GROUP, offset, &fields)
                     .await?;
                 let count = result["count_total"].as_u64().unwrap();
                 if count > MAX_CANDIDATES as u64 {
@@ -1545,7 +1662,19 @@ mod unified_tests {
             store.read_payloads(scope, &[id]).await.unwrap()[&id].content,
             "连接超时"
         );
+        assert_eq!(
+            store
+                .read_payload(scope, id, source, 1)
+                .await
+                .unwrap()
+                .content,
+            "连接超时"
+        );
         store.delete_objects(scope, vec![id]).await.unwrap();
+        assert!(matches!(
+            store.read_payload(scope, id, source, 1).await,
+            Err(StorageError::Unavailable(_))
+        ));
         assert!(
             store
                 .graph_seed_candidates(scope, "connection")

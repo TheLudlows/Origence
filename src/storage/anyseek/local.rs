@@ -138,6 +138,35 @@ pub(super) async fn request(
             AnySeekFullTextStore::observe_result(&value, observation)?;
             return Ok((StatusCode::OK, value));
         }
+        Request::Get(id) => {
+            // The pinned SDK applies its request deadline to query, but not get.
+            let result =
+                tokio::time::timeout(REQUEST_TIMEOUT, engine.get(&tenant, collection, &id))
+                    .await
+                    .map_err(|_| {
+                        if let Some(entry) = observation {
+                            entry.outcome = "sdk_timeout".into();
+                        }
+                        transient()
+                    })?;
+            let record = match result {
+                Ok(Some(record)) => record,
+                Ok(None) => {
+                    if let Some(entry) = observation {
+                        entry.outcome = "not_found".into();
+                        entry.backend_code = error_code("not_found");
+                    }
+                    return Ok((StatusCode::NOT_FOUND, Value::Null));
+                }
+                Err(error) => return rejected(error, observation),
+            };
+            if let Some(entry) = observation {
+                entry.outcome = "received".into();
+            }
+            let value = result_value(record).await?;
+            AnySeekFullTextStore::observe_result(&value, observation)?;
+            return Ok((StatusCode::OK, value));
+        }
         Request::GroupVersion(group) => engine
             .group_version(&tenant, collection, &group)
             .await

@@ -67,8 +67,16 @@ def mcp_contract(binary, env, directory):
         observations = prepared["bundle"]["retrieval"]["requests"]
         require(observations and any(item["mode"] == "lexical" for item in observations),
                 "real Run preparation omitted retrieval observations")
+        require(any(item["mode"] == "point" for item in observations),
+                "real Run preparation omitted the single-record read")
         for item in observations:
             backend = item["backend"]
+            if item["mode"] == "point":
+                require(item["http_status"] == 200 and item["backend_request_id"]
+                        and item["returned_candidates"] == 1 and backend is None
+                        and item["visible_seq"] is None,
+                        "real point read lost correlation or reported query progress")
+                continue
             require(item["backend_request_id"] == backend["request_id"], "backend correlation differs")
             require(backend["analysis_fingerprint"] == item["checked_config"]["analysis_fingerprint"],
                     "backend analysis differs from admitted configuration")
@@ -139,6 +147,9 @@ def embedded_contract(binary):
             observations = prepared["bundle"]["retrieval"]["requests"]
             require(observations and any(item["mode"] == "lexical" and item["backend"] for item in observations)
                     and all(item["http_status"] is None for item in observations), "SDK diagnostics used an HTTP status or omitted retrieval")
+            require(any(item["mode"] == "point" and item["returned_candidates"] == 1
+                        and item["backend"] is None and item["visible_seq"] is None
+                        for item in observations), "SDK omitted the single-record read observation")
             require(host.request(f"/v1/runs/{run_id}/context", request) == prepared, "SDK replay changed retrieval observations")
             host.process.send_signal(signal.SIGTERM)
             require(host.process.wait(timeout=45) == 0, "embedded local shutdown failed")

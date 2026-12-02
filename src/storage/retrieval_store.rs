@@ -1,6 +1,9 @@
 //! AnySeek owns immutable chunk content and its derived retrieval indexes.
 use super::{
-    anyseek::{AnySeekConfig, AnySeekFullTextStore, GraphEdgeCandidate, GraphEntityCandidate},
+    anyseek::{
+        AnySeekConfig, AnySeekFullTextStore, CandidatePreflight, GraphEdgeCandidate,
+        GraphEntityCandidate,
+    },
     *,
 };
 use std::collections::HashMap;
@@ -50,6 +53,17 @@ impl RetrievalStore {
     ) -> StorageResult<HashMap<Uuid, ChunkPayload>> {
         self.backend.read_payloads(scope, ids).await
     }
+    pub(crate) async fn read_payload(
+        &self,
+        scope: Scope,
+        id: Uuid,
+        source: SourceVersion,
+        generation: i64,
+    ) -> StorageResult<ChunkPayload> {
+        self.backend
+            .read_payload(scope, id, source, generation)
+            .await
+    }
     pub async fn open(anyseek: AnySeekConfig) -> StorageResult<Self> {
         Ok(Self {
             backend: AnySeekFullTextStore::new(anyseek)?,
@@ -72,6 +86,16 @@ impl RetrievalStore {
     ) -> StorageResult<Vec<VectorHit>> {
         self.backend.search_vector(query, expected).await
     }
+    pub(crate) async fn search_vector_validated<'a>(
+        &self,
+        query: VectorQuery,
+        expected: &'a HashMap<Uuid, SourceVersion>,
+        lexical: Option<(&[Uuid], &HashMap<Uuid, SourceVersion>)>,
+    ) -> StorageResult<(Vec<VectorHit>, Option<CandidatePreflight<'a>>)> {
+        self.backend
+            .search_vector_validated(query, expected, lexical)
+            .await
+    }
     pub(crate) async fn search_full_text_authorized(
         &self,
         query: FullTextQuery,
@@ -79,12 +103,16 @@ impl RetrievalStore {
     ) -> StorageResult<Vec<FullTextHit>> {
         self.backend.search(query, expected).await
     }
-    pub(crate) async fn search_summaries_authorized(
+    pub(crate) async fn search_lexical_authorized(
         &self,
         query: FullTextQuery,
         expected: &HashMap<Uuid, SourceVersion>,
-    ) -> StorageResult<Vec<FullTextHit>> {
-        self.backend.search_summaries(query, expected).await
+        summaries: bool,
+        validated: Option<&CandidatePreflight<'_>>,
+    ) -> StorageResult<(Vec<FullTextHit>, Vec<FullTextHit>)> {
+        self.backend
+            .search_lexical(query, expected, summaries, validated)
+            .await
     }
     pub(crate) async fn graph_seed_candidates(
         &self,

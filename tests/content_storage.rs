@@ -72,6 +72,27 @@ async fn stored_content_shares_index_records_and_restores_history_after_reopen()
     let original = records[0]["document"]["payload"]["content"]
         .as_str()
         .unwrap();
+    fixture.clear_queries();
+    let hit = service
+        .search(
+            &auth,
+            serde_json::from_value(json!({"query":"Atlas","mode":"keyword","limit":1})).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(hit["hits"][0]["content"], original);
+    assert_eq!(
+        fixture.point_reads(),
+        [records[0]["record_id"].as_str().unwrap()]
+    );
+    assert!(
+        fixture
+            .queries()
+            .iter()
+            .all(|query| query["fields"].as_array().is_some_and(|fields| {
+                !fields.is_empty() && fields.iter().all(|field| field != "payload")
+            }))
+    );
     assert_eq!(original, "Atlas 正文🙂\r\n第二行 <literal>");
     for (table, removed) in [
         ("oc_chunks", "content"),
