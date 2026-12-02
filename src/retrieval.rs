@@ -163,96 +163,95 @@ impl Service {
         let mut vector_ms = 0.0;
         let mut vector_batches = 0_usize;
         let profile = self.models.profile.as_deref().unwrap_or("");
-        let mut native_hits = Vec::new();
-        if let Some(vector) = embedding {
-            let eligibility_started = std::time::Instant::now();
-            let mut tx = self.read(a, Permission::Read).await?;
-            let generations = tx.vector_generations(profile, vector.len()).await?;
-            let mut eligible = Vec::new();
-            for generation in generations {
-                let ids = tx
-                    .vector_candidates(profile, vector.len(), generation, asset_filter)
-                    .await?;
-                let sources = tx.native_candidate_sources(&ids).await?;
-                eligible.push((generation, ids, sources));
+        let lexical_enabled = effective != "vector" && !terms.is_empty();
+        let summaries_enabled =
+            effective == "hybrid" && input.memory_identity.is_none() && input.components.summaries;
+        let mut vector_eligible = Vec::new();
+        let mut lexical_eligible = Vec::new();
+        if embedding.is_some() || lexical_enabled {
+            let mut tx = match keyword_authorization.take() {
+                Some(tx) => tx,
+                None => self.read(a, Permission::Read).await?,
+            };
+            if let Some(vector) = &embedding {
+                let eligibility_started = std::time::Instant::now();
+                for generation in tx.vector_generations(profile, vector.len()).await? {
+                    let ids = tx
+                        .vector_candidates(profile, vector.len(), generation, asset_filter)
+                        .await?;
+                    let sources = tx.native_candidate_sources(&ids).await?;
+                    vector_eligible.push((generation, ids, sources));
+                }
+                eligibility_ms = eligibility_started.elapsed().as_secs_f64() * 1000.0;
+            }
+            if lexical_enabled {
+                for generation in tx.full_text_generations().await? {
+                    let ids = tx.full_text_candidates(generation, asset_filter).await?;
+                    let sources = tx.native_candidate_sources(&ids).await?;
+                    lexical_eligible.push((generation, ids, sources));
+                }
             }
             tx.commit().await?;
-            eligibility_ms = eligibility_started.elapsed().as_secs_f64() * 1000.0;
+        }
+        let retrieval = self.engine.vector();
+        let scope = scope(a);
+        let mut preflights = HashMap::new();
+        let mut native_hits = Vec::new();
+        if let Some(vector) = embedding {
+            let lexical_by_generation: HashMap<_, _> = lexical_eligible
+                .iter()
+                .map(|(generation, ids, sources)| (*generation, (ids.as_slice(), sources)))
+                .collect();
             let vector_started = std::time::Instant::now();
-            for (generation, ids, sources) in eligible {
-                if !ids.is_empty() {
-                    vector_batches += 1;
-                    for hit in self
-                        .engine
-                        .vector()
-                        .search_authorized(
-                            VectorQuery {
-                                scope: scope(a),
-                                artifact_ids: Some(ids),
-                                profile: profile.into(),
-                                dimension: vector.len(),
-                                generation,
-                                embedding: vector.clone(),
-                                limit: 100,
-                            },
-                            &sources,
-                        )
-                        .await?
-                    {
-                        native_hits.push((generation, hit));
-                    }
+            for (generation, ids, sources) in &mut vector_eligible {
+                if ids.is_empty() {
+                    continue;
+                }
+                vector_batches += 1;
+                let (hits, preflight) = retrieval
+                    .search_vector_validated(
+                        VectorQuery {
+                            scope,
+                            artifact_ids: Some(std::mem::take(ids)),
+                            profile: profile.into(),
+                            dimension: vector.len(),
+                            generation: *generation,
+                            embedding: vector.clone(),
+                            limit: 100,
+                        },
+                        sources,
+                        lexical_by_generation.get(generation).copied(),
+                    )
+                    .await?;
+                native_hits.extend(hits.into_iter().map(|hit| (*generation, hit)));
+                if let Some(preflight) = preflight {
+                    preflights.insert(*generation, preflight);
                 }
             }
             vector_ms = vector_started.elapsed().as_secs_f64() * 1000.0;
         }
         let mut full_text_hits = Vec::new();
         let mut summary_hits = Vec::new();
-        let summaries_enabled =
-            effective == "hybrid" && input.memory_identity.is_none() && input.components.summaries;
-        if effective != "vector" && !terms.is_empty() {
-            let mut eligibility = match keyword_authorization.take() {
-                Some(tx) => tx,
-                None => self.read(a, Permission::Read).await?,
-            };
-            let mut eligible = Vec::new();
-            for generation in eligibility.full_text_generations().await? {
-                let ids = eligibility
-                    .full_text_candidates(generation, asset_filter)
-                    .await?;
-                let sources = eligibility.native_candidate_sources(&ids).await?;
-                eligible.push((generation, ids, sources));
+        for (generation, ids, sources) in lexical_eligible {
+            if ids.is_empty() {
+                continue;
             }
-            eligibility.commit().await?;
-            for (generation, ids, sources) in eligible {
-                if ids.is_empty() {
-                    continue;
-                }
-                let query = FullTextQuery {
-                    scope: scope(a),
-                    artifact_ids: Some(ids),
-                    generation,
-                    search_terms: terms.clone(),
-                    limit: 100,
-                };
-                if summaries_enabled {
-                    summary_hits.extend(
-                        self.engine
-                            .vector()
-                            .search_summaries_authorized(query.clone(), &sources)
-                            .await?
-                            .into_iter()
-                            .map(|hit| (generation, hit)),
-                    );
-                }
-                full_text_hits.extend(
-                    self.engine
-                        .vector()
-                        .search_full_text_authorized(query, &sources)
-                        .await?
-                        .into_iter()
-                        .map(|hit| (generation, hit)),
-                );
-            }
+            let (body, summaries) = retrieval
+                .search_lexical_authorized(
+                    FullTextQuery {
+                        scope,
+                        artifact_ids: Some(ids),
+                        generation,
+                        search_terms: terms.clone(),
+                        limit: 100,
+                    },
+                    &sources,
+                    summaries_enabled,
+                    preflights.get(&generation),
+                )
+                .await?;
+            full_text_hits.extend(body.into_iter().map(|hit| (generation, hit)));
+            summary_hits.extend(summaries.into_iter().map(|hit| (generation, hit)));
         }
         if let Some(tx) = keyword_authorization {
             tx.rollback().await?;
