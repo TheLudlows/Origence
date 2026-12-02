@@ -139,7 +139,17 @@ pub(super) async fn request(
             return Ok((StatusCode::OK, value));
         }
         Request::Get(id) => {
-            let record = match engine.get(&tenant, collection, &id).await {
+            // The pinned SDK applies its request deadline to query, but not get.
+            let result =
+                tokio::time::timeout(REQUEST_TIMEOUT, engine.get(&tenant, collection, &id))
+                    .await
+                    .map_err(|_| {
+                        if let Some(entry) = observation {
+                            entry.outcome = "sdk_timeout".into();
+                        }
+                        transient()
+                    })?;
+            let record = match result {
                 Ok(Some(record)) => record,
                 Ok(None) => {
                     if let Some(entry) = observation {

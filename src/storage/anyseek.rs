@@ -31,6 +31,7 @@ const FORMAT: &str = "origence-content-sha256-v1";
 pub(crate) const MAX_GROUP: usize = 64;
 const MAX_RESPONSE: usize = 8 * 1024 * 1024;
 const MAX_REQUEST: usize = 2 * 1024 * 1024;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_CANDIDATES: usize = 10_000;
 const META: &[&str] = &[
     "format",
@@ -535,7 +536,7 @@ impl AnySeekFullTextStore {
             Endpoint::Http { base, key } => {
                 let mut http = reqwest::Client::builder()
                     .redirect(reqwest::redirect::Policy::none())
-                    .timeout(Duration::from_secs(30));
+                    .timeout(REQUEST_TIMEOUT);
                 if loopback(&base) {
                     http = http.no_proxy();
                 }
