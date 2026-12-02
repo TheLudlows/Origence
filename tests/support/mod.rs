@@ -379,7 +379,7 @@ async fn info(
     let data = f.data.lock().unwrap();
     let schema = data.private_configs.get(&(tenant, id)).unwrap_or(&schema);
     let mut info = json!({"version":"fixture-1", "name":schema["index_name"],"schema":schema["schema"],"text_normalization":"None","vector_dimensions":f.dimension,
-        "embedding_space_id":data.profile,"limits":{"max_records":10000,"max_candidates":10000},
+        "embedding_space_id":data.profile,"limits":{"max_journal_bytes":268435456,"max_candidates":10000},
         "analysis":{"format":"native-package-analysis:v1","fingerprint":analysis_fingerprint(),"tokenizer":"TantivySimpleV1",
             "tokenizer_identity":"tantivy-simple-v1;tantivy=0.27.0;lowercase;no-stopwords;no-length-filter",
             "stop_words":"None","stop_words_fingerprint":storage::hash(b"\"None\"")}});

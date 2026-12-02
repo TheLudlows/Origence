@@ -32,7 +32,7 @@ Run replay reconstructs context text from the fixed evidence and verifies the or
 
 SQLite still stores immutable Learning candidates and the regular evidence items needed for exact Run replay. Replay reads private conversation text from AnySeek.
 
-Standalone AnySeek deployments accept collection Info after removal of the Record count limit and still validate advertised legacy limits and the query candidate limit. See [VALIDATION](VALIDATION.en.md#2026-11-27--standalone-anyseek-collection-limit-compatibility) for pinned versions and evidence.
+Embedded and standalone modes use the same pinned AnySeek revision. Collection admission validates the query candidate limit without relying on the old record count limit. See [deployment](OPERATIONS.en.md#anyseek-full-text-and-vector-retrieval) for the revision and fresh-directory requirements.
 
 ## Global knowledge content
 

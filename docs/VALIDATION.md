@@ -2,10 +2,18 @@
 
 **简体中文** · [English](VALIDATION.en.md)
 
-最近一次本地核验为 2026-12-01，代码基线按各节所列提交。2026-11-17 的验证记录已同步至 main
+最近一次本地核验为 2026-12-02，代码基线按各节所列提交。2026-11-17 的验证记录已同步至 main
 [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a)。
 最新本地检查见首节；后续历史结果只适用于各自注明的提交，不代表本次 CI 状态。
 当前能力和后续工作见 [STATUS](STATUS.md)，本文只登记证据与限制。
+
+## 2026-12-02 · 新版 AnySeek 接入
+
+Linux x86-64，Origence 基线 `40a72776` 加本次改动。嵌入式与独立模式都使用 AnySeek `032faa359cd557122e4f80d40697c5942bad8012`。Origence 用 Rust 1.98.0，独立 AnySeek 测试服务用 Rust 1.99.1 构建。
+
+- 格式检查、锁定依赖的全目标编译检查和严格 Clippy 通过。默认构建的 AnySeek 测试目标通过 6 项；8 项需要真实服务的合同测试在远端模式单独通过。
+- 现有 `tools/anyseek_smoke.py` 在嵌入式验证发布、检索、重启和 Catalog 缺失拒绝；远端验证真实 HTTP/MCP、发布和检索、撤回及重启。远端宿主的依赖树不包含 AnySeek SDK。
+- `tools/private_archive_smoke.py` 在两种模式的新目录均通过，覆盖私有会话组替换、重试、隔离、校验和配套恢复。本次不验证旧版本、数据迁移、Windows 或组写容量，不把 AnySeek 普通新增的十万条测试当作 Origence 组写验收。
 
 ## 2026-12-01 · 记忆查找与归档来源
 
