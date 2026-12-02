@@ -2,7 +2,15 @@
 
 **English** · [简体中文](VALIDATION.md)
 
-The latest local verification was 2026-12-01. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
+The latest local verification was 2026-12-02. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
+
+## 2026-12-02 · New AnySeek integration
+
+Linux x86-64, Origence baseline `40a72776` plus this change. Both embedded and standalone modes use AnySeek `032faa359cd557122e4f80d40697c5942bad8012`. Origence used Rust 1.98.0; the standalone AnySeek test server was built with Rust 1.99.1.
+
+- Formatting, the locked all-target check, and strict Clippy passed. The default-build AnySeek test target passed six tests; the eight contracts that require a real service passed separately in remote mode.
+- The existing `tools/anyseek_smoke.py` checked embedded publication, retrieval, restart, and rejection of a missing Catalog. The remote checks covered real HTTP/MCP, publication, retrieval, withdrawal, and restart. The remote host dependency tree contains no AnySeek SDK.
+- `tools/private_archive_smoke.py` passed on fresh directories in both modes, covering private conversation group replacement, retry, isolation, integrity, and paired restore. This run does not cover earlier versions, data migration, Windows, or group-write capacity. The AnySeek 100,000-record ordinary-create result is not an Origence group-write acceptance result.
 
 ## 2026-12-01 · Finding memories and reading archived sources
 
