@@ -77,7 +77,9 @@ An AnySeek backend can be selected initially only for an unbound directory with 
 
 Scope is derived from authentication and cannot be chosen by models. Full identity, current version, sources, and ownership constrain candidates first. Native search filters before top-k. Recheck before return in a fresh authorization transaction and revalidate permissions at commit. AnySeek namespaces and generic metadata filters do not authorize employees. Origence keeps user and session keys, permissions, and business scope checks. Withdrawn sources and tombstones leave later reads after authoritative commit without waiting for physical projection cleanup. Historical reads still validate sources.
 
-AnySeek checks batches of all authorized candidates for missing or duplicate IDs, source, and generation before searching terms or vectors. Metadata and storage errors fail explicitly. Read text and locator from AnySeek payloads, verify content hashes and provenance in SQL, and recheck authorization and visibility after remote I/O.
+Origence checks all authorized AnySeek candidates in batches for missing or duplicate IDs, source, and generation. Search shares one preflight for summary and body scoring within a request. It can reuse the same identity proof for vector scoring when the scoped generation, candidate IDs, and source versions match exactly. Vector profile and dimensions are verified separately. Scoring stays independent. Metadata and storage errors fail explicitly.
+
+A single ranked chunk with a verified publication identity, or a single chunk in an immutable global release, can be read directly by its AnySeek record ID. The scoped batch read handles multiple chunks and references without an exact generation. Origence verifies the text hash and locator and rechecks authorization and visibility after AnySeek I/O.
 
 <a id="storage-queue"></a>
 ### A2.5 Single Worker and recovery

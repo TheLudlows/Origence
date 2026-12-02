@@ -2,7 +2,7 @@
 
 **简体中文** · [English](STATUS.en.md)
 
-更新于 2026-12-01，本地实现基于 main `8c04bb2`。
+更新于 2026-12-02，本地实现基于 main `a493f806`。
 Origence 是面向智能体的统一数据底座，涵盖记忆、知识、Skill 和 Trace。首版目标见[产品路线图](ROADMAP.md)与[架构规划](design/agent-data-foundation.md)。
 
 AML 评测协议的 HTTP 入口与启动开关已移除。消息批次通过[通用 Rust 库接口](API.md#消息批次-rust-库接口)继续提供。
@@ -34,6 +34,8 @@ Run 准备重放从固定证据重新拼接文本并校验原摘要。Run 所有
 SQLite 仍保存不可变经验候选，以及 Run 精确回放所需的普通证据项正文。私有会话证据在重放时从 AnySeek 读取。
 
 嵌入式和独立模式使用同一固定 AnySeek 版本。集合准入校验查询候选限额，不依赖旧版 Record 数量上限。版本和新目录要求见 [部署说明](OPERATIONS.md#anyseek-全文与向量)。
+
+搜索的摘要与正文评分共享候选预检。同请求的候选范围、发布代次和来源完全一致时，向量评分复用身份核验。具备精确发布身份的单分块可按已核验的记录 ID 读取。验收和后续实验见 [#202](https://github.com/TheLudlows/Origence/issues/202) 和 [VALIDATION](VALIDATION.md#anyseek-issue-202)。
 
 ## 全局知识正文
 
