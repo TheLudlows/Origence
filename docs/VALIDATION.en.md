@@ -33,6 +33,49 @@ Linux loopback tests used fresh synthetic data directories. All 10 standalone HT
 
 Origence used Rust 1.98.0 and the standalone engine used Rust 1.99.1. `cargo fmt --all -- --check` passed. `cargo clippy --locked --offline --all-targets -j 2 -- -D warnings` passed with default features and with `--no-default-features --features host`. The `host` dependency tree excludes the embedded SDK. `python3 -B tools/private_archive_smoke.py --binary <origence>` passed in embedded mode and with `--anyseek-binary <anyseek_server>` in standalone mode. Native Windows, real S3, and startup performance were outside the local run.
 
+<a id="anyseek-cold-open-phases-p19"></a>
+### Cold-open phase measurements
+
+Origence `a6f9cc0e2866ab26653a5b65d0eb70c91025ca63` and AnySeek `76ee730a8b8be6cf179b3dbddb6b814ea81fa12f`. Each workspace published three synthetic memories through the application and sealed a checkpoint. Each Linux loopback round used a fresh copy and restarted processes while retaining the OS page cache. Each stock mode and workload ran four times. Origence startup timing began after standalone Live succeeded. The first search is the first keyword query after readiness. Times are medians in milliseconds.
+
+| Mode | Workspaces | First readiness | Host / engine RSS (MiB) | First / subsequent search |
+| --- | ---: | ---: | ---: | ---: |
+| Standalone HTTP | 2 | 503 | 39.0 / 43.4 | 1013 / 46 |
+| Standalone HTTP | 8 | 1834 | 38.5 / 45.3 | 984 / 45 |
+| Embedded | 2 | 447 | 67.3 / in process | 1049 / 48 |
+| Embedded | 8 | 1503 | 69.0 / in process | 937 / 37 |
+
+Standalone mode issued 6 and 24 Info requests before first readiness. Each collection cold-opened once. A separate HTTP A–B–B–A comparison used identical timing probes with four runs per variant and changed only the optimization level of the SHA-256 dependency. The eight workspaces selected 57,779,984 bytes across index packages, including 57,671,680 bytes in `metadata.bin`. Search hit signatures matched across both variants.
+
+| Eight workspaces | Default debug build | Only SHA-256 dependency optimized |
+| --- | ---: | ---: |
+| Selected package file authentication | 1204.55 | 52.89 |
+| Index reader open | 25.92 | 31.40 |
+| Empty tail initialization | 163.67 | 165.03 |
+| Total Record cold open | 1510.56 | 321.62 |
+| Origence first readiness | 1785.06 | 567.85 |
+
+The controlled build comparison identifies costs in the debug build. Release measurements follow below. Both real entry points passed all 10 standalone and five embedded fault and recovery probes. The timing and optimized SHA-256 standalone builds continued to reject same-length corruption and configuration mismatches. The external `origence-202-evidence/` directory retains the rerun script, timing patch, and JSON. Physical cold-cache behavior, real S3, and formal NVMe acceptance were outside this run.
+
+#### Release experiment for deferring the empty tail
+
+The source baselines are the same as above. Origence used the `host` release build with Rust 1.98.0, and the standalone AnySeek engine used Rust 1.99.1. Both used their repository's default release profile. A/B used the same instrumented AnySeek binary and changed only the deferral switch. The probe applies to a local collection with a sealed checkpoint, no archive, no suffix or derived prefix to recover, and no live TTL entries. Each workload used two independently seeded batches with four runs per variant in each batch, alternating in A–B–B–A order, for eight runs per variant. The same Linux loopback and OS page-cache conditions apply.
+
+| Metric | 2 workspaces, eager → deferred | 8 workspaces, eager → deferred |
+| --- | ---: | ---: |
+| Origence process start to first readiness (ms) | 114.24 → 77.26 | 360.19 → 232.77 |
+| AnySeek start to Live plus Origence readiness (ms) | 124.19 → 86.22 | 368.70 → 252.73 |
+| Total Record cold open (ms) | 48.81 → 23.27 | 242.12 → 113.39 |
+| Total empty tail initialization (ms) | 26.39 → 0.00 | 123.63 → 0.00 |
+| Host / engine RSS (MiB) | 20.61 / 18.25 → 20.34 / 17.63 | 20.69 / 19.03 → 20.62 / 18.47 |
+| First / subsequent keyword search (ms) | 277.94 / 20.06 → 230.78 / 19.38 | 193.49 / 19.73 → 185.53 / 19.27 |
+
+Values are medians. Subsequent search uses each run's median of five requests. For eight workspaces, the host readiness medians for the two batches were 340.59 → 245.50 and 415.18 → 231.36 ms. Including engine startup, the corresponding medians were 348.33 → 360.61 and 424.27 → 239.70 ms. Combined startup results varied between batches. Within each batch and workload, hit signatures, Info request counts, and authenticated byte counts matched between variants. Two and eight workspaces authenticated 14,444,996 and 57,779,982 bytes, respectively.
+
+The real HTTP path passed cold reads, an explicit checkpoint before the first write, first group replacement and individual write, concurrent first writes with a single tail install, reopen with a WAL suffix, receipt replay, and rejection of same-length corruption. When tail initialization failed, the WAL bytes were unchanged and retrying the same operation succeeded after restoring directory permissions. The timing-only release baseline reopened the probe's output and returned the same receipts. Deferral moved initialization to the first write. In two functional runs, first group writes spent 14.1 and 35.5 ms initializing the tail, and first individual writes spent 7.9 and 12.6 ms. A group receipt replay preserved the deferred state. An individual receipt replay still initialized the tail while preserving the visible sequence.
+
+The probe is retained in the external `origence-202-evidence/` directory. Production work requires an explicit distinction between a read-only sealed view and a writable tail, installing the tail after an individual write is identified as new, and coverage for background compaction, reclamation, crash recovery, and Windows. This run covered standalone HTTP. Embedded Release, physical cold caches, real S3, and formal NVMe acceptance remain unmeasured. Raw results are in `p19_cold_phases_release_defer.json`, `p19_cold_phases_release_defer_repeat.json`, and `p19_tail_first_write_release_full.json`.
+
 <a id="anyseek-readiness-p19"></a>
 ## 2026-12-03 · Deduplicate startup and readiness checks (#202 P1.9)
 
