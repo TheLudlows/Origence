@@ -126,6 +126,15 @@ impl AnySeekFixture {
             .route("/api/v1/index/{id}/doc/{record_id}", get(point_read))
             .route("/api/v1/index/{id}/group/read", post(read_groups))
             .route("/api/v1/index/{id}/group/replace", post(replace))
+            .route(
+                "/api/v1/index/{id}/group/withdraw",
+                post(|| async {
+                    (
+                        StatusCode::BAD_REQUEST,
+                        [("x-anyseek-error-code", "group_withdrawal_unsupported")],
+                    )
+                }),
+            )
             .route("/api/v1/index/{id}/query", post(query))
             .layer(axum::middleware::from_fn(request_id))
             .with_state(fixture.clone());

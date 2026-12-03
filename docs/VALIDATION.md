@@ -7,6 +7,19 @@
 最新本地检查见首节；后续历史结果只适用于各自注明的提交，不代表本次 CI 状态。
 当前能力和后续工作见 [STATUS](STATUS.md)，本文只登记证据与限制。
 
+<a id="anyseek-native-group-withdrawal"></a>
+## 2026-12-03 · 原生组 CAS 部分撤回（#214）
+
+Origence 基线 `a4f9e8ad410b8c4dfff42d870fa6c99200f79e72`。嵌入式 SDK 和独立服务夹具均固定 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`，包含 [原生撤回](https://github.com/TheLudlows/anyseek/pull/299) 和 [未受理的后端错误码](https://github.com/TheLudlows/anyseek/pull/300)。Linux 新建合成库。清理从同一组读核对候选和版本，保护图锚。无归档的本地集合走原生撤回。只有明确的 `group_withdrawal_unsupported` 才以原组版本替换保留成员。
+
+使用同一份 64 分块发布快照各撤回一条。独立 HTTP 走实际 Origence 清理，经回环代理记录请求正文，WAL 字节含物理帧头。无归档集合的清理使用 3 个集合请求，写入正文 305 字节，WAL 新增 759 字节并仅包含一个墓碑。实际启用归档的集合共用 4 个集合请求，先收到明确拒绝，再提交 340,244 字节的整组替换。该拒绝的请求正文为 305 字节，只有替换追加 WAL，共 355,019 字节。两种后端重开都能读取保留正文，重试清理未追加 WAL。数据来自一次合成快照对照。复跑代码和原始结果见外层 `origence-202-evidence/p214_origence_archive_probe.py`、`p214_archive_probe.rs` 与 `p214_origence_native_archive_ab.json`。
+
+- Rust 1.98.0 下，`cargo test --locked --offline --lib -j 3` 通过 228 项。嵌入式清理覆盖旧 CAS、图锚、保留记录的完整回读及重开后重试。`tools/anyseek_smoke.py --embedded --binary <origence>` 也通过发布、重放和重启。默认和仅 `host` 的全目标严格 Clippy 及格式检查通过。
+- `cargo test --locked --offline --no-default-features --features host --test anyseek -j 3` 通过 7 项。用 `tools/anyseek_smoke.py --anyseek-binary <anyseek_server> --cargo-tests` 通过 8 项独立 HTTP 的真实引擎契约。同一夹具的 HTTP 和 MCP 冒烟通过。回环代理在组读后提交竞争写入，旧 CAS 返回 409。代理也在真正提交撤回后丢掉回执，下一次清理发现成员已撤回且没有重写组。普通 `rejected` 不能触发替换。
+- AnySeek 用 Rust 1.99.1 运行 `cargo test --locked --offline -p anyseek --lib --no-default-features -j 3 group -- --test-threads=2`，30 项通过、2 项原有忽略。实际归档分区和模拟远端对象后端均拒绝原生撤回写入。未测真实 S3、原生 Windows 或生产负载。
+
+同一独立引擎的 `scripts/record_service_smoke.py --server <anyseek_server> --section base` 也通过，包含部分撤回后的备份恢复与原回执核对。
+
 <a id="anyseek-publication-group-cut"></a>
 ## 2026-12-03 · 普通发布恢复与清理组读（#202 P1.7）
 

@@ -229,7 +229,9 @@ struct PublicationTraffic {
     epochs: Vec<Option<u64>>,
     first_publication: Option<serde_json::Value>,
     advance_before_cleanup: bool,
-    last_replacement_status: Option<reqwest::StatusCode>,
+    last_withdrawal_status: Option<reqwest::StatusCode>,
+    withdrawal_rejection: Option<&'static str>,
+    lose_withdrawal_receipt: bool,
 }
 
 async fn lost_write_proxy() -> (
@@ -270,18 +272,30 @@ async fn lost_write_proxy() -> (
                 if path.ends_with("/group/replace") {
                     let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
                     let epoch = request["operation_id"]["epoch"].as_u64().unwrap();
-                    let removes_group = request["records"].as_array().unwrap().is_empty();
-                    traffic.epochs.push((!removes_group).then_some(epoch));
-                    if removes_group && std::mem::take(&mut traffic.advance_before_cleanup) {
+                    let clears_group = request["records"].as_array().unwrap().is_empty();
+                    traffic.epochs.push((!clears_group).then_some(epoch));
+                    if !clears_group && traffic.first_publication.is_none() {
+                        traffic.first_publication = Some(request);
+                    }
+                    None
+                } else if path.ends_with("/group/withdraw") {
+                    let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                    assert_eq!(request["record_ids"].as_array().unwrap().len(), 1);
+                    assert!(request.get("records").is_none());
+                    if let Some(code) = traffic.withdrawal_rejection.take() {
+                        return Response::builder()
+                            .status(400)
+                            .header("x-anyseek-error-code", code)
+                            .body(Body::from(r#"{"code":"group_withdrawal_unsupported"}"#))
+                            .unwrap();
+                    }
+                    if std::mem::take(&mut traffic.advance_before_cleanup) {
                         let mut other = traffic.first_publication.clone().unwrap();
                         other["expected_group_version"] = request["expected_group_version"].clone();
                         other["operation_id"]["nonce"] =
                             serde_json::json!(Uuid::new_v4().to_string());
                         Some(other)
                     } else {
-                        if !removes_group && traffic.first_publication.is_none() {
-                            traffic.first_publication = Some(request);
-                        }
                         None
                     }
                 } else {
@@ -292,7 +306,10 @@ async fn lost_write_proxy() -> (
             let upstream = format!("{backend}{path}");
             if let Some(write) = competing_write {
                 client
-                    .post(&upstream)
+                    .post(format!(
+                        "{backend}{}",
+                        path.replace("/group/withdraw", "/group/replace")
+                    ))
                     .headers(headers.clone())
                     .json(&write)
                     .send()
@@ -309,14 +326,19 @@ async fn lost_write_proxy() -> (
                 .await
                 .unwrap();
             let status = response.status();
-            if path.ends_with("/group/replace") {
-                traffic.lock().unwrap().last_replacement_status = Some(status);
-            }
+            let lose_withdrawal = if path.ends_with("/group/withdraw") {
+                let mut traffic = traffic.lock().unwrap();
+                traffic.last_withdrawal_status = Some(status);
+                status.is_success() && std::mem::take(&mut traffic.lose_withdrawal_receipt)
+            } else {
+                false
+            };
             let response_headers = response.headers().clone();
             let body = response.bytes().await.unwrap();
-            if path.ends_with("/group/replace")
-                && status.is_success()
-                && lost.swap(false, Ordering::SeqCst)
+            if lose_withdrawal
+                || path.ends_with("/group/replace")
+                    && status.is_success()
+                    && lost.swap(false, Ordering::SeqCst)
             {
                 return Response::builder()
                     .status(503)
@@ -351,15 +373,14 @@ async fn real_anyseek_lost_write_response_is_verified_without_resubmission() {
     .unwrap();
     let scope = scope();
     let original = entry("lost response");
+    let member = entry("retained sibling");
+    let first = vec![original.clone(), member.clone()];
     let epoch = operation_epoch().unwrap();
-    let error = store
-        .upsert(scope, vec![original.clone()], epoch)
-        .await
-        .unwrap_err();
+    let error = store.upsert(scope, first.clone(), epoch).await.unwrap_err();
     assert!(!error.to_string().contains("secret backend"));
     traffic.lock().unwrap().paths.clear();
     store
-        .upsert(scope, vec![original.clone()], epoch.saturating_sub(5))
+        .upsert(scope, first, epoch.saturating_sub(5))
         .await
         .unwrap();
     {
@@ -389,7 +410,7 @@ async fn real_anyseek_lost_write_response_is_verified_without_resubmission() {
     let paths = {
         let mut traffic = traffic.lock().unwrap();
         assert_eq!(
-            traffic.last_replacement_status,
+            traffic.last_withdrawal_status,
             Some(reqwest::StatusCode::CONFLICT)
         );
         std::mem::take(&mut traffic.paths)
@@ -397,9 +418,9 @@ async fn real_anyseek_lost_write_response_is_verified_without_resubmission() {
     assert!(
         matches!(
             paths.as_slice(),
-            [browse, read, replace] if browse.ends_with("/query")
+            [browse, read, withdraw] if browse.ends_with("/query")
                 && read.ends_with("/group/read")
-                && replace.ends_with("/group/replace")
+                && withdraw.ends_with("/group/withdraw")
         ),
         "cleanup should discover, read a group snapshot, and attempt one CAS, got {paths:?}"
     );
@@ -407,11 +428,71 @@ async fn real_anyseek_lost_write_response_is_verified_without_resubmission() {
         store.search(q.clone(), &expected).await.unwrap()[0].id,
         original.id
     );
+    traffic.lock().unwrap().lose_withdrawal_receipt = true;
+    assert!(
+        store
+            .delete_objects(scope, vec![original.id])
+            .await
+            .is_err()
+    );
+    {
+        let mut traffic = traffic.lock().unwrap();
+        assert_eq!(
+            traffic.last_withdrawal_status,
+            Some(reqwest::StatusCode::OK)
+        );
+        traffic.paths.clear();
+    }
     store
         .delete_objects(scope, vec![original.id])
         .await
         .unwrap();
+    assert!(
+        traffic
+            .lock()
+            .unwrap()
+            .paths
+            .iter()
+            .all(|path| path.ends_with("/query"))
+    );
     assert!(store.search(q, &expected).await.is_err());
+    let (q, expected) = query(scope, std::slice::from_ref(&member), "sibling");
+    assert_eq!(store.search(q, &expected).await.unwrap()[0].id, member.id);
+
+    // Use a new collection to exercise deliberate fallback without reusing a retired group.
+    let fallback_scope = Scope {
+        workspace_id: Uuid::new_v4(),
+        ..scope
+    };
+    store
+        .upsert(
+            fallback_scope,
+            vec![member.clone(), original.clone()],
+            epoch,
+        )
+        .await
+        .unwrap();
+    for code in ["rejected", "group_withdrawal_unsupported"] {
+        {
+            let mut traffic = traffic.lock().unwrap();
+            traffic.paths.clear();
+            traffic.withdrawal_rejection = Some(code);
+        }
+        let result = store
+            .delete_objects(fallback_scope, vec![original.id])
+            .await;
+        assert_eq!(result.is_ok(), code == "group_withdrawal_unsupported");
+        let paths = &traffic.lock().unwrap().paths;
+        assert_eq!(
+            paths
+                .iter()
+                .filter(|path| path.ends_with("/group/replace"))
+                .count(),
+            usize::from(result.is_ok())
+        );
+    }
+    let (q, expected) = query(fallback_scope, std::slice::from_ref(&member), "sibling");
+    assert_eq!(store.search(q, &expected).await.unwrap()[0].id, member.id);
     server.abort();
 }
 
@@ -1074,6 +1155,18 @@ async fn real_anyseek_graph_string_sets_direction_scope_and_replacement() {
     assert_eq!(
         attached, before,
         "adding graph metadata must preserve exact BM25 IDs, order and score bits"
+    );
+    assert!(matches!(
+        store
+            .delete_objects(scope, vec![row.id.min(competitor.id)])
+            .await,
+        Err(origence::storage::StorageError::InvalidArgument(
+            "graph anchor cleanup requires complete source publication"
+        ))
+    ));
+    assert_eq!(
+        rank(store.search(rank_query.clone(), &sources).await.unwrap()),
+        attached
     );
     let seeds = store
         .graph_seed_candidates(scope, "甲seed absent")

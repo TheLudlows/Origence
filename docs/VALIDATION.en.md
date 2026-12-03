@@ -4,6 +4,19 @@
 
 The latest local verification was 2026-12-03. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
 
+<a id="anyseek-native-group-withdrawal"></a>
+## 2026-12-03 · Native partial group CAS withdrawal (#214)
+
+Origence baseline `a4f9e8ad410b8c4dfff42d870fa6c99200f79e72`. The embedded SDK and standalone fixture both pin AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`, which includes [native withdrawal](https://github.com/TheLudlows/anyseek/pull/299) and the [explicit pre-admission backend error](https://github.com/TheLudlows/anyseek/pull/300). Verification used fresh synthetic Linux roots. Cleanup verifies candidates and the version in one group read and protects the graph anchor. Local collections without archiving use native withdrawal. The explicit `group_withdrawal_unsupported` response selects whole-group replacement at the original version.
+
+Each arm removed one chunk from the same seeded 64-member snapshot. A loopback proxy measured request bodies through the actual Origence standalone cleanup, and WAL growth includes the frame header. The unarchived collection took three collection requests. Its mutation body was 305 bytes and appended one 759-byte tombstone frame. The archive-enrolled collection took four requests. It explicitly refused a 305-byte native request before accepting a 340,244-byte replacement. Only the replacement appended to the WAL, adding 355,019 bytes. The retained content was readable on reopen, and repeating cleanup added no WAL bytes on either backend. This is one synthetic snapshot comparison. The runner, probe, and data are available in the outer workspace under `origence-202-evidence/p214_origence_archive_probe.py`, `p214_archive_probe.rs`, and `p214_origence_native_archive_ab.json`.
+
+- Rust 1.98.0 passed all 228 tests in `cargo test --locked --offline --lib -j 3`. Embedded cleanup covers a stale CAS, graph-anchor protection, exact retained rows, and retry after reopen. `tools/anyseek_smoke.py --embedded --binary <origence>` also passed publication, replay, and restart. Formatting and strict all-target Clippy passed with default and host-only features.
+- `cargo test --locked --offline --no-default-features --features host --test anyseek -j 3` passed seven tests. `tools/anyseek_smoke.py --anyseek-binary <anyseek_server> --cargo-tests` passed eight standalone HTTP contracts with a real engine. The fixture also passed the HTTP and MCP smoke. A competing write after the group read made cleanup return 409. On a committed withdrawal with a lost receipt, the next cleanup confirmed the member was absent without rewriting the group. A generic `rejected` response did not trigger replacement.
+- AnySeek passed 30 tests with two existing ignored cases in `cargo +1.99.1 test --locked --offline -p anyseek --lib --no-default-features -j 3 group -- --test-threads=2`. An archive-enrolled partition and a remote object fixture both declined native withdrawal before mutation. Real S3, native Windows, and production load were outside this verification.
+
+`scripts/record_service_smoke.py --server <anyseek_server> --section base` also passed against that engine, including backup restore and original receipt replay after partial withdrawal.
+
 <a id="anyseek-publication-group-cut"></a>
 ## 2026-12-03 · Group reads for regular publication recovery and cleanup (#202 P1.7)
 

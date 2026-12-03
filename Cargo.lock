@@ -137,7 +137,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 [[package]]
 name = "anyseek"
 version = "3.4.1"
-source = "git+https://github.com/TheLudlows/anyseek.git?rev=76ee730a8b8be6cf179b3dbddb6b814ea81fa12f#76ee730a8b8be6cf179b3dbddb6b814ea81fa12f"
+source = "git+https://github.com/TheLudlows/anyseek.git?rev=8b535a7e8d305b1b6c3fbe81070b7c4589690eba#8b535a7e8d305b1b6c3fbe81070b7c4589690eba"
 dependencies = [
  "ahash",
  "axum",
