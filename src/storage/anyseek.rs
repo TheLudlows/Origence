@@ -14,7 +14,7 @@ use reqwest::{Method, StatusCode, Url, header::HeaderValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::OnceLock,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -822,6 +822,14 @@ impl AnySeekFullTextStore {
 
     /// Service health needs no configured tenant or placeholder collection.
     pub async fn check(&self) -> StorageResult<()> {
+        self.check_ready_surfaces(&[], &[]).await
+    }
+
+    pub(crate) async fn check_ready_surfaces(
+        &self,
+        committed: &[Scope],
+        profiles: &[(String, usize)],
+    ) -> StorageResult<()> {
         let (status, version) = self.request_inner(None, Request::Live, &mut None).await?;
         if !status.is_success()
             || version
@@ -830,7 +838,18 @@ impl AnySeekFullTextStore {
         {
             return Err(unavailable());
         }
-        let scopes: Vec<_> = self.checked_scopes.lock().await.iter().copied().collect();
+        if profiles
+            .iter()
+            .any(|profile| self.embedding.as_ref() != Some(profile))
+        {
+            return Err(inconsistent());
+        }
+        let mut scopes: BTreeSet<_> = self.checked_scopes.lock().await.iter().copied().collect();
+        scopes.extend(
+            committed
+                .iter()
+                .map(|scope| (scope.tenant_id, scope.workspace_id)),
+        );
         for (tenant_id, workspace_id) in scopes {
             self.check_scope(
                 Scope {

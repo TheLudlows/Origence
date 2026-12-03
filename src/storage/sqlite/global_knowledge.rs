@@ -284,16 +284,6 @@ impl SqliteTx {
     }
 }
 
-#[cfg(feature = "host")]
-impl SqliteStore {
-    pub(crate) async fn has_global_knowledge(&self) -> StorageResult<bool> {
-        sqlite_db::query_scalar("SELECT EXISTS(SELECT 1 FROM oc_global_knowledge)")
-            .fetch_one(&self.pool)
-            .await
-            .map_err(sqlite_err)
-    }
-}
-
 impl SqliteTx {
     pub(super) async fn global_citation_available(
         &mut self,

@@ -7,7 +7,30 @@ use crate::types::SearchHit;
 
 mod startup;
 
+pub(crate) struct CommittedSurfaces {
+    pub(crate) scopes: Vec<Scope>,
+    pub(crate) has_global_knowledge: bool,
+    pub(crate) vector_profiles: Vec<(String, usize)>,
+}
+
 impl SqliteStore {
+    pub(crate) async fn committed_surfaces(&self) -> StorageResult<CommittedSurfaces> {
+        let mut tx = self.pool.begin().await.map_err(sqlite_err)?;
+        let scopes = startup::full_text_scopes(&mut tx).await?;
+        let has_global_knowledge =
+            db::query_scalar("SELECT EXISTS(SELECT 1 FROM oc_global_knowledge)")
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(sqlite_err)?;
+        let vector_profiles = startup::vector_profiles(&mut tx).await?;
+        tx.rollback().await.map_err(sqlite_err)?;
+        Ok(CommittedSurfaces {
+            scopes,
+            has_global_knowledge,
+            vector_profiles,
+        })
+    }
+
     /// Root-active workspaces whose derived collections must already exist.
     pub async fn committed_full_text_scopes(&self) -> StorageResult<Vec<Scope>> {
         let mut tx = self.pool.begin().await.map_err(sqlite_err)?;
