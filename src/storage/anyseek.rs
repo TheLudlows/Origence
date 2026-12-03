@@ -33,6 +33,7 @@ const MAX_RESPONSE: usize = 8 * 1024 * 1024;
 const MAX_REQUEST: usize = 2 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_CANDIDATES: usize = 10_000;
+const GROUP_WITHDRAWAL_UNSUPPORTED: &str = "group_withdrawal_unsupported";
 const META: &[&str] = &[
     "format",
     "kind",
@@ -175,6 +176,7 @@ enum Request {
     Get(String),
     ReadGroups(Value),
     ReplaceGroup(Value),
+    WithdrawGroup(Value),
 }
 
 impl Request {
@@ -200,6 +202,11 @@ impl Request {
             Self::ReplaceGroup(body) => (
                 Method::POST,
                 format!("{}/group/replace", collection()?),
+                Some(body),
+            ),
+            Self::WithdrawGroup(body) => (
+                Method::POST,
+                format!("{}/group/withdraw", collection()?),
                 Some(body),
             ),
         })
@@ -733,10 +740,11 @@ impl AnySeekFullTextStore {
     ) -> StorageResult<(StatusCode, Value)> {
         match &self.backend {
             Backend::Http { base, key, client } => {
+                let withdrawal = matches!(&request, Request::WithdrawGroup(_));
                 let (method, path, body) = request.http(collection)?;
                 let url = base.join(&path).map_err(|_| unavailable())?;
                 let request = client.request(method, url).header("apikey", key.clone());
-                Self::request_http(scope, request, body, observation).await
+                Self::request_http(scope, request, body, observation, withdrawal).await
             }
             #[cfg(feature = "embedded-anyseek")]
             Backend::Embedded(engine) => {
@@ -753,6 +761,7 @@ impl AnySeekFullTextStore {
         mut request: reqwest::RequestBuilder,
         body: Option<Value>,
         observation: &mut Option<crate::retrieval_diagnostics::QueryObservation>,
+        withdrawal: bool,
     ) -> StorageResult<(StatusCode, Value)> {
         if let Some(scope) = scope {
             request = request.header("X-AnySeek-Tenant", scope.tenant_id.to_string());
@@ -802,6 +811,15 @@ impl AnySeekFullTextStore {
         }
         // Never expose a backend body, URL, key, or parser diagnostic.
         if !status.is_success() {
+            if withdrawal
+                && status == StatusCode::BAD_REQUEST
+                && response
+                    .headers()
+                    .get("x-anyseek-error-code")
+                    .is_some_and(|code| code == GROUP_WITHDRAWAL_UNSUPPORTED)
+            {
+                return Ok((status, json!(GROUP_WITHDRAWAL_UNSUPPORTED)));
+            }
             return Ok((status, Value::Null));
         }
         let mut bytes = Vec::new();
@@ -1509,35 +1527,57 @@ impl AnySeekFullTextStore {
             if !selected.is_empty() {
                 return Err(unavailable());
             }
-            let retained: Vec<_> = rows
-                .iter()
-                .filter(|row| {
-                    serde_json::from_value::<Uuid>(row["document"]["chunk_id"].clone())
-                        .is_ok_and(|id| !ids.contains(&id))
-                })
-                .cloned()
-                .collect();
-            if !retained.is_empty()
-                && rows.iter().any(|row| {
-                    !row["document"]["graph"].is_null()
-                        && !retained.iter().any(|r| r["record_id"] == row["record_id"])
-                })
-            {
+            let mut retained = Vec::new();
+            let mut removed = Vec::new();
+            let mut removed_anchor = false;
+            for row in &rows {
+                let chunk = serde_json::from_value::<Uuid>(row["document"]["chunk_id"].clone())
+                    .map_err(|_| inconsistent())?;
+                if ids.contains(&chunk) {
+                    removed.push(row["record_id"].as_str().ok_or_else(inconsistent)?);
+                    removed_anchor |= !row["document"]["graph"].is_null();
+                } else {
+                    retained.push(row);
+                }
+            }
+            if removed_anchor && !retained.is_empty() {
                 return Err(invalid(
                     "graph anchor cleanup requires complete source publication",
                 ));
             }
-            if retained.len() == rows.len() {
+            if removed.is_empty() {
                 continue;
             }
-            let nonce = format!(
-                "cleanup:{}",
-                hash(
-                    serde_json::to_vec(&json!([group, version, retained]))
-                        .map_err(|_| unavailable())?
-                )
-            );
-            let (status,result)=self.request(scope, Request::ReplaceGroup(json!({"operation_id":{"epoch":operation_epoch()?,"nonce":nonce},"group_id":group,"expected_group_version":version,"records":retained}))).await?;
+            let epoch = operation_epoch()?;
+            let withdrawn = if retained.is_empty() {
+                None
+            } else {
+                let intent = serde_json::to_vec(&json!([group, version, removed]))
+                    .map_err(|_| unavailable())?;
+                let request = Request::WithdrawGroup(json!({
+                    "operation_id": {"epoch": epoch, "nonce": format!("withdraw:{}", hash(intent))},
+                    "group_id": group, "expected_group_version": version, "record_ids": removed,
+                }));
+                // This error code is emitted before the engine accepts a write.
+                match self.request(scope, request).await? {
+                    (StatusCode::BAD_REQUEST, result) if result == GROUP_WITHDRAWAL_UNSUPPORTED => {
+                        None
+                    }
+                    response => Some(response),
+                }
+            };
+            let (status, result) = match withdrawn {
+                Some(response) => response,
+                None => {
+                    let intent = serde_json::to_vec(&json!([group, version, retained]))
+                        .map_err(|_| unavailable())?;
+                    let request = Request::ReplaceGroup(json!({
+                        "operation_id": {"epoch": epoch, "nonce": format!("cleanup:{}", hash(intent))},
+                        "group_id": group, "expected_group_version": version, "records": retained,
+                    }));
+                    self.request(scope, request).await?
+                }
+            };
             if !status.is_success() {
                 return Err(unavailable());
             }
@@ -1599,20 +1639,23 @@ mod unified_tests {
         use crate::types::{Entity, GraphExtraction, Relation};
 
         let dir = tempfile::tempdir().unwrap();
-        let store = AnySeekFullTextStore::open_configured(
-            AnySeekConfig::embedded()
-                .with_embedding("local:v1".into(), 2)
-                .unwrap(),
-            &dir.path().join("anyseek"),
-            true,
-        )
-        .await
-        .unwrap();
+        let root = dir.path().join("anyseek");
+        let open = |create| {
+            AnySeekFullTextStore::open_configured(
+                AnySeekConfig::embedded()
+                    .with_embedding("local:v1".into(), 2)
+                    .unwrap(),
+                &root,
+                create,
+            )
+        };
+        let store = open(true).await.unwrap();
         let scope = Scope {
             tenant_id: Uuid::new_v4(),
             workspace_id: Uuid::new_v4(),
         };
-        let id = Uuid::new_v4();
+        let id = Uuid::from_u128(1);
+        let sibling = Uuid::from_u128(2);
         let source = SourceVersion {
             source_id: Uuid::new_v4(),
             version: 1,
@@ -1658,7 +1701,13 @@ mod unified_tests {
         store
             .upsert_with_graph(
                 scope,
-                vec![full_text],
+                vec![
+                    full_text.clone(),
+                    FullTextEntry {
+                        id: sibling,
+                        ..full_text
+                    },
+                ],
                 vec![vector],
                 Some(graph),
                 operation_epoch().unwrap(),
@@ -1701,6 +1750,49 @@ mod unified_tests {
                 .content,
             "连接超时"
         );
+        let initial = store
+            .browse(
+                scope,
+                scope_filters(scope),
+                MAX_GROUP,
+                0,
+                &["publication", "chunk_id"],
+            )
+            .await
+            .unwrap();
+        let group = initial["hits"][0]["record"]["document"]["publication"]
+            .as_str()
+            .unwrap();
+        let read_group = || Request::ReadGroups(json!({"group_ids": [group]}));
+        let (_, before) = store.request(scope, read_group()).await.unwrap();
+        let retained = before["groups"][0]["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["document"]["chunk_id"] == id.to_string())
+            .unwrap();
+        assert_eq!(retained["version"], 1);
+        assert!(matches!(
+            store.delete_objects(scope, vec![id]).await,
+            Err(StorageError::InvalidArgument(_))
+        ));
+        store.delete_objects(scope, vec![sibling]).await.unwrap();
+        let stale = Request::WithdrawGroup(json!({
+            "operation_id": {"epoch": operation_epoch().unwrap(), "nonce": "stale-test"},
+            "group_id": group, "expected_group_version": 1, "record_ids": [retained["record_id"]],
+        }));
+        assert_eq!(
+            store.request(scope, stale).await.unwrap().0,
+            StatusCode::CONFLICT
+        );
+        store.shutdown().await.unwrap();
+        drop(store);
+        let store = open(false).await.unwrap();
+        store.delete_objects(scope, vec![sibling]).await.unwrap();
+        let (status, after) = store.request(scope, read_group()).await.unwrap();
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(after["groups"][0]["group_version"], 2);
+        assert_eq!(after["groups"][0]["records"], json!([retained]));
         store.delete_objects(scope, vec![id]).await.unwrap();
         assert!(matches!(
             store.read_payload(scope, id, source, 1).await,

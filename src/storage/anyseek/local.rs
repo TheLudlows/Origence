@@ -182,6 +182,18 @@ pub(super) async fn request(
                 .await
                 .map(|receipt| json!({"atomic":true,"operation_id":operation_id,"receipt":receipt}))
         }
+        Request::WithdrawGroup(body) => {
+            let group: anyseek::sdk::GroupWithdrawal = decode_request(body).await?;
+            let operation_id = group.operation_id.clone();
+            match engine.withdraw_group(&tenant, collection, group).await {
+                Err(error) if error.code() == GROUP_WITHDRAWAL_UNSUPPORTED => {
+                    return Ok((StatusCode::BAD_REQUEST, json!(GROUP_WITHDRAWAL_UNSUPPORTED)));
+                }
+                result => result.map(
+                    |receipt| json!({"atomic":true,"operation_id":operation_id,"receipt":receipt}),
+                ),
+            }
+        }
         // Only HTTP uses a namespace listing to distinguish hidden IDs from
         // authorization errors. The trusted SDK reports a missing ID directly.
         Request::List | Request::Live => return Err(inconsistent()),

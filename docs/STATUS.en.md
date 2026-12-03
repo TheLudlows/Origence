@@ -40,7 +40,7 @@ Startup validation and each readiness probe request Info once per required AnySe
 
 Private-turn readback reads the group version, body and projection at one AnySeek cut. Paging reads up to 16 groups per batch in directory order and splits multi-group reads when the engine rejects the batch for its budget. The cursor advances through the last directory entry checked. Origence still verifies provenance, digest, authorization and final authority. [P1.6 verification](VALIDATION.en.md#anyseek-private-page-group-read)
 
-Regular publication recovery and cleanup read the group version and members in one request. Cleanup still uses that version for CAS and atomically replaces the group with its retained members. Compact proof of current contents and native group member deletion remain under evaluation. [P1.7 verification](VALIDATION.en.md#anyseek-publication-group-cut) [P1 comparison](VALIDATION.en.md#anyseek-202-p1-gains) · [Group protocol design](design/current-implementation.en.md#anyseek-p1-group-protocol)
+Regular publication recovery and cleanup read the group version and members in one request. Local collections without archiving withdraw selected members at that version and preserve the retained Record versions. Archive-enrolled and S3 collections use whole-group CAS replacement after an explicit pre-admission refusal. Compact proof of current contents remains under evaluation. [Verification](VALIDATION.en.md#anyseek-native-group-withdrawal) [P1.7 verification](VALIDATION.en.md#anyseek-publication-group-cut) [P1 comparison](VALIDATION.en.md#anyseek-202-p1-gains) · [Group protocol design](design/current-implementation.en.md#anyseek-p1-group-protocol)
 
 ## Global knowledge content
 
