@@ -91,6 +91,32 @@ impl EvidenceUse {
     }
 }
 
+/// Opaque client-supplied thread identity within an authenticated private archive.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClientThread {
+    pub client: ArchiveClient,
+    #[schemars(with = "String")]
+    pub thread_id: Uuid,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ArchiveClient {
+    Codex,
+    ClaudeCode,
+}
+
+#[cfg(feature = "host")]
+impl ArchiveClient {
+    pub(crate) fn storage_name(self) -> &'static str {
+        match self {
+            Self::Codex => "codex",
+            Self::ClaudeCode => "claude_code",
+        }
+    }
+}
+
 #[cfg(feature = "host")]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -99,6 +125,8 @@ pub(crate) struct ArchivedTurnBody {
     pub answer: String,
     #[serde(default, skip_serializing_if = "EvidenceUse::is_reported")]
     pub evidence_use: EvidenceUse,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_thread: Option<ClientThread>,
 }
 
 #[cfg(feature = "host")]
@@ -108,6 +136,7 @@ impl ArchivedTurnBody {
             question: input.question.clone(),
             answer: input.answer.clone(),
             evidence_use: input.evidence_use,
+            client_thread: input.client_thread,
         }
     }
 
@@ -132,12 +161,20 @@ pub struct SessionTurnInput {
     /// Legacy requests omit this field and report their evidence explicitly.
     #[serde(default, skip_serializing_if = "EvidenceUse::is_reported")]
     pub evidence_use: EvidenceUse,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_thread: Option<ClientThread>,
 }
 
 impl SessionTurnInput {
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.turn_id.is_nil() {
             return Err("turn_id must not be nil");
+        }
+        if self
+            .client_thread
+            .is_some_and(|thread| thread.thread_id.is_nil())
+        {
+            return Err("client thread ID must not be nil");
         }
         if self.question.trim().is_empty() || self.answer.trim().is_empty() {
             return Err("question and answer must not be blank");
@@ -294,6 +331,7 @@ mod tests {
             answer: "The supported value changed.".into(),
             used_evidence: Vec::new(),
             evidence_use: EvidenceUse::Reported,
+            client_thread: None,
         }
     }
 

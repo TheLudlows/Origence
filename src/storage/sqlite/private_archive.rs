@@ -79,11 +79,81 @@ mod host {
     use super::*;
     use crate::{session::ArchiveDomain, storage::anyseek::private_archive::NativeArchiveTurn};
 
+    type NativeTurnProofRow = (
+        Uuid,
+        String,
+        Uuid,
+        i64,
+        Option<Uuid>,
+        Option<i64>,
+        Option<String>,
+    );
+
     fn corrupt() -> StorageError {
         StorageError::Unavailable("invalid private archive metadata".into())
     }
 
     impl SqliteTx {
+        pub(crate) async fn archive_threads(
+            &mut self,
+            session: Option<Uuid>,
+            after: Uuid,
+            limit: usize,
+        ) -> StorageResult<Value> {
+            let mut rows: Vec<(Uuid, Uuid, Option<String>, i64, i64)> = sqlite_db::query_as(
+                "SELECT archive_thread_id, session_id, archive_client, COUNT(*), MAX(created_at)
+                 FROM oc_session_turns
+                 WHERE tenant_id=? AND workspace_id=? AND archive_thread_id>?
+                    AND (? IS NULL OR session_id=?)
+                 GROUP BY archive_thread_id, session_id, archive_client
+                 ORDER BY archive_thread_id LIMIT ?",
+            )
+            .bind(self.scope.tenant_id)
+            .bind(self.scope.workspace_id)
+            .bind(after)
+            .bind(session)
+            .bind(session)
+            .bind((limit + 1) as i64)
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(sqlite_err)?;
+            let more = rows.len() > limit;
+            rows.truncate(limit);
+            let next = more.then(|| rows.last().expect("nonempty thread page").0);
+            let items: Vec<_> = rows
+                .into_iter()
+                .map(|(thread, session, client, count, updated)| {
+                    json!({"thread_id":thread,"session_id":session,"client":client,
+                    "turn_count":count,"last_turn_at":updated})
+                })
+                .collect();
+            Ok(json!({"items":items,"next_after":next}))
+        }
+
+        pub(crate) async fn archive_thread_turns(
+            &mut self,
+            session: Uuid,
+            thread: Uuid,
+            after: i64,
+            limit: usize,
+        ) -> StorageResult<Vec<(Uuid, i64)>> {
+            sqlite_db::query_as(
+                "SELECT turn_id, archive_sequence FROM oc_session_turns
+                 WHERE tenant_id=? AND workspace_id=? AND session_id=? AND archive_thread_id=?
+                    AND archive_sequence>?
+                 ORDER BY archive_sequence LIMIT ?",
+            )
+            .bind(self.scope.tenant_id)
+            .bind(self.scope.workspace_id)
+            .bind(session)
+            .bind(thread)
+            .bind(after)
+            .bind((limit + 1) as i64)
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(sqlite_err)
+        }
+
         /// Admission runs in the archive's final write transaction. Completed
         /// and failed jobs are also bindings, so client replays never enqueue
         /// a second extraction after a memory has been deleted.
@@ -206,14 +276,31 @@ mod host {
                 record.body.evidence_use.is_reported(),
                 i64::try_from(record.body.model_json_bytes()).map_err(|_| corrupt())?,
             );
-            let existing: Option<(Uuid, String, Uuid, i64)> = sqlite_db::query_as("SELECT source_event_id,request_hash,created_by,created_at FROM oc_session_turns WHERE tenant_id=? AND workspace_id=? AND session_id=? AND turn_id=?")
+            let thread = record.thread_id();
+            let client = record
+                .body
+                .client_thread
+                .map(|thread| thread.client.storage_name());
+            let existing: Option<NativeTurnProofRow> = sqlite_db::query_as("SELECT source_event_id,request_hash,created_by,created_at,archive_thread_id,archive_sequence,archive_client FROM oc_session_turns WHERE tenant_id=? AND workspace_id=? AND session_id=? AND turn_id=?")
                 .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(session).bind(turn)
                 .fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?;
-            if let Some((source, digest, creator, created_at)) = existing {
+            if let Some((
+                source,
+                digest,
+                creator,
+                created_at,
+                found_thread,
+                sequence,
+                found_client,
+            )) = existing
+            {
                 if source != record.source
                     || digest != record.request_hash
                     || creator != record.created_by
                     || created_at != record.created_at
+                    || found_thread != Some(thread)
+                    || sequence != Some(record.sequence)
+                    || found_client.as_deref() != client
                     || self.native_archive_proof_metadata(session, turn).await? != Some(metadata)
                     || self.turn_evidence(session, turn).await? != record.evidence
                 {
@@ -225,9 +312,10 @@ mod host {
                 .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(record.source)
                 .bind(record.created_by).bind(record.created_at)
                 .execute(&mut *self.tx).await.map_err(sqlite_err)?;
-            sqlite_db::query("INSERT INTO oc_session_turns(tenant_id,workspace_id,session_id,turn_id,source_event_id,request_hash,created_by,created_at) VALUES(?,?,?,?,?,?,?,?)")
+            sqlite_db::query("INSERT INTO oc_session_turns(tenant_id,workspace_id,session_id,turn_id,source_event_id,request_hash,created_by,created_at,archive_thread_id,archive_sequence,archive_client) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
                 .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(session).bind(turn)
                 .bind(record.source).bind(&record.request_hash).bind(record.created_by).bind(record.created_at)
+                .bind(thread).bind(record.sequence).bind(client)
                 .execute(&mut *self.tx).await.map_err(sqlite_err)?;
             for (ordinal, evidence) in record.evidence.iter().enumerate() {
                 let proof = serde_json::to_string(evidence).map_err(|_| corrupt())?;
@@ -307,6 +395,7 @@ async fn native_archive_authority_keeps_only_used_proof() {
             question: "private source question".into(),
             answer: "private source answer".into(),
             evidence_use: EvidenceUse::Reported,
+            client_thread: None,
         },
     };
     tx.attach_native_archive_proof(&record).await.unwrap();

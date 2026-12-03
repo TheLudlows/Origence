@@ -30,6 +30,11 @@ pub fn router_with_mcp(service: Service, config: super::McpHttpConfig) -> Router
         .route("/v1/whoami", get(whoami))
         .route("/v1/workspaces", get(workspaces))
         .route("/v1/session", get(private_session))
+        .route("/v1/session-threads", get(session_threads))
+        .route(
+            "/v1/sessions/{session_id}/threads/{thread_id}/turns",
+            get(session_thread_turns),
+        )
         .route("/admin/memory-properties", post(register_memory_property))
         .route("/v1/memory-properties/{predicate}", get(memory_property))
         .route("/v1/memories", post(memory))
@@ -475,6 +480,39 @@ async fn archive_turn(
 struct TurnPage {
     after: Option<i64>,
     limit: Option<usize>,
+}
+
+async fn session_threads(
+    State(s): State<Service>,
+    h: HeaderMap,
+    Query(page): Query<CursorPage>,
+) -> Result<impl IntoResponse> {
+    Ok(uncached_json(
+        s.session_threads(
+            &auth(&s, &h).await?,
+            page.after.unwrap_or_default(),
+            page.limit.unwrap_or(30),
+        )
+        .await?,
+    ))
+}
+
+async fn session_thread_turns(
+    State(s): State<Service>,
+    h: HeaderMap,
+    Path((session, thread)): Path<(Uuid, Uuid)>,
+    Query(page): Query<TurnPage>,
+) -> Result<impl IntoResponse> {
+    Ok(uncached_json(
+        s.session_thread_turns(
+            &auth(&s, &h).await?,
+            session,
+            thread,
+            page.after.unwrap_or_default(),
+            page.limit.unwrap_or(16),
+        )
+        .await?,
+    ))
 }
 
 async fn session_turns(

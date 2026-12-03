@@ -90,7 +90,7 @@ function finish(state, turn, answer = null) {
   if (state.recent.length > RECEIPT_LIMIT) state.recent.shift();
 }
 
-function observe(state, { kind, turn, sessionKey, text }) {
+function observe(state, { kind, turn, sessionKey, text }, client) {
   if (kind === "SessionEnd") {
     state.prompts = state.prompts.filter(prompt => prompt.session !== sessionKey);
     return;
@@ -119,8 +119,11 @@ function observe(state, { kind, turn, sessionKey, text }) {
   if (!text) return "completed answer was unavailable";
   if (index < 0) return "matching prompt was unavailable";
   if (state.pending.length === TURN_LIMIT) return "completed turn could not enter the full archive queue";
-  const [{ text: question }] = state.prompts.splice(index, 1);
-  state.pending.push({ turn_id: turn, question, answer: text, used_evidence: [], evidence_use: "unknown" });
+  const [{ session, text: question }] = state.prompts.splice(index, 1);
+  state.pending.push({
+    turn_id: turn, question, answer: text, used_evidence: [], evidence_use: "unknown",
+    client_thread: { client: client === "codex" ? "codex" : "claude_code", thread_id: session },
+  });
 }
 
 function scopedHost({ base, token, workspace }) {
@@ -142,10 +145,15 @@ async function deliver(queue, context, target) {
           !input.question.trim() || !input.answer.trim() ||
           Buffer.byteLength(input.question) > TEXT_LIMIT || Buffer.byteLength(input.answer) > TEXT_LIMIT)
         throw new Error("invalid queued archive turn");
+      const clientThread = input.client_thread;
+      if (clientThread !== undefined &&
+          (!uuid(clientThread?.thread_id) ||
+          clientThread.client !== (context.client === "codex" ? "codex" : "claude_code")))
+        throw new Error("invalid queued archive thread");
       try {
         const receipt = await identity.host.call(path, {
           turn_id: turn, question: input.question, answer: input.answer,
-          used_evidence: [], evidence_use: "unknown",
+          used_evidence: [], evidence_use: "unknown", client_thread: clientThread,
         }, "turn-sync-" + turn);
         if (receipt.state !== "archived" || receipt.session_id !== target.session ||
             receipt.turn_id !== turn || !uuid(receipt.source_event_id)) throw new Error("invalid archive receipt");
@@ -176,7 +184,8 @@ export async function syncArchive(context, input, configured) {
     client, pathBytes(project), base, rawUuid(workspace ?? undefined), token);
   const directory = spoolDirectory(data, project, "turns-" + scope + ".queue", { allProjects });
   const queue = spool(directory, "turns-v1.json", 16 * 1024 * 1024, initial, valid);
-  let target = queue.read().target;
+  const snapshot = queue.read();
+  let target = snapshot.target;
   if (!target) {
     if (event.kind !== "UserPromptSubmit" || !event.text) return;
     target = (await identify(scopedHost(context), workspace))?.target;
@@ -185,14 +194,18 @@ export async function syncArchive(context, input, configured) {
   if (!uuid(target.tenant) || !uuid(target.workspace) || !uuid(target.logical_key) || !uuid(target.session) ||
       workspace && target.workspace !== workspace) throw new Error("invalid archive target");
   let notice;
-  try {
-    notice = queue.update(state => {
-      if (state.target && !sameTarget(state.target, target)) throw new Error("archive scope changed");
-      state.target = target;
-      return observe(state, event);
-    });
-  } catch {
-    notice = "a turn could not be recorded";
+  // A completed session only needs to flush pending turns. Avoid contending
+  // for the state writer when another sender is already persisting a receipt.
+  if (event.kind !== "SessionEnd" || snapshot.prompts.some(prompt => prompt.session === event.sessionKey)) {
+    try {
+      notice = queue.update(state => {
+        if (state.target && !sameTarget(state.target, target)) throw new Error("archive scope changed");
+        state.target = target;
+        return observe(state, event, client);
+      });
+    } catch {
+      notice = "a turn could not be recorded";
+    }
   }
   if (!["Stop", "SessionEnd"].includes(event.kind)) return notice;
   const delivered = await deliver(queue, context, target).catch(() => "delivery deferred");

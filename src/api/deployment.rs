@@ -4,7 +4,7 @@ use super::http::{CursorPage, Upload, key, token, uncached_json};
 use crate::{
     error::Result,
     memory_semantics::SemanticMemoryInput,
-    service::Service,
+    service::{ReadAccess, Service},
     types::{IdentifiedMemoryInput, KnowledgeInput, RestoreInput},
 };
 use axum::{
@@ -36,6 +36,14 @@ pub(super) fn routes() -> Router<Service> {
         .route(
             "/admin/deployment/workspaces/{workspace}/sessions/{session}/turns",
             get(turns),
+        )
+        .route(
+            "/admin/deployment/workspaces/{workspace}/session-threads",
+            get(session_threads),
+        )
+        .route(
+            "/admin/deployment/workspaces/{workspace}/sessions/{session}/threads/{thread}/turns",
+            get(session_thread_turns),
         )
         .route("/admin/deployment/workspaces/{workspace}/runs", get(runs))
         .route(
@@ -223,6 +231,50 @@ async fn turns(
                 session,
                 page.after.unwrap_or_default(),
                 page.limit.unwrap_or(20),
+            )
+            .await?,
+    ))
+}
+
+async fn session_threads(
+    State(service): State<Service>,
+    headers: HeaderMap,
+    Path(workspace): Path<Uuid>,
+    Query(page): Query<CursorPage>,
+) -> Result<impl IntoResponse> {
+    let access = ReadAccess::Deployment {
+        token: token(&headers)?,
+        workspace,
+    };
+    Ok(uncached_json(
+        service
+            .archive_threads(
+                access,
+                page.after.unwrap_or_default(),
+                page.limit.unwrap_or(30),
+            )
+            .await?,
+    ))
+}
+
+async fn session_thread_turns(
+    State(service): State<Service>,
+    headers: HeaderMap,
+    Path((workspace, session, thread)): Path<(Uuid, Uuid, Uuid)>,
+    Query(page): Query<SequencePage>,
+) -> Result<impl IntoResponse> {
+    let access = ReadAccess::Deployment {
+        token: token(&headers)?,
+        workspace,
+    };
+    Ok(uncached_json(
+        service
+            .archive_thread_page(
+                access,
+                session,
+                thread,
+                page.after.unwrap_or_default(),
+                page.limit.unwrap_or(16),
             )
             .await?,
     ))

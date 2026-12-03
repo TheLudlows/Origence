@@ -273,7 +273,7 @@ async function render() {
     else if (page === "global-knowledge")
       await globalKnowledgePage(content, ctx, id);
     else if (page === "contexts") contextPage(content, ctx);
-    else if (page === "sessions") await sessionsPage(content, ctx);
+    else if (page === "sessions") sessionsPage(content, "/v1", ctx.signal);
     else if (page === "agents") agentsPage(content, ctx, activeWorkspace.workspace_id);
     else if (page === "asset" && id)
       await assetDetail(content, id, version, ctx);

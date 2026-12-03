@@ -365,6 +365,12 @@ small {
   border-radius: 0;
 }
 
+.thread-meta {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+}
+
 .account {
   display: flex;
   gap: 8px;

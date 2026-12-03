@@ -19,7 +19,7 @@ Claude Code and Codex passed cross-client reads of session records under the sam
 | Node.js management UI | Workspace key sign-in, deployment administrator inspection across workspaces and global knowledge review, scoped catalogs, asynchronous ingestion, pinned versions and sources, and Run lists and creation trends. The workspace sidebar shows its name. The Run overview shows the active workspace ID as selectable text. Administrator accounts use a separate deployment credential. [#76](https://github.com/TheLudlows/Origence/issues/76) is closed. | End-to-end traceability on frozen tasks is part of [#91](https://github.com/TheLudlows/Origence/issues/91). |
 
 The administrator sidebar switches workspaces and opens Sessions, Run Overview, Traces, Memory, Knowledge, Skill Review, and API Key. When there is one workspace, sign-in opens its Sessions page.
-When a workspace has a single archived session, administrators see its questions, answers and archive times directly, grouped by turn. The memory catalog can be refreshed to show newly published memories.
+Sessions opens a list of archived client threads. Select one to read its questions, answers, and archive times. Refresh the memory catalog to see newly published memories.
 Administrators and workspace key users can filter loaded memories by text and type. Administrators can read the source question and answer from the details of an extracted memory.
 
 See [VALIDATION](VALIDATION.en.md) for exact environments, commits, and results.

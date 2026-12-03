@@ -418,9 +418,15 @@ def check_tools(mcp):
             continue
         if name == "context_turn_archive":
             fields = {"turn_id": "string", "question": "string", "answer": "string", "used_evidence": "array"}
-            turn = schema_object(root, properties["turn"], {**fields, "evidence_use": "string"}, fields)
+            turn = schema_object(root, properties["turn"],
+                                 {**fields, "evidence_use": "string", "client_thread": "object"}, fields)
             require(set(dereference(root, turn["evidence_use"]).get("enum", [])) == {"reported", "unknown"},
                     "archive evidence use states changed")
+            require(nullable(root, turn["client_thread"]), "archive client thread no longer accepts null")
+            thread = schema_object(root, turn["client_thread"], {"client": "string", "thread_id": "string"},
+                                   ["client", "thread_id"])
+            require(set(dereference(root, thread["client"]).get("enum", [])) == {"codex", "claude_code"},
+                    "archive client types changed")
             continue
         if name == "context_get":
             require(nullable(root, properties["version"]), "get version no longer accepts null")
@@ -658,7 +664,8 @@ def main():
         forbidden.extend([token, other["token"], admin, bad_token])
         env["OC_API_KEY"] = token
         turn = {"turn_id": str(uuid.uuid4()), "question": "What changed here?",
-                "answer": "This archive is private.", "used_evidence": []}
+                "answer": "This archive is private.", "used_evidence": [],
+                "client_thread": {"client": "codex", "thread_id": str(uuid.uuid4())}}
         forbidden.append(turn["answer"])
         serve_args = ("--local",) if args.local else ()
         with Host(binary, env, token, forbidden, serve_args=serve_args) as host:

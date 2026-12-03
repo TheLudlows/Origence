@@ -140,6 +140,8 @@ chunk IDs 筛选，返回前再复核权威状态。向量候选核对额外包�
 | `/admin/deployment/workspaces` | 部署中所有工作空间，按工作空间 ID 分页 |
 | `/admin/deployment/workspaces/{id}/sessions` | 所选工作空间的会话 ID |
 | `/admin/deployment/workspaces/{id}/sessions/{session}/turns` | 原始问答及引用，按会话序号分页 |
+| `/admin/deployment/workspaces/{id}/session-threads` | 所选工作区的客户端会话列表 |
+| `/admin/deployment/workspaces/{id}/sessions/{session}/threads/{thread}/turns` | 该线程的归档问答 |
 | `/admin/deployment/workspaces/{id}/runs` 和 `/admin/deployment/workspaces/{id}/runs/{run}` | Run 列表与事件 |
 | `/admin/deployment/workspaces/{id}/runs/overview?window=24h\|7d` | 所选工作区的 Run 创建量与计量汇总，默认 `24h` |
 | `/admin/deployment/workspaces/{id}/skill-reviews` | 提交给管理员的 Skill 审核列表，按 ID 分页 |
@@ -494,6 +496,7 @@ SessionTurn 由调用方显式提交。`state:"archived"` 和 `state:"recorded"`
 
 - question、answer 均须非空白，各不超过 65,536 UTF-8 字节。`used_evidence` 必填，最多 64 条且不接受重复引用。只提交实际用于回答的子集。`evidence_use` 省略或为 `reported` 时，显式 `[]` 表示未使用证据。
 - 无法观察实际使用时，可提交 `evidence_use:"unknown"` 和 `used_evidence:[]`。轮次 GET 与私有 EvidenceBundle 引用保留 `unknown`，归档正文仍按逻辑 key 隔离。这样的轮次可以记录私有反馈，Improve 将其标记为 `evidence_use_unknown` 并跳过。
+- 可选的 `client_thread:{client,thread_id}` 标明客户端报告的分组，`client` 接受 `codex` 或 `claude_code`，`thread_id` 使用同一原生线程稳定派生的非 nil UUID。该字段随归档一起保存，重试时使用原值。
 - 引用 kind 为 chunk/entity/relation。chunk 的 id 必须等于 chunk_id；图引用的 id 是实体/关系 ID，chunk_id 由调用方选择为该次实际使用的支持片段。asset_version 是正整数的精确历史内容条目版本，不是当前版本别名。
 - 服务端核验片段、内容条目版本、根来源、所有记忆语义快照支持来源与所属 scope。图引用还需匹配 kind/id/根来源/版本的 owner 和 committed graph ledger。当前图所有权是来源/版本级；所选片段必须属于同一支持来源/版本，本接口不声称已有逐片段图抽取对齐证明。
 - 支持仍有效的旧版本在更新到新版本后仍可归档，不要求等于 current_version。归档保存完整原 locator（含 parser、字节范围、extraction 与记忆语义support_sources），不重新解释历史偏移。
@@ -506,6 +509,8 @@ SessionTurn 由调用方显式提交。`state:"archived"` 和 `state:"recorded"`
 按稳定 ID 读取使用 `GET /v1/sessions/{session_id}/turns/{turn_id}`，按目录顺序分页使用
 `GET /v1/sessions/{session_id}/turns?after=0&limit=16`。以返回的 `next_after` 请求下一页。
 授权发起的写入和撤回都可能留下序号空位。已建立的 AnySeek 集合缺失、已知轮次不完整或哈希不符时，读取返回 503。
+
+`GET /v1/session-threads?limit=30` 列出当前逻辑 Key 的线程，按服务端 `thread_id` 分页。每项包含 `session_id`、`thread_id`、`client`、`turn_count` 与 `last_turn_at`。同一归档中未提供线程标识的轮次合为一项，其 `client` 为 null。使用返回的 `next_after` 作为 `after` 继续分页。带该页返回的 ID 访问 `GET /v1/sessions/{session_id}/threads/{thread_id}/turns?after=0&limit=16` 读取线程问答，按归档序号分页。
 
 反馈请求示例（针对原轮次或 GET 返回的确切归档引用）：
 
