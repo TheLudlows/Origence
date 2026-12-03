@@ -4,6 +4,10 @@
 
 The latest local verification was 2026-12-03. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
 
+## 2026-12-03 · Read-only Run retirement inventory (#216)
+
+The source inventory uses the client and Console boundary of #217 and the registered Rust routes and SQLite schema. `python3 -B -m unittest discover -s tools -p 'test_*.py' -v` passed. A synthetic backup covered current and superseded revisions, isolated workspace counts, frozen package sources, withdrawal, and rejection of adjacent WAL files. The reader left the fixture bytes intact. Actual deployment callers and Skill counts remain unknown. See the [inventory and retirement gate](contracts/runs.md#run-retirement-inventory).
+
 <a id="anyseek-native-group-withdrawal"></a>
 ## 2026-12-03 · Native partial group CAS withdrawal (#214)
 

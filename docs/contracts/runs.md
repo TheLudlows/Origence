@@ -241,3 +241,30 @@ At most two blocking preview tasks run at once in a process. Busy requests may
 retry. Dropping an HTTP request does not abort an active parser; its permit is
 released when it finishes. The ingest parser marker, durable worker and
 fresh-database schema remain unchanged.
+
+<a id="run-retirement-inventory"></a>
+## Retirement inventory (#216)
+
+This inventory uses #217 as the client and Console boundary. That change removes automatic plugin reporting and Console proxy routes. The server still accepts explicit Run requests. Production traffic and active dependencies are unknown.
+
+| Endpoint | Repository callers found | Replacement or condition for removal |
+| --- | --- | --- |
+| `POST /v1/runs`, `POST /v1/runs/{id}/events` | Rust `Client::create_run` and `append_run_event`, MCP `context_run_create` and `context_run_report`, explicit host examples, synthetic acceptance and evals | Archive private turns through the session API. Confirm callers have retired event, coverage, metering, and tool-trace reports |
+| `POST /v1/runs/{id}/context`, `GET /v1/runs/{id}` | Rust `Client::prepare_run_context` and `run_trace`, MCP `context_run_prepare` and `context_run_get`, diagnostics and recovery fixtures including `tools/anyseek_smoke.py` and `tools/private_archive_smoke.py` | Callers that only need a fresh evidence bundle can use `POST /v1/context` or `context_bundle`. Keep receipt replay, event-bound evidence and historical reads for callers that still require them |
+| `GET /v1/runs/{id}/prefix` | Explicit Skill CLI evidence lookup, synthetic evals and tests. Stored Skill sources use the underlying prefix validation within SQLite transactions | Use exact knowledge or published Learning versions and their content hashes for new candidates. Preserve ownership, prefix validation and withdrawal for active Run-backed evidence |
+| `GET /v1/runs`, `/v1/runs/overview`, `/v1/assets/{id}/runs`, `/v1/runs/{id}/pdf-source`, Run verification and withdrawal | #217 removes Console navigation and proxy callers. Catalog, citation and verification tests still exercise these routes. `tools/plugin_smoke.py` reads the catalog to confirm the plugin created zero Runs | Confirm custom clients and external verification workflows. Ordinary Context Bundle text and PDF citations keep their event, file and exact-version routes |
+| `GET /admin/deployment/workspaces/{id}/runs`, `/runs/overview`, `/runs/{run}`, `GET /admin/agents` | #217 removes Console callers. Deployment authorization and MCP presence regressions still use the backend | Confirm that deployment operators have retired external monitoring scripts. Node health continues through `/health/live`, `/health/ready`, and service logs |
+
+`oc_runs` stores workspace- and Key-scoped identity. `oc_run_events` stores events, preparation receipts, references and replay state. `oc_run_asset_refs`, `oc_run_measurements` and `oc_run_verifications` support reverse references, metering and verification. Current candidates use `oc_skill_candidates.current_revision` to locate the immutable `oc_skill_revisions.content.sources`. `oc_skill_reviews` binds pending and approved reviews to a revision. Publishers copy sources into `oc_skill_packages.sources`, so later edits to a candidate leave an existing package's dependency intact. Prefix validation and readback still enforce scope, logical Key, live source status and digest.
+
+### Count Skill dependencies
+
+Run only against an authorized standalone SQLite backup copy at a complete commit cut. The copy must have no adjacent WAL, SHM or rollback journal. The reader opens the copy as immutable and read-only and emits counts per tenant and workspace.
+
+```sh
+python3 -B tools/audit_run_skill_dependencies.py /path/to/authorized/standalone-copy.sqlite
+```
+
+Drafts count current Run-backed candidates without a pending or approved review. The two review counts cover review rows at the current revision. Published package counts use frozen sources and distinguish unwithdrawn and withdrawn versions. Each item counts once even if it has several Run sources. Unwithdrawn packages count even when another source makes them temporarily or permanently unreadable. Output omits turns, Run IDs, prefix sequences, digests, review basis and private notes.
+
+Deployment owners also need aggregate counts by HTTP route template and MCP tool name, plus confirmations from jobs, external host and CLI callers, and verification users. Record environment, observation window and caller disposition. Treat missing log coverage and unauthorized environments as unknown. Remove the server endpoints, validation and Run-only tables in new schemas only after the caller inventory and active Skill evidence are resolved. Deleting or rewriting historical databases requires separate authorization.

@@ -7,6 +7,10 @@
 最新本地检查见首节；后续历史结果只适用于各自注明的提交，不代表本次 CI 状态。
 当前能力和后续工作见 [STATUS](STATUS.md)，本文只登记证据与限制。
 
+## 2026-12-03 · Run 退役前只读盘点（#216）
+
+静态盘点基于 #217 的客户端与控制台调整，协议范围来自实际 Rust 路由和 SQLite schema。`python3 -B -m unittest discover -s tools -p 'test_*.py' -v` 通过。在合成备份验证当前与已过时的修订、按工作区计数、冻结的已发布来源、撤回区分及拒绝相邻 WAL；脚本未改写测试文件。实际部署调用者和 Skill 依赖计数仍未知。查看[盘点与门槛](contracts/runs.zh-CN.md#run-retirement-inventory)。
+
 <a id="anyseek-native-group-withdrawal"></a>
 ## 2026-12-03 · 原生组 CAS 部分撤回（#214）
 
