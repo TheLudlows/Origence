@@ -85,7 +85,7 @@ jobs:
     env:
       # Override rust-toolchain.toml to test the exact declared MSRV.
       RUSTUP_TOOLCHAIN: 1.98.0
-      ANYSEEK_FIXTURE_REF: 6f2107797277a645767d66983f239763be0a0c19
+      ANYSEEK_FIXTURE_REF: 76ee730a8b8be6cf179b3dbddb6b814ea81fa12f
       ANYSEEK_FIXTURE_TOOLCHAIN: 1.99.1
     steps:
       - uses: actions/checkout@v4

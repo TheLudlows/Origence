@@ -37,7 +37,7 @@ SQLite 仍保存不可变经验候选，以及 Run 精确回放所需的普通�
 
 搜索的摘要与正文评分共享候选预检。同请求的候选范围、发布代次和来源完全一致时，向量评分复用身份核验。具备精确发布身份的单分块可按已核验的记录 ID 读取。验收和后续实验见 [#202](https://github.com/TheLudlows/Origence/issues/202) 和 [VALIDATION](VALIDATION.md#anyseek-issue-202)。
 
-启动校验和就绪探测各自对每个必需的 AnySeek 集合只查一次 Info。集合缺失或配置漂移仍会阻止启动或就绪。固定版本的 Info 仍会打开冷集合。[P1.9 验证](VALIDATION.md#anyseek-readiness-p19)
+启动校验和就绪探测各自对每个必需的 AnySeek 集合只查一次 Info。集合缺失、配置漂移或本地分区配置与 Catalog 不一致时，启动或就绪检查失败。Info 仍会打开冷集合。[就绪去重](VALIDATION.md#anyseek-readiness-p19) · [冷开配置校验](VALIDATION.md#anyseek-cold-config-p19)
 
 私有会话单轮回读在同一 AnySeek 切点读取组版本、正文和投影。分页按目录顺序分批组读，每批最多 16 轮。多组请求超出引擎预算时拆分，游标按已检查的目录项推进。Origence 继续核对来源、摘要、授权和最后的权威状态。[P1.6 验证](VALIDATION.md#anyseek-private-page-group-read)
 

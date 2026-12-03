@@ -27,6 +27,15 @@ Linux 用 Rust 1.98.0 构建 Origence，使用 Rust 1.99.1 从合入提交构建
 
 在新建合成目录中，`tools/private_archive_smoke.py --binary <origence>` 使用嵌入式 SDK 通过，加入 `--anyseek-binary <anyseek_server>` 的独立模式也通过。覆盖重开、同版本配套备份恢复，以及 HTTP 路径的错组、错切点、缺组或成员、正文损坏、丢响应恢复、工作区 Key 轮换和依赖撤回。普通 CI 运行这两种冒烟。此次本地验收未覆盖原生 Windows 和真实 S3。
 
+<a id="anyseek-cold-config-p19"></a>
+## 2026-12-03 · 本地冷集合配置校验（#202 P1.9）
+
+Origence 基线 `66d6d948066ed1928f88215147ab67c803236f6b`。嵌入式 SDK 与独立 HTTP 夹具均使用 AnySeek [#298](https://github.com/TheLudlows/anyseek/pull/298) 的合入提交 `76ee730a8b8be6cf179b3dbddb6b814ea81fa12f`。`Cargo.lock` 仅更新 AnySeek 源引用。
+
+Linux 回环使用独立新建的合成目录。通过 10 项独立 HTTP 与 5 项嵌入式探针。只更换磁盘分区、保留原 Catalog 时，独立模式的 Info、点查及 Origence 就绪均返回 503，嵌入式拒绝启动。恢复原分区后，就绪和已发布资产读取均恢复 200。独立模式继续拒绝缺失分区、缺失或损坏的提交 WAL，以及损坏的 checkpoint 和所选索引组件。未引用的无效段不影响就绪。探针 `p19_cold_authority.py --fixed` 与原始数据 `p19_cold_authority_merged.json` 存于外层 `origence-202-evidence/`。
+
+Origence 使用 Rust 1.98.0，独立引擎使用 Rust 1.99.1。`cargo fmt --all -- --check` 通过。默认和 `--no-default-features --features host` 均通过 `cargo clippy --locked --offline --all-targets -j 2 -- -D warnings`，`host` 依赖树无嵌入式 SDK。`python3 -B tools/private_archive_smoke.py --binary <origence>` 在嵌入式通过，独立模式增加 `--anyseek-binary <anyseek_server>` 也通过。未在本地运行原生 Windows 或真实 S3，本轮未测启动性能。
+
 <a id="anyseek-readiness-p19"></a>
 ## 2026-12-03 · 启动与就绪检查去重（#202 P1.9）
 
