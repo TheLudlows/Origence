@@ -46,6 +46,13 @@ impl RetrievalStore {
     pub(crate) async fn check_scope(&self, scope: Scope) -> StorageResult<()> {
         self.backend.check_scope(scope, false).await
     }
+    pub(crate) async fn check_ready_surfaces(
+        &self,
+        committed: &[Scope],
+        profiles: &[(String, usize)],
+    ) -> StorageResult<()> {
+        self.backend.check_ready_surfaces(committed, profiles).await
+    }
     pub(crate) async fn read_payloads(
         &self,
         scope: Scope,

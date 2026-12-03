@@ -2,7 +2,98 @@
 
 **English** · [简体中文](VALIDATION.md)
 
-The latest local verification was 2026-12-02. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
+The latest local verification was 2026-12-03. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
+
+<a id="anyseek-private-turn-group-read"></a>
+## 2026-12-03 · Private turn group read (#202 P1.6)
+
+Origence baseline `34beaf0cd5ee1a3b1e2112be8aa53ddb63576d1e`. The embedded SDK and standalone HTTP service use the AnySeek [#296](https://github.com/TheLudlows/anyseek/pull/296) merge commit `6f2107797277a645767d66983f239763be0a0c19`. Only the AnySeek source revision changes in `Cargo.lock`. The `host`-only dependency tree excludes the embedded SDK.
+
+A real `GET /v1/sessions/{session}/turns/{turn}` issues one group read in place of two group-version requests and one body query. Collection configuration validation still runs separately. Body and projection membership, source, sequence, digest, tenant authorization, and final authority validation still apply. Paging keeps directory order and reads one turn at a time.
+
+Linux builds used Rust 1.98.0 for Origence and 1.99.1 for the standalone engine built from the merge commit. `cargo fmt --all -- --check` and `cargo clippy --locked --offline --all-targets -j 2 -- -D warnings` passed with default features and with `--no-default-features --features host`. Targeted `session_feedback::` (15), `mcp_runs::` (3), and `native_archive_orders_and_recovers_groups` (1) tests all passed.
+
+On fresh synthetic directories, `tools/private_archive_smoke.py --binary <origence>` passed with the embedded SDK. The standalone test with `--anyseek-binary <anyseek_server>` also passed. Coverage includes reopening and paired same-version backup and restore. HTTP assertions cover incorrect group identities or cuts, missing groups and members, corrupt content, lost-response recovery, workspace key rotation, and dependency withdrawal. Ordinary CI runs both smoke tests. Native Windows and real S3 were outside this local run.
+
+<a id="anyseek-readiness-p19"></a>
+## 2026-12-03 · Deduplicate startup and readiness checks (#202 P1.9)
+
+Origence baseline `0067230c6ea6c7384bcedfa8793c1c0bd30b87b2`. Standalone HTTP and the embedded SDK use AnySeek `032faa359cd557122e4f80d40697c5942bad8012`. Startup and each `/health/ready` probe read the required collections and vector profiles from one SQLite snapshot and release it before AnySeek validation. Each validation requests Info once per collection in the union of required and previously admitted collections. Global knowledge, missing collections, configuration drift, and backend health checks remain covered.
+
+Linux x86-64 loopback HTTP A–B–B–A with restarts and an independent copy of the same synthetic fixture per pass. Eight workspaces each publish three records. The OS page cache stays in place. Times are in milliseconds, and p95 and p99 use nearest rank. Bytes count only AnySeek response bodies.
+
+| Repeated readiness | Baseline | Candidate |
+| --- | ---: | ---: |
+| Successes / attempts | 48 / 48 | 48 / 48 |
+| Live / Info per probe | 2 / 24 | 1 / 8 |
+| Response bytes per probe | 77,942 | 25,983 |
+| p50 / p95 / p99 | 115.701 / 155.581 / 204.483 | 60.882 / 101.694 / 108.430 |
+
+Both binaries returned 503 in all 16 per-collection drift checks and 200 after restoring the response. Between standalone service readiness and first host readiness, each pass went from six Live and 48 Info requests to four Live and 24 Info requests. Time to first readiness was 918–941 versus 949–1,159 ms, first search was 1,044–1,292 versus 955–1,487 ms, and subsequent searches were 36–52 versus 39–84 ms. Search hits were identical. Initial host RSS was 39.3 versus 41.2–41.7 MiB and engine RSS was 104.6–110.7 versus 104.8–110.4 MiB. Two passes per variant give inconclusive startup, search, and RSS measurements. In the pinned engine, Info still opens cold collections. A catalog-only check needs equivalent evidence for missing or damaged collections and configuration drift.
+
+Rust 1.98.0 passed `cargo fmt --all -- --check`, `cargo clippy --locked --offline --all-targets -j 3 -- -D warnings` with default features and with `--no-default-features --features host`, and `cargo test --locked --offline -j 3 --test local` with `production_storage::` (8) and `global_knowledge::` (2). The `host`-only build passed `production_storage::committed_` (2). Both real `tools/anyseek_smoke.py` modes passed, including publication, reads, replay, withdrawal, and reopening. Embedded startup also refused a missing catalog. The host used the candidate binaries and the synthetic workspace fixture used prebuilt binaries from the same baseline. The loopback driver `p19_abba.py` and raw output `p19_abba.json` are in the outer `origence-202-evidence/` directory. Native Windows, physical cold-cache behavior, production workloads, and optional full CI were outside this run.
+
+<a id="anyseek-issue-202"></a>
+## 2026-12-02 · AnySeek retrieval follow-up (#202)
+
+The experiment starts from Origence `a493f806cb919a958ad9d4ca43c67688093a5cc1`. The embedded SDK and standalone fixture both use AnySeek `032faa359cd557122e4f80d40697c5942bad8012`. Checkouts and data directories were created for this experiment.
+
+| Stage | Local commit | Scope |
+| --- | --- | --- |
+| P0.1 | `2bc2416` | Shared identity preflight for Search summary, body, and exactly matching vector candidates. Vector metadata checks, per-branch ranking, and final authority checks remain. EvidenceBundle's original-chunk routes use their existing candidate reads. |
+| P0.2 | `16f476a`, `0dd397c` | Native GET and SDK `get` for a single exact ranked chunk or a single immutable global release chunk. Logical historical reads without a generation and multi-chunk reads use the scoped batch path. The follow-up restores the 30-second embedded waiter deadline. |
+| P0.3 | `afea5d2` | Scoring asks for metadata and receives `count_total:null`. Completeness and paging reads keep exact counts. Final batch hydration requests payload and validation fields. The pinned engine still computes its count when `count:false` suppresses the value. |
+
+### Correctness checks
+
+Windows x86-64 MSVC, Rust 1.98.0. The standalone engine was built from the pinned checkout with `cargo +1.98.0 build --locked --no-default-features --bin anyseek_server`.
+
+- At `0dd397c`, `cargo fmt --all -- --check` and `cargo clippy --locked --offline --all-targets -j 4 -- -D warnings` passed. `cargo test --locked --offline --lib -j 4` passed 228 tests. `cargo test --locked --offline --test anyseek -j 4` passed six tests and skipped the eight real-service contracts. Successful and missing SDK point reads were exercised. The run did not force an SDK read to wait for the full deadline.
+- The `host`-only `local` target passed the `content_storage` (5), `global_knowledge` (2), and `retrieval_diagnostics` (3) filters. Targeted tests also covered the shared proof count and projection, a duplicate with the wrong vector metadata, and authority changes during content reads.
+- At `0dd397c`, `tools/anyseek_smoke.py` with the standalone pinned server passed all eight real-service Rust contracts and the HTTP/MCP smoke. It verified publication, multilingual point reads, wrong generation, exact citations, history, withdrawal, Run replay, and recovery after restart. A final embedded Search smoke also returned the same ordered hit and a single `point` observation across four fresh snapshot runs. Linux was outside this local run.
+- The private archive smoke passed paired backup and restore in both modes using the Windows extended-path prefix for snapshot copies. In one earlier standalone run the gated key-rotation check returned 200 instead of its expected 403. A fresh repeat on the same host-only build and a repeat on the final default build passed. The baseline standalone check also passed. The intermittent result remains unexplained. Physical backup media and S3 were outside this run.
+
+### Paired performance check
+
+The local driver publishes the same synthetic corpus once per transport, with 8 and 72 authorized candidates in two workspaces and a deterministic loopback model. Each A–B–B–A pass starts from an independent copy of the freshly generated corpus and restarts the host and, for HTTP, the server. It compares ordered hits, scores, and bodies. It measures process startup and first queries with the OS file cache left in place. The measured commits precede the P0.2 deadline follow-up. The build manifest records each binary hash.
+
+The driver records all attempted request outcomes and read/write p50, p95, and p99. A read-after-write measurement follows each successful two-record group write. It records peak working sets, request types, query progress samples, and the host's search timing stages. The adapter duration includes transport and serialization. The engine's reported query duration and the post-query index progress are separate observations. The small sample p99s are exploratory.
+
+| Stage | Transport | 72-candidate read A p50 / p95 / p99 (ms) | B p50 / p95 / p99 (ms) |
+| --- | --- | --- | --- |
+| P0.1 | SDK | 452–536 / 635–637 / 635–637 | 508–531 / 578–613 / 578–613 |
+| P0.1 | HTTP | 521–666 / 845–860 / 845–860 | 474–514 / 655–794 / 655–794 |
+| P0.2 | SDK | 441–449 / 611–648 / 611–648 | 418–433 / 482–712 / 482–712 |
+| P0.2 | HTTP | 399–419 / 557–629 / 557–629 | 454–632 / 767–791 / 767–791 |
+| P0.3 | SDK | 434–490 / 533–615 / 533–615 | 457–517 / 535–686 / 535–686 |
+| P0.3 | HTTP | 527–536 / 622–645 / 622–645 | 485–582 / 677–816 / 677–816 |
+| P0.4 trial | SDK | 1369–1381 / 1482–1490 / 1540–1658 | 1340–1369 / 1439–1477 / 1489–1611 |
+| P0.4 trial | HTTP | 1368–1404 / 1452–1465 / 1573–1600 | 1361–1407 / 1442–1491 / 1537–1575 |
+
+The ranges cover the two passes for each variant. P0.2 returns top one. Other stages return top ten. P0.1 and P0.2 each use 12 warm reads per case and pass, P0.3 uses 16, and P0.4 uses 64 with 16 reader clients and one concurrent writer. All 1,968 measured requests succeeded, including startup first reads and the two-record write/read pairs. No client-visible Busy or timeout was observed. Returned chunk order, score, and body matched within each paired comparison. The post-query samples for the 72-candidate collection report committed, lexical, and vector sequence 72.
+
+- P0.1 cut the AnySeek reads per hybrid request from 7 to 5 for eight candidates and from 10 to 6 for 72 in both modes. The scoring requests still run separately.
+- P0.2 replaced one browse with one point read. At 72 candidates, the first query's hydration adapter duration was 2.456–2.659 → 0.636–0.644 ms in the SDK and 4.133–4.140 → 3.036–3.572 ms over HTTP. End-to-end latency was mixed, and the HTTP read tail increased in this sample.
+- P0.3 reduced the combined AnySeek HTTP response bodies from 45,417 to 38,602 bytes in a separate eight-candidate top-ten probe. The integration fixture checked counts and scores. The pinned engine still computes the count. The timed comparison did not show a consistent reduction in end-to-end latency.
+- P0.4 overlapped just summary and body scoring. Keep serial scoring. Read-tail gains varied, and two-record write p99 rose from 509–526 to 534–765 ms in the SDK, and 477–557 to 563–713 ms over HTTP. Write p50/p95/p99 and immediate read-back distributions for each pass are in the raw results. Peak working set for the standalone server was around 58 MiB before and 61 MiB in the trial. Embedded host peaks were 136–139 MiB before and 139–141 MiB in the trial. These are synthetic debug-build measurements.
+
+Run `python .local/issue-202-run-ab.py --output .local/issue-202-recheck` from the parent workspace with the experiment artifacts present. The wire check uses `issue-202-ab.py` with the standalone fixture, P0.2 and P0.3 binaries, and `--candidates 8 --limits 10 --samples 1 --wire`. `.local/issue-202-results/` holds the per-pass JSON Lines, build hashes, and the isolated concurrency experiment diff. Revert the dependent commits in reverse order to roll back a stage. Revert both P0.2 commits together when removing point reads.
+
+### Deferred replacements
+
+| Item | Finding and disposition |
+| --- | --- |
+| P1.5 Batch evidence | Keep deduplication, 64-ID batches, exact counts, and conflict checks. The pinned SDK and HTTP API provide individual GETs but no exact-ID batch read. No batch bottleneck was established. |
+| P1.6 Private sessions | Needs a protocol returning members and group version at the same read point. Keep the version–read–version check and per-turn page verification. |
+| P1.7 Retry and withdrawal | The exact original group replacement can replay its receipt. HTTP operation lookup covers ordinary writes, and a later version read proves neither the original CAS nor its contents. Keep the current group comparison and CAS replacement. A version-bound member digest or CAS member deletion needs its own protocol. |
+| P1.8 Typed SDK | Defer until conversion is profiled. Current conversion enforces the 2 MiB request and 8 MiB response bounds and normalizes floating-point JSON across transports for durable Run evidence. |
+| P1.9 Startup | Pinned HTTP collection Info opens a cold collection. Origence checks committed collections on startup and readiness. Embedded AnySeek already opens active collections with its Catalog. A catalog-only check needs equivalent missing/incompatible-data evidence before it can replace current checks. |
+| P2.10 Native Hybrid | Defer to a ranking and candidate-window experiment. AnySeek fuses a shared filtered stream. Origence combines per-generation and per-branch ranking and rechecks authoritative evidence. |
+| P2.11 Ordinary ANN | Defer until a large-set exact-vector comparison measures full evidence recall and tail latency. Keep `all:true` for current ordinary vector searches. |
+| P2.12 Time and entity | Needs trusted event time, entity and edge projections, and separate single-route acceptance first. The four-lane engine path also requires local storage without archive, one positive analyzed term, and exact vectors. |
+| P2.13 Retention and recovery | Deployment- or workload-specific. TTL enforces a retention policy. Vector patch is a conditional record write. Point-in-time recovery needs aligned Origence and AnySeek authority and separate physical-media evidence. |
+
+At this engine pin, group replacement, group receipts, and write-then-query improvements apply to the existing group path. Native get is now called by eligible singleton hydration. Record-count-limit removal and query-candidate admission are already in the baseline. HTTP response handoff and idle collection reclamation belong to the standalone runtime. Raw append-only publication, native Hybrid filtering, and ordinary-write receipts do not replace Origence group writes or establish their capacity. Local no-archive and archived/S3 recovery remain distinct. The #201 verification below records the previously exercised paired backup/restore path.
 
 <a id="anyseek-202-p1"></a>
 ## 2026-12-02 · AnySeek P1 follow-up (#202)
@@ -132,67 +223,58 @@ At readiness, the two-pass host working-set range was 60.18–60.43 → 59.85–
 
 Main passed `cargo fmt --all -- --check`, `cargo +1.98.0 clippy --locked --offline --all-targets -j 4 -- -D warnings`, and `git diff --check`. The eight standalone contracts used `python tools/anyseek_smoke.py --anyseek-binary target/issue-202-engine/debug/anyseek_server.exe --run target/issue-202/debug/deps/anyseek-eb149db7ddd1e3ad.exe --ignored --test-threads=1`. Measurements used synthetic data and Windows debug builds.
 
-<a id="anyseek-issue-202"></a>
-## 2026-12-02 · AnySeek retrieval follow-up (#202)
+<a id="anyseek-202-p2"></a>
+## 2026-12-02 · AnySeek P2 local experiments (#202)
 
-The experiment starts from Origence `a493f806cb919a958ad9d4ca43c67688093a5cc1`. The embedded SDK and standalone fixture both use AnySeek `032faa359cd557122e4f80d40697c5942bad8012`. Checkouts and data directories were created for this experiment.
+Production baseline `0067230c6ea6c7384bcedfa8793c1c0bd30b87b2` and pinned AnySeek `032faa359cd557122e4f80d40697c5942bad8012`. This run used Windows x86-64, Rust 1.98.0, and fresh synthetic data. Harnesses and results are in `.local/issue-202-p2/`.
 
-| Stage | Local commit | Scope |
-| --- | --- | --- |
-| P0.1 | `2bc2416` | Shared identity preflight for Search summary, body, and exactly matching vector candidates. Vector metadata checks, per-branch ranking, and final authority checks remain. EvidenceBundle's original-chunk routes use their existing candidate reads. |
-| P0.2 | `16f476a`, `0dd397c` | Native GET and SDK `get` for a single exact ranked chunk or a single immutable global release chunk. Logical historical reads without a generation and multi-chunk reads use the scoped batch path. The follow-up restores the 30-second embedded waiter deadline. |
-| P0.3 | `afea5d2` | Scoring asks for metadata and receives `count_total:null`. Completeness and paging reads keep exact counts. Final batch hydration requests payload and validation fields. The pinned engine still computes its count when `count:false` suppresses the value. |
+### P2.10 · Native Hybrid with lexical and exact-vector scoring
 
-### Correctness checks
+`python -B .local/issue-202-p2/hybrid/compare.py --repetitions 8` compared real Origence Search in ABBA order in embedded SDK and standalone HTTP modes. Each pass started from a fresh copy of the same fixture. The candidate requires identical lexical and vector identities and source versions in one generation and uses `all:true` in the combined request. It returns the union and raw scores from up to 100 candidates per lane for Origence to rank and verify. Adapter time in the table covers only the replaced body and vector scoring calls.
 
-Windows x86-64 MSVC, Rust 1.98.0. The standalone engine was built from the pinned checkout with `cargo +1.98.0 build --locked --no-default-features --bin anyseek_server`.
+| Mode | Candidates | Engine calls | Body and vector adapter p50 (ms) | Search p50 / p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| SDK | 8 | 5 → 4 | 7.149 → 3.805 | 90.703 / 134.759 → 82.353 / 140.168 |
+| SDK | 72 | 6 → 5 | 26.186 → 14.780 | 358.623 / 460.123 → 343.992 / 487.427 |
+| SDK | 144 | 7 → 6 | 32.020 → 25.067 | 546.847 / 621.659 → 533.982 / 742.797 |
+| HTTP | 8 | 5 → 4 | 10.396 → 6.360 | 108.998 / 160.174 → 120.678 / 191.419 |
+| HTTP | 72 | 6 → 5 | 32.539 → 16.422 | 395.345 / 554.281 → 394.799 / 556.197 |
+| HTTP | 144 | 7 → 6 | 40.334 → 34.138 | 630.669 / 939.001 → 891.622 / 1,222.967 |
 
-- At `0dd397c`, `cargo fmt --all -- --check` and `cargo clippy --locked --offline --all-targets -j 4 -- -D warnings` passed. `cargo test --locked --offline --lib -j 4` passed 228 tests. `cargo test --locked --offline --test anyseek -j 4` passed six tests and skipped the eight real-service contracts. Successful and missing SDK point reads were exercised. The run did not force an SDK read to wait for the full deadline.
-- The `host`-only `local` target passed the `content_storage` (5), `global_knowledge` (2), and `retrieval_diagnostics` (3) filters. Targeted tests also covered the shared proof count and projection, a duplicate with the wrong vector metadata, and authority changes during content reads.
-- At `0dd397c`, `tools/anyseek_smoke.py` with the standalone pinned server passed all eight real-service Rust contracts and the HTTP/MCP smoke. It verified publication, multilingual point reads, wrong generation, exact citations, history, withdrawal, Run replay, and recovery after restart. A final embedded Search smoke also returned the same ordered hit and a single `point` observation across four fresh snapshot runs. Linux was outside this local run.
-- The private archive smoke passed paired backup and restore in both modes using the Windows extended-path prefix for snapshot copies. In one earlier standalone run the gated key-rotation check returned 200 instead of its expected 403. A fresh repeat on the same host-only build and a repeat on the final default build passed. The baseline standalone check also passed. The intermittent result remains unexplained. Physical backup media and S3 were outside this run.
+All 192 timed searches succeeded with identical ordered hits, scores, bodies, and citations. Each cell has 16 attempts per variant, so nearest-rank p95 and p99 are the observed maximum. Shadow checks compared raw scores, ties, a query with no lexical matches, and the top 100 from each lane. At 144 candidates the complete union contained 130 SDK hits and 125 HTTP hits. Both transports excluded a withdrawn source immediately. The comparison during cleanup crossed cuts 3 and 4 and produced different lexical scores for the same candidates. It agreed again at cut 4 after cleanup. The candidate reduced calls and adapter time. End-to-end p95 showed no benefit, so retain separate scoring. Binary and patch hashes and raw samples are in `.local/issue-202-p2/hybrid/results.json`.
 
-### Paired performance check
+### P2.11 · Ordinary vector ANN
 
-The local driver publishes the same synthetic corpus once per transport, with 8 and 72 authorized candidates in two workspaces and a deterministic loopback model. Each A–B–B–A pass starts from an independent copy of the freshly generated corpus and restarts the host and, for HTTP, the server. It compares ordered hits, scores, and bodies. It measures process startup and first queries with the OS file cache left in place. The measured commits precede the P0.2 deadline follow-up. The build manifest records each binary hash.
+`python -B .local/issue-202-p2/ann/probe.py inline-http --fixture .local/issue-202-p2/ann/repro-http --count 1000 --repetitions 1 --output .local/issue-202-p2/ann/repro-http.json` seeded groups in the same engine process and waited for committed, lexical, and vector progress to reach 19. The fixture contains 1,000 384-dimensional vectors. The wide and narrow scopes authorize 1,000 and 112 records, respectively. Seven sealed components contained 128 vectors and 22 clusters each. Twelve fixed queries ran through `all:true` and probes 1, 4, and 16 in forward and reverse order. Each cell has 24 attempts. All 192 actual HTTP queries succeeded.
 
-The driver records all attempted request outcomes and read/write p50, p95, and p99. A read-after-write measurement follows each successful two-record group write. It records peak working sets, request types, query progress samples, and the host's search timing stages. The adapter duration includes transport and serialization. The engine's reported query duration and the post-query index progress are separate observations. The small sample p99s are exploratory.
+| Scan | Wide p50 / p95 (ms) | Wide mean recall@10 / @100 | Narrow p50 / p95 (ms) | Narrow mean recall@10 / @100 |
+| --- | ---: | ---: | ---: | ---: |
+| `all:true` | 27.422 / 44.380 | 100% / 100% | 25.657 / 33.703 | 100% / 100% |
+| `nprobe:1` | 21.580 / 35.840 | 71.67% / 37.92% | 9.140 / 14.364 | 55.00% / 16.92% |
+| `nprobe:4` | 22.108 / 35.051 | 88.33% / 71.25% | 12.310 / 18.508 | 78.33% / 32.58% |
+| `nprobe:16` | 26.111 / 41.529 | 100% / 95.08% | 27.465 / 31.585 | 97.50% / 81.92% |
 
-| Stage | Transport | 72-candidate read A p50 / p95 / p99 (ms) | B p50 / p95 / p99 (ms) |
-| --- | --- | --- | --- |
-| P0.1 | SDK | 452–536 / 635–637 / 635–637 | 508–531 / 578–613 / 578–613 |
-| P0.1 | HTTP | 521–666 / 845–860 / 845–860 | 474–514 / 655–794 / 655–794 |
-| P0.2 | SDK | 441–449 / 611–648 / 611–648 | 418–433 / 482–712 / 482–712 |
-| P0.2 | HTTP | 399–419 / 557–629 / 557–629 | 454–632 / 767–791 / 767–791 |
-| P0.3 | SDK | 434–490 / 533–615 / 533–615 | 457–517 / 535–686 / 535–686 |
-| P0.3 | HTTP | 527–536 / 622–645 / 622–645 | 485–582 / 677–816 / 677–816 |
-| P0.4 trial | SDK | 1369–1381 / 1482–1490 / 1540–1658 | 1340–1369 / 1439–1477 / 1489–1611 |
-| P0.4 trial | HTTP | 1368–1404 / 1452–1465 / 1573–1600 | 1361–1407 / 1442–1491 / 1537–1575 |
+All modes retained the seeded identical-vector anchors and excluded wrong-generation, foreign-workspace, non-allowlisted, and withdrawn rows. The narrow `nprobe:1` queries returned as few as 13 candidates. Latencies include HTTP and response parsing. Origence's 64-record preflight batches, fusion, and final revalidation were outside this probe. Raw samples, p99, process peak working set, and index progress are in `.local/issue-202-p2/ann/results-inline-http.json`.
 
-The ranges cover the two passes for each variant. P0.2 returns top one. Other stages return top ten. P0.1 and P0.2 each use 12 warm reads per case and pass, P0.3 uses 16, and P0.4 uses 64 with 16 reader clients and one concurrent writer. All 1,968 measured requests succeeded, including startup first reads and the two-record write/read pairs. No client-visible Busy or timeout was observed. Returned chunk order, score, and body matched within each paired comparison. The post-query samples for the 72-candidate collection report committed, lexical, and vector sequence 72.
+Run `python -B .local/issue-202-p2/ann/build_sdk.py`, then use the `inline-sdk` phase with new fixture and output paths to repeat the SDK comparison. The SDK seeded the same logical groups independently and reached cut 19. All 192 SDK queries succeeded, and the ordered IDs and raw scores matched HTTP. Native SDK call p50 / p95 moved from 19.711 / 63.217 to 19.637 / 50.546 ms at `nprobe:16` for the wide scope, and from 18.659 / 32.784 to 15.396 / 40.862 ms for the narrow scope. With response encoding and numeric normalization, wide p95 moved from 75.161 to 68.212 ms and narrow p95 from 51.642 to 58.483 ms. Raw results are in `.local/issue-202-p2/ann/results-inline-sdk.json`.
 
-- P0.1 cut the AnySeek reads per hybrid request from 7 to 5 for eight candidates and from 10 to 6 for 72 in both modes. The scoring requests still run separately.
-- P0.2 replaced one browse with one point read. At 72 candidates, the first query's hydration adapter duration was 2.456–2.659 → 0.636–0.644 ms in the SDK and 4.133–4.140 → 3.036–3.572 ms over HTTP. End-to-end latency was mixed, and the HTTP read tail increased in this sample.
-- P0.3 reduced the combined AnySeek HTTP response bodies from 45,417 to 38,602 bytes in a separate eight-candidate top-ten probe. The integration fixture checked counts and scores. The pinned engine still computes the count. The timed comparison did not show a consistent reduction in end-to-end latency.
-- P0.4 overlapped just summary and body scoring. Keep serial scoring. Read-tail gains varied, and two-record write p99 rose from 509–526 to 534–765 ms in the SDK, and 477–557 to 563–713 ms over HTTP. Write p50/p95/p99 and immediate read-back distributions for each pass are in the raw results. Peak working set for the standalone server was around 58 MiB before and 61 MiB in the trial. Embedded host peaks were 136–139 MiB before and 139–141 MiB in the trial. These are synthetic debug-build measurements.
+The 10,000-record seed encountered index backlog and many bounded Busy retries. The seed had retried Busy 641 times at 4,096 indexed records, and the last observed grouped index components covered 4,608 records. The offline copy returned `503 outcome_unknown` on eight Info waits during cold open and did not reach a queryable state within 240 seconds. A separate explicit checkpoint of the 1,000-record fixture also exceeded the service wait. The measured path queries a caught-up, warm fixture in the same process. There are no 5,000- or 10,000-record samples. Lower probe counts traded away recall, so retain `all:true` for now. Setup observations are in `.local/issue-202-p2/ann/setup-observations.json`.
 
-Run `python .local/issue-202-run-ab.py --output .local/issue-202-recheck` from the parent workspace with the experiment artifacts present. The wire check uses `issue-202-ab.py` with the standalone fixture, P0.2 and P0.3 binaries, and `--candidates 8 --limits 10 --samples 1 --wire`. `.local/issue-202-results/` holds the per-pass JSON Lines, build hashes, and the isolated concurrency experiment diff. Revert the dependent commits in reverse order to roll back a stage. Revert both P0.2 commits together when removing point reads.
+### P2.12 · Event time and explicit one-hop entity recall
 
-### Deferred replacements
+`python -B .local/issue-202-p2/time/event_time.py` exercised time-only retrieval with synthetic incidents. All 31 standalone HTTP status assertions matched expectations, with 23 successful responses and eight expected rejections. The query used explicit event time and checked a half-open UTC millisecond window, ordering at equal times, missing timestamps, source version and generation filters, and tenant isolation. Group CAS moved one event out of the window, withdrew another, and added a new event. The expected results were visible before refresh at cut 8, up from cut 5. Refresh and restart preserved the same hits. A regular full checkpoint made the projection unavailable, with `event_time_unavailable` until an administrator rebuilt it at the same cut and restored the same hits. Raw statuses and the engine hash are in `.local/issue-202-p2/time/event-time-http.json`.
 
-| Item | Finding and disposition |
-| --- | --- |
-| P1.5 Batch evidence | Keep deduplication, 64-ID batches, exact counts, and conflict checks. The pinned SDK and HTTP API provide individual GETs but no exact-ID batch read. No batch bottleneck was established. |
-| P1.6 Private sessions | Needs a protocol returning members and group version at the same read point. Keep the version–read–version check and per-turn page verification. |
-| P1.7 Retry and withdrawal | The exact original group replacement can replay its receipt. HTTP operation lookup covers ordinary writes, and a later version read proves neither the original CAS nor its contents. Keep the current group comparison and CAS replacement. A version-bound member digest or CAS member deletion needs its own protocol. |
-| P1.8 Typed SDK | Defer until conversion is profiled. Current conversion enforces the 2 MiB request and 8 MiB response bounds and normalizes floating-point JSON across transports for durable Run evidence. |
-| P1.9 Startup | Pinned HTTP collection Info opens a cold collection. Origence checks committed collections on startup and readiness. Embedded AnySeek already opens active collections with its Catalog. A catalog-only check needs equivalent missing/incompatible-data evidence before it can replace current checks. |
-| P2.10 Native Hybrid | Defer to a ranking and candidate-window experiment. AnySeek fuses a shared filtered stream. Origence combines per-generation and per-branch ranking and rechecks authoritative evidence. |
-| P2.11 Ordinary ANN | Defer until a large-set exact-vector comparison measures full evidence recall and tail latency. Keep `all:true` for current ordinary vector searches. |
-| P2.12 Time and entity | Needs trusted event time, entity and edge projections, and separate single-route acceptance first. The four-lane engine path also requires local storage without archive, one positive analyzed term, and exact vectors. |
-| P2.13 Retention and recovery | Deployment- or workload-specific. TTL enforces a retention policy. Vector patch is a conditional record write. Point-in-time recovery needs aligned Origence and AnySeek authority and separate physical-media evidence. |
+`python -B .local/issue-202-p2/entity/probe.py` used the pinned standalone HTTP engine to query a known incident and an explicit dependency edge. The fixture namespaces Origence's deterministic entity UUIDs and publishes a seed, an edge declaration, and a target record. Queries rejected missing projections and visits beyond the request budget. The engine rejected a tenant-scoped projection build and kept evidence isolated between tenants and workspace collections. Six groups of checks passed, including direction, relation type, evidence versions, explicit refresh, withdrawal, and restart. Changing the target from Payments to Ledger advanced the cut and all three evidence versions from 1 to 2. Withdrawal advanced the cut to 3 and stayed empty after restart. Raw responses and the engine hash are in `.local/issue-202-p2/entity/results.json`.
 
-At this engine pin, group replacement, group receipts, and write-then-query improvements apply to the existing group path. Native get is now called by eligible singleton hydration. Record-count-limit removal and query-candidate admission are already in the baseline. HTTP response handoff and idle collection reclamation belong to the standalone runtime. Raw append-only publication, native Hybrid filtering, and ordinary-write receipts do not replace Origence group writes or establish their capacity. Local no-archive and archived/S3 recovery remain distinct. The #201 verification below records the previously exercised paired backup/restore path.
+These probes check engine behavior on local, unarchived collections. Origence integration needs trusted event timestamps and source versions, workspace authorization, and final withdrawal checks for the seed, declaration, and target evidence. The existing substring search and explicit entity entry point serve different query shapes. Four-lane fusion was outside the single-lane checks.
+
+Both drivers also accept `--sdk-binary`. The pinned SDK reopened the same fixture after the HTTP process stopped. The time probe matched the full JSON values at cut 8 and rebuilt the projection removed by the full checkpoint. The entity probe matched path results after the update at cut 2 and after withdrawal and restart at cut 3. Combined results are in `.local/issue-202-p2/time/event-time-http-sdk.json` and `.local/issue-202-p2/entity/results-http-sdk.json`.
+
+### P2.13 · Deployment prerequisites
+
+The review used the pinned engine contracts. TTL needs a policy for which records may expire and how long Run references and backups must remain available. Background reclamation has no fixed deadline, and a clock rollback across a restart can make an unreclaimed record visible again. Vector backfill requires acceptance of lexical visibility before vector availability and verification of the body-version condition, group publication, and withdrawal. Point-in-time recovery needs stated data-loss and downtime targets and a witness binding the SQLite and Blob backup to each AnySeek collection's business cut. A restore drill needs a fresh output path and independent media. This pass reviewed prerequisites. Deployment and restore experiments were outside the run. [Paired archive recovery](OPERATIONS.en.md#private-archive-and-paired-recovery)
+
+The Hybrid scratch checkout passed `cargo +1.98.0 fmt --all -- --check` and `cargo +1.98.0 clippy --locked --offline --all-targets -j 4 -- -D warnings`. The eight baseline standalone contracts passed with `python tools/anyseek_smoke.py --anyseek-binary target/issue-202-engine/debug/anyseek_server.exe --run target/issue-202/debug/deps/anyseek-eb149db7ddd1e3ad.exe --ignored --test-threads=1`. Timings are Windows debug-build results on synthetic workloads.
 
 ## 2026-12-02 · New AnySeek integration
 

@@ -2,7 +2,7 @@
 
 **English** · [简体中文](STATUS.md)
 
-Updated 2026-12-02. The local implementation is based on main `0067230`. Origence is the unified data foundation for AI agents, covering memory, knowledge, Skills, and Trace. See the [product roadmap](ROADMAP.en.md) and [architecture plan](design/agent-data-foundation.en.md) for first-release goals.
+Updated 2026-12-03. The local implementation is based on main `34beaf0`. Origence is the unified data foundation for AI agents, covering memory, knowledge, Skills, and Trace. See the [product roadmap](ROADMAP.en.md) and [architecture plan](design/agent-data-foundation.en.md) for first-release goals.
 
 AML evaluation-protocol HTTP endpoints and startup switches have been removed. Message batches remain available via the [common Rust library APIs](API.en.md#message-batch-rust-library-apis).
 
@@ -36,7 +36,11 @@ Embedded and standalone modes use the same pinned AnySeek revision. Collection a
 
 Search shares candidate preflight across summary and body scoring. Vector scoring reuses the identity proof when the request shares the same scoped candidates, generation, and provenance. Exact single-chunk reads can use the verified record ID. Validation and outstanding experiments are tracked under [#202](https://github.com/TheLudlows/Origence/issues/202) and [VALIDATION](VALIDATION.en.md#anyseek-issue-202).
 
-The P1 local comparison covers evidence hydration, atomic group reads, compact group protocols, SDK conversion, and repeat readiness. Atomic batch reads reduced engine calls, and repeat HTTP readiness was faster. Integration remains subject to the group protocol and workload-specific verification. [P1 comparison](VALIDATION.en.md#anyseek-202-p1-gains) · [Group protocol design](design/current-implementation.en.md#anyseek-p1-group-protocol)
+Startup validation and each readiness probe request Info once per required AnySeek collection. A missing or incompatible collection still blocks startup or readiness. Info still opens a cold collection in the pinned engine. [P1.9 verification](VALIDATION.en.md#anyseek-readiness-p19)
+
+Private-turn readback reads the group version, body and projection at one AnySeek cut. Origence still verifies provenance, digest, authorization and final authority. Paging keeps directory order and reads one turn at a time. [P1.6 verification](VALIDATION.en.md#anyseek-private-turn-group-read)
+
+Early P1 experiments measured evidence hydration, group reads, compact group protocols, SDK conversion, and repeat readiness. Compact proof of current group contents and partial withdrawal remain under evaluation. [P1 comparison](VALIDATION.en.md#anyseek-202-p1-gains) · [Group protocol design](design/current-implementation.en.md#anyseek-p1-group-protocol)
 
 ## Global knowledge content
 
@@ -109,6 +113,8 @@ This implementation is based on main `44e06df`. It checks analysis configuration
 Local changes based on `01d4f82` distinguish preparation success, server-observed preparation failure, and client reports. Real Chromium verified Run → pinned v1 → source withdrawal, clicking an old reference again, and denial for another key. See [VALIDATION](VALIDATION.en.md) for the scope of that local check.
 
 ## Next steps
+
+In the P2 local experiments, native Hybrid saved one engine scoring call. End-to-end p95 did not improve on the measured workload. ANN lost recall on the 1,000-vector fixture, so full-cluster scanning remains in use. Event-time and explicit one-hop entity retrieval passed HTTP and SDK engine checks. Application integration needs trusted projections and final authority checks. [P2 results](VALIDATION.en.md#anyseek-202-p2)
 
 Freeze clients, models, and task materials under [#91](https://github.com/TheLudlows/Origence/issues/91). Verify archives, Skill reuse, and traceability from Run through context or Skill to result, then obtain independent sign-off.
 

@@ -69,7 +69,7 @@ Host 和 origin 内。后端监听地址只向受信反向代理开放。原生�
 
 ## AnySeek 全文与向量
 
-内嵌 SDK 和独立服务 CI 均固定为 AnySeek `032faa359cd557122e4f80d40697c5942bad8012`。首次部署使用新的 Origence 数据目录；远端模式还需新的 AnySeek 存储根。本版本不提供旧数据升级或迁移。
+嵌入式 SDK 和独立服务 CI 均固定为 AnySeek `6f2107797277a645767d66983f239763be0a0c19`，由该版本提供私有会话组读接口。首次部署使用新的 Origence 数据目录。远端模式还需新的 AnySeek 存储根。本版本不提供旧数据升级或迁移。
 
 全文、摘要、向量和一跳图候选只走 AnySeek，SQLite 仍决定版本、授权、来源和可见性。已发布正文与摘要文本由同一 AnySeek collection 持久保存。Claude Code/Codex
 只需要 Origence key，见[客户端接入](CLIENTS.md)。

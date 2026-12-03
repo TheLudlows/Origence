@@ -98,17 +98,25 @@ class Proxy(Peer):
         private = "/pr_" in self.path
         # Fault modes are armed for one request on the isolated peer.
         replace = self.path.endswith("/group/replace") and body
+        group_read = self.path.endswith("/group/read") and body
         put = replace and body["records"]
         action = peer.action
+        traced = getattr(peer, "traced_group", None)
+        if private and traced:
+            if group_read and traced in body["group_ids"]:
+                peer.archive_reads.append("group_read")
+            if f"/group?group_id={traced}" in self.path:
+                peer.archive_reads.append("group_version")
+            if self.path.endswith("/query") and body and any(
+                traced in selector.get("String", {}).get("filter", []) for selector in body.get("filter", [])
+            ):
+                peer.archive_reads.append("browse_members")
         if private and put and action == "before":
             peer.action = None
             self.reply(503, {})
             return
         if private and action == "block_read":
             self.reply(503, {})
-            return
-        if private and action == "missing_group" and "/group?group_id=" in self.path:
-            self.reply(404, {})
             return
         headers = {name: value for name in ("apikey", "X-AnySeek-Tenant", "X-AnySeek-Request-Id")
                    if (value := self.headers.get(name)) is not None}
@@ -119,19 +127,24 @@ class Proxy(Peer):
             peer.action = "block_read"
             self.reply(503, {})
             return
-        if private and status == 200 and self.path.endswith("/query") and "body" in body.get("fields", []):
+        if private and status == 200 and group_read and "body" in body.get("fields", []):
             if action == "hold_read":
                 peer.action = None
                 peer.entered.set()
                 assert peer.release.wait(20)
-            if action == "missing":
-                value["hits"] = [hit for hit in value["hits"] if hit["record"]["document"]["kind"] != "search"]
-                value["count_total"] = len(value["hits"])
-            if action == "corrupt":
-                for hit in value["hits"]:
-                    doc = hit["record"]["document"]
-                    if doc["kind"] == "body":
-                        doc["body"]["answer"] = "Corrupted isolated fixture"
+            if action == "wrong_cut":
+                value["visible_seq"] = 0
+            for group in value["groups"]:
+                if action == "missing_group":
+                    group["group_version"], group["records"] = None, []
+                if action == "missing":
+                    group["records"] = [row for row in group["records"] if row["document"]["kind"] != "search"]
+                if action == "wrong_group":
+                    group["group_id"] = "wrong-isolated-group"
+                if action == "corrupt":
+                    for row in group["records"]:
+                        if row["document"]["kind"] == "body":
+                            row["document"]["body"]["answer"] = "Corrupted isolated fixture"
         self.reply(status, value, upstream_headers)
 
 
@@ -317,6 +330,13 @@ def run_contract(binary, root, model, anyseek):
             expect(request(host.base, route + "/" + concurrent_turn["turn_id"], token=token), 200)
 
             if anyseek:
+                proxy.archive_reads = []
+                proxy.traced_group = "t" + hashlib.sha256(f"{session}:{turn['turn_id']}".encode()).hexdigest()
+                try:
+                    assert host.request(route + "/" + turn["turn_id"])["answer"] == ANSWER
+                    assert proxy.archive_reads == ["group_read"], proxy.archive_reads
+                finally:
+                    proxy.traced_group = None
                 # The directory hit and Run proof still exist. Losing the
                 # native group is an integrity error on all read paths.
                 proxy.action = "missing_group"
@@ -364,7 +384,7 @@ def run_contract(binary, root, model, anyseek):
                                       (uuid.UUID(delayed["turn_id"]).bytes,)).fetchone() is None
                 expect(request(host.base, route, "POST", token, delayed, "unwritten"), 200)
 
-                for action in ["missing", "corrupt"]:
+                for action in ["missing", "wrong_group", "wrong_cut", "corrupt"]:
                     proxy.action = action
                     expect(request(host.base, route + "/" + turn["turn_id"], token=token), 503)
                 proxy.action = "after"
