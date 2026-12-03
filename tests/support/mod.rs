@@ -3,7 +3,7 @@
 #![allow(dead_code)] // Shared by two integration executables with different fixture needs.
 use axum::{
     Json, Router,
-    extract::{Path as RoutePath, Query, State},
+    extract::{Path as RoutePath, State},
     http::StatusCode,
     response::IntoResponse,
     routing::{get, post},
@@ -122,7 +122,6 @@ impl AnySeekFixture {
             .route("/api/v1/index", get(list).post(create))
             .route("/api/v1/index/{id}", get(info))
             .route("/api/v1/index/{id}/doc/{record_id}", get(point_read))
-            .route("/api/v1/index/{id}/group", get(group))
             .route("/api/v1/index/{id}/group/read", post(read_groups))
             .route("/api/v1/index/{id}/group/replace", post(replace))
             .route("/api/v1/index/{id}/query", post(query))
@@ -441,31 +440,6 @@ async fn point_read(
         _ => failure(StatusCode::NOT_FOUND),
     }
 }
-async fn group(
-    State(f): State<Arc<AnySeekFixture>>,
-    RoutePath(collection): RoutePath<String>,
-    axum::extract::Extension(Namespace(tenant)): axum::extract::Extension<Namespace>,
-    Query(q): Query<HashMap<String, String>>,
-) -> (StatusCode, Json<Value>) {
-    let data = f.data.lock().unwrap();
-    if data.unavailable {
-        return failure(StatusCode::NOT_FOUND);
-    }
-    if !data
-        .collections
-        .contains(&(tenant.clone(), collection.clone()))
-    {
-        return failure(StatusCode::NOT_FOUND);
-    }
-    let id = q.get("group_id").unwrap();
-    match data.groups.get(&format!("{tenant}/{collection}/{id}")) {
-        Some(v) => (
-            StatusCode::OK,
-            Json(json!({"group_id":id,"group_version":v})),
-        ),
-        None => failure(StatusCode::NOT_FOUND),
-    }
-}
 async fn read_groups(
     State(f): State<Arc<AnySeekFixture>>,
     RoutePath(collection): RoutePath<String>,
@@ -480,6 +454,12 @@ async fn read_groups(
     {
         return failure(StatusCode::NOT_FOUND);
     }
+    let private = collection.starts_with("pr_");
+    let visible_seq = if private {
+        data.private_seq
+    } else {
+        data.posts as u64
+    };
     let groups = q["group_ids"]
         .as_array()
         .unwrap()
@@ -487,20 +467,34 @@ async fn read_groups(
         .map(|group| {
             let group = group.as_str().unwrap();
             let version = data.groups.get(&format!("{tenant}/{collection}/{group}"));
-            let records = data
-                .private_records
-                .iter()
-                .filter(|((t, c, _), row)| {
-                    t == &tenant && c == &collection && row["document"]["archive"] == group
-                })
-                .map(|(_, row)| row.clone())
-                .collect::<Vec<_>>();
+            let records: Vec<_> = if private {
+                data.private_records
+                    .iter()
+                    .filter(|((t, c, _), row)| {
+                        t == &tenant && c == &collection && row["document"]["archive"] == group
+                    })
+                    .map(|(_, row)| row.clone())
+                    .collect()
+            } else {
+                data.records
+                    .values()
+                    .filter(|row| {
+                        let doc = &row["document"];
+                        doc["tenant"] == tenant
+                            && doc["publication"] == group
+                            && doc["workspace"].as_str().is_some_and(|workspace| {
+                                format!("ws_{}", workspace.replace('-', "")) == collection
+                            })
+                    })
+                    .cloned()
+                    .collect()
+            };
             json!({"group_id":group,"group_version":version,"records":records})
         })
         .collect::<Vec<_>>();
     (
         StatusCode::OK,
-        Json(json!({"visible_seq":data.private_seq,"evaluation_time_ms":0,"groups":groups})),
+        Json(json!({"visible_seq":visible_seq,"evaluation_time_ms":0,"groups":groups})),
     )
 }
 

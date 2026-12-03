@@ -103,7 +103,7 @@ One atomic AnySeek group commits a new private turn's body, directory data, and 
 <a id="anyseek-p1-group-protocol"></a>
 #### AnySeek group protocol requirements for P1
 
-The pinned SDK and HTTP API expose group replacement, version lookup, and group reads at one cut. Origence uses group reads for individual private turns. Normal publication recovery still compares the complete group with the saved plan.
+The pinned SDK and HTTP API expose group replacement, version lookup, and group reads at one cut. Origence uses group reads for individual private turns and paging. Regular publication recovery and cleanup also read the group version and complete membership at one cut. Recovery compares the members with the saved plan. Cleanup verifies that the previously discovered records still belong to the group and uses the read version as the CAS for atomically replacing the group with its retained members.
 
 - **Read the version and members together.** The SDK and HTTP operation return the group version and members from one cut. They distinguish an absent group, an empty group with a version witness, and an unavailable collection. AnySeek checks the collection generation, publication barrier, and expiry before handoff. Origence checks the canonical and search members, sequence, digest, and directory or search hit, then verifies authorization, archive scope, and source proof in SQLite.
 - **Batch page reads.** The protocol returns a result per requested ID in request order with group and byte limits. Paging must preserve its cursor and withdrawal rules and surface missing groups and errors. The directory and group reads select their own cuts. Multiple batches can have different cuts.

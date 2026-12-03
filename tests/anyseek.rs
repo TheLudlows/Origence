@@ -223,9 +223,18 @@ async fn real_anyseek_scoped_and_search_replay_cleanup_and_source_validation() {
         .unwrap();
 }
 
+#[derive(Default)]
+struct PublicationTraffic {
+    paths: Vec<String>,
+    epochs: Vec<Option<u64>>,
+    first_publication: Option<serde_json::Value>,
+    advance_before_cleanup: bool,
+    last_replacement_status: Option<reqwest::StatusCode>,
+}
+
 async fn lost_write_proxy() -> (
     String,
-    std::sync::Arc<std::sync::Mutex<Vec<Option<u64>>>>,
+    std::sync::Arc<std::sync::Mutex<PublicationTraffic>>,
     tokio::task::JoinHandle<()>,
 ) {
     use axum::{
@@ -241,36 +250,68 @@ async fn lost_write_proxy() -> (
     };
     let backend = std::env::var("OC_ANYSEEK_URL").unwrap();
     let lost = Arc::new(AtomicBool::new(true));
-    let epochs = Arc::new(Mutex::new(Vec::new()));
-    let captured = epochs.clone();
+    let traffic = Arc::new(Mutex::new(PublicationTraffic::default()));
+    let captured = traffic.clone();
     let proxy = Router::new().fallback(any(move |request: Request| {
         let backend = backend.clone();
         let lost = lost.clone();
-        let epochs = captured.clone();
+        let traffic = captured.clone();
         async move {
             let method = request.method().clone();
             let path = request.uri().to_string();
-            let headers = request.headers().clone();
+            let mut headers = request.headers().clone();
+            headers.remove(reqwest::header::CONTENT_LENGTH);
             let body = to_bytes(request.into_body(), 2 * 1024 * 1024)
                 .await
                 .unwrap();
-            if path.ends_with("/group/replace") {
-                let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
-                let epoch = request["operation_id"]["epoch"].as_u64().unwrap();
-                let removes_group = request["records"].as_array().unwrap().is_empty();
-                epochs
-                    .lock()
+            let competing_write = {
+                let mut traffic = traffic.lock().unwrap();
+                traffic.paths.push(path.clone());
+                if path.ends_with("/group/replace") {
+                    let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                    let epoch = request["operation_id"]["epoch"].as_u64().unwrap();
+                    let removes_group = request["records"].as_array().unwrap().is_empty();
+                    traffic.epochs.push((!removes_group).then_some(epoch));
+                    if removes_group && std::mem::take(&mut traffic.advance_before_cleanup) {
+                        let mut other = traffic.first_publication.clone().unwrap();
+                        other["expected_group_version"] = request["expected_group_version"].clone();
+                        other["operation_id"]["nonce"] =
+                            serde_json::json!(Uuid::new_v4().to_string());
+                        Some(other)
+                    } else {
+                        if !removes_group && traffic.first_publication.is_none() {
+                            traffic.first_publication = Some(request);
+                        }
+                        None
+                    }
+                } else {
+                    None
+                }
+            };
+            let client = reqwest::Client::new();
+            let upstream = format!("{backend}{path}");
+            if let Some(write) = competing_write {
+                client
+                    .post(&upstream)
+                    .headers(headers.clone())
+                    .json(&write)
+                    .send()
+                    .await
                     .unwrap()
-                    .push((!removes_group).then_some(epoch));
+                    .error_for_status()
+                    .unwrap();
             }
-            let response = reqwest::Client::new()
-                .request(method, format!("{backend}{path}"))
+            let response = client
+                .request(method, upstream)
                 .headers(headers)
                 .body(body)
                 .send()
                 .await
                 .unwrap();
             let status = response.status();
+            if path.ends_with("/group/replace") {
+                traffic.lock().unwrap().last_replacement_status = Some(status);
+            }
             let response_headers = response.headers().clone();
             let body = response.bytes().await.unwrap();
             if path.ends_with("/group/replace")
@@ -297,13 +338,13 @@ async fn lost_write_proxy() -> (
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, proxy).await.unwrap() });
-    (base, epochs, server)
+    (base, traffic, server)
 }
 
 #[tokio::test]
 #[ignore = "requires real AnySeek; verifies a committed write with a lost HTTP response"]
 async fn real_anyseek_lost_write_response_is_verified_without_resubmission() {
-    let (base, epochs, server) = lost_write_proxy().await;
+    let (base, traffic, server) = lost_write_proxy().await;
     let store = AnySeekFullTextStore::new(
         AnySeekConfig::new(&base, &std::env::var("OC_ANYSEEK_API_KEY").unwrap()).unwrap(),
     )
@@ -316,17 +357,61 @@ async fn real_anyseek_lost_write_response_is_verified_without_resubmission() {
         .await
         .unwrap_err();
     assert!(!error.to_string().contains("secret backend"));
+    traffic.lock().unwrap().paths.clear();
     store
         .upsert(scope, vec![original.clone()], epoch.saturating_sub(5))
         .await
         .unwrap();
-    assert_eq!(*epochs.lock().unwrap(), vec![Some(epoch)]);
+    {
+        let traffic = traffic.lock().unwrap();
+        assert_eq!(traffic.epochs, vec![Some(epoch)]);
+        assert!(
+            matches!(
+                traffic.paths.as_slice(),
+                [path] if path.ends_with("/group/read")
+            ),
+            "retry should use one group snapshot, got {:?}",
+            traffic.paths
+        );
+    }
     let (q, expected) = query(scope, std::slice::from_ref(&original), "response");
-    assert_eq!(store.search(q, &expected).await.unwrap()[0].id, original.id);
+    {
+        let mut traffic = traffic.lock().unwrap();
+        traffic.paths.clear();
+        traffic.advance_before_cleanup = true;
+    }
+    assert!(
+        store
+            .delete_objects(scope, vec![original.id])
+            .await
+            .is_err()
+    );
+    let paths = {
+        let mut traffic = traffic.lock().unwrap();
+        assert_eq!(
+            traffic.last_replacement_status,
+            Some(reqwest::StatusCode::CONFLICT)
+        );
+        std::mem::take(&mut traffic.paths)
+    };
+    assert!(
+        matches!(
+            paths.as_slice(),
+            [browse, read, replace] if browse.ends_with("/query")
+                && read.ends_with("/group/read")
+                && replace.ends_with("/group/replace")
+        ),
+        "cleanup should discover, read a group snapshot, and attempt one CAS, got {paths:?}"
+    );
+    assert_eq!(
+        store.search(q.clone(), &expected).await.unwrap()[0].id,
+        original.id
+    );
     store
         .delete_objects(scope, vec![original.id])
         .await
         .unwrap();
+    assert!(store.search(q, &expected).await.is_err());
     server.abort();
 }
 
@@ -438,7 +523,7 @@ mod service_contract {
     #[tokio::test]
     #[ignore = "requires real AnySeek; verifies pending publication recovery after a lost write response"]
     async fn anyseek_pending_publication_reopens_with_its_saved_epoch() {
-        let (base, epochs, proxy) = lost_write_proxy().await;
+        let (base, traffic, proxy) = lost_write_proxy().await;
         let config =
             || AnySeekConfig::new(&base, &std::env::var("OC_ANYSEEK_API_KEY").unwrap()).unwrap();
         let dir = tempfile::tempdir().unwrap();
@@ -479,9 +564,10 @@ mod service_contract {
                 .is_some_and(|digest| digest.len() == 64)
         );
         assert_eq!(
-            epochs
+            traffic
                 .lock()
                 .unwrap()
+                .epochs
                 .iter()
                 .flatten()
                 .copied()
@@ -527,7 +613,7 @@ mod service_contract {
         // The first write committed, cleanup removed the unpublished group,
         // and the resumed write reused the original operation epoch.
         assert_eq!(
-            *epochs.lock().unwrap(),
+            traffic.lock().unwrap().epochs,
             vec![Some(epoch), None, Some(epoch)]
         );
         service.engine.shutdown().await.unwrap();
