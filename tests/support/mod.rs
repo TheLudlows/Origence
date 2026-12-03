@@ -41,6 +41,7 @@ struct Data {
     private_records: BTreeMap<(String, String, String), Value>,
     private_seq: u64,
     creations: usize,
+    live_requests: usize,
     routes: Vec<(String, String)>,
     lose_next_create: bool,
     stale_graph_anchors: Vec<Value>,
@@ -111,11 +112,18 @@ impl AnySeekFixture {
             data: Arc::new(Mutex::new(Data::default())),
         });
         let app = Router::new()
-            .route("/api/v1/live", get(|| async { Json("fixture-1") }))
+            .route(
+                "/api/v1/live",
+                get(|State(f): State<Arc<AnySeekFixture>>| async move {
+                    f.data.lock().unwrap().live_requests += 1;
+                    Json("fixture-1")
+                }),
+            )
             .route("/api/v1/index", get(list).post(create))
             .route("/api/v1/index/{id}", get(info))
             .route("/api/v1/index/{id}/doc/{record_id}", get(point_read))
             .route("/api/v1/index/{id}/group", get(group))
+            .route("/api/v1/index/{id}/group/read", post(read_groups))
             .route("/api/v1/index/{id}/group/replace", post(replace))
             .route("/api/v1/index/{id}/query", post(query))
             .layer(axum::middleware::from_fn(request_id))
@@ -148,6 +156,9 @@ impl AnySeekFixture {
     }
     pub fn creations(&self) -> usize {
         self.data.lock().unwrap().creations
+    }
+    pub fn live_requests(&self) -> usize {
+        self.data.lock().unwrap().live_requests
     }
     pub fn routes(&self) -> Vec<(String, String)> {
         self.data.lock().unwrap().routes.clone()
@@ -455,6 +466,44 @@ async fn group(
         None => failure(StatusCode::NOT_FOUND),
     }
 }
+async fn read_groups(
+    State(f): State<Arc<AnySeekFixture>>,
+    RoutePath(collection): RoutePath<String>,
+    axum::extract::Extension(Namespace(tenant)): axum::extract::Extension<Namespace>,
+    Json(q): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    let data = f.data.lock().unwrap();
+    if data.unavailable
+        || !data
+            .collections
+            .contains(&(tenant.clone(), collection.clone()))
+    {
+        return failure(StatusCode::NOT_FOUND);
+    }
+    let groups = q["group_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|group| {
+            let group = group.as_str().unwrap();
+            let version = data.groups.get(&format!("{tenant}/{collection}/{group}"));
+            let records = data
+                .private_records
+                .iter()
+                .filter(|((t, c, _), row)| {
+                    t == &tenant && c == &collection && row["document"]["archive"] == group
+                })
+                .map(|(_, row)| row.clone())
+                .collect::<Vec<_>>();
+            json!({"group_id":group,"group_version":version,"records":records})
+        })
+        .collect::<Vec<_>>();
+    (
+        StatusCode::OK,
+        Json(json!({"visible_seq":data.private_seq,"evaluation_time_ms":0,"groups":groups})),
+    )
+}
+
 async fn replace(
     State(f): State<Arc<AnySeekFixture>>,
     RoutePath(collection): RoutePath<String>,

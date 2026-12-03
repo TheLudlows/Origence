@@ -2,7 +2,7 @@
 
 **简体中文** · [English](STATUS.en.md)
 
-更新于 2026-12-02，本地实现基于 main `a493f806`。
+更新于 2026-12-03，本地实现基于 main `34beaf0`。
 Origence 是面向智能体的统一数据底座，涵盖记忆、知识、Skill 和 Trace。首版目标见[产品路线图](ROADMAP.md)与[架构规划](design/agent-data-foundation.md)。
 
 AML 评测协议的 HTTP 入口与启动开关已移除。消息批次通过[通用 Rust 库接口](API.md#消息批次-rust-库接口)继续提供。
@@ -36,6 +36,12 @@ SQLite 仍保存不可变经验候选，以及 Run 精确回放所需的普通�
 嵌入式和独立模式使用同一固定 AnySeek 版本。集合准入校验查询候选限额，不依赖旧版 Record 数量上限。版本和新目录要求见 [部署说明](OPERATIONS.md#anyseek-全文与向量)。
 
 搜索的摘要与正文评分共享候选预检。同请求的候选范围、发布代次和来源完全一致时，向量评分复用身份核验。具备精确发布身份的单分块可按已核验的记录 ID 读取。验收和后续实验见 [#202](https://github.com/TheLudlows/Origence/issues/202) 和 [VALIDATION](VALIDATION.md#anyseek-issue-202)。
+
+启动校验和就绪探测各自对每个必需的 AnySeek 集合只查一次 Info。集合缺失或配置漂移仍会阻止启动或就绪。固定版本的 Info 仍会打开冷集合。[P1.9 验证](VALIDATION.md#anyseek-readiness-p19)
+
+私有会话单轮回读在同一 AnySeek 切点读取组版本、正文和投影。分页按目录顺序分批组读，每批最多 16 轮。多组请求超出引擎预算时拆分，游标按已检查的目录项推进。Origence 继续核对来源、摘要、授权和最后的权威状态。[P1.6 验证](VALIDATION.md#anyseek-private-page-group-read)
+
+P1 早期实验记录了批量证据回读、组读、紧凑组协议、SDK 转换和重复就绪的对照数据。部分撤回和紧凑当前状态证明仍在评估。 [P1 对照结果](VALIDATION.md#anyseek-202-p1-gains) · [组协议设计](design/current-implementation.md#anyseek-p1-group-protocol)
 
 ## 全局知识正文
 
@@ -143,6 +149,8 @@ CI 保留 Node UI 构建、真实 UI 门禁和固定夹具缓存，缓存与检�
 此处记录当时的本地验证。精确范围见 [VALIDATION](VALIDATION.md)。
 
 ## 下一步
+
+P2 本地试验显示，原生 Hybrid 少一次引擎评分调用，当前负载的端到端 p95 未改善。1,000 条向量的 ANN 对照有召回损失，保留全簇扫描。事件时间和显式实体一跳通过了 HTTP 和 SDK 的引擎验证，应用接入需要可信投影及最终权威核对。[P2 实验结果](VALIDATION.md#anyseek-202-p2)
 
 按 [#91](https://github.com/TheLudlows/Origence/issues/91) 冻结客户端、模型和任务材料，验证归档、Skill 复用，以及从 Run 经上下文或 Skill 到结果的追溯，并完成独立签认。
 

@@ -115,8 +115,7 @@ impl Service {
         // publication committed, a missing required surface is a storage failure,
         // never an empty corpus or permission to recreate authoritative data.
         let initialized = async {
-            service.engine.check().await?;
-            service.check_committed_surfaces().await?;
+            service.check_ready_backends().await?;
             if recover_background_work {
                 service.engine.relational().recover_jobs().await?;
                 crate::worker::cleanup(&service).await?;
@@ -131,28 +130,32 @@ impl Service {
         Ok(service)
     }
     pub async fn ready(&self) -> bool {
-        self.worker_running.load(Ordering::Acquire)
-            && self.engine.check().await.is_ok()
-            && self.check_committed_surfaces().await.is_ok()
+        self.worker_running.load(Ordering::Acquire) && self.check_ready_backends().await.is_ok()
+    }
+    async fn check_ready_backends(&self) -> Result<()> {
+        self.engine.relational().check().await?;
+        self.engine.queue().check().await?;
+        let mut required = self.engine.relational().committed_surfaces().await?;
+        if required.has_global_knowledge {
+            required.scopes.push(global_knowledge::GLOBAL_SCOPE);
+        }
+        self.engine
+            .vector()
+            .check_ready_surfaces(&required.scopes, &required.vector_profiles)
+            .await?;
+        self.engine.blobs().check().await?;
+        Ok(())
     }
     pub(crate) async fn check_committed_surfaces(&self) -> Result<()> {
-        for scope in self
-            .engine
-            .relational()
-            .committed_full_text_scopes()
-            .await?
-        {
-            // No authority lease/transaction is held across remote IO.
+        let mut required = self.engine.relational().committed_surfaces().await?;
+        if required.has_global_knowledge {
+            required.scopes.push(global_knowledge::GLOBAL_SCOPE);
+        }
+        // The authority snapshot has been released before any AnySeek I/O.
+        for scope in required.scopes {
             self.engine.vector().check_scope(scope).await?;
         }
-        if self.engine.relational().has_global_knowledge().await? {
-            self.engine
-                .vector()
-                .check_scope(global_knowledge::GLOBAL_SCOPE)
-                .await?;
-        }
-        let profiles = self.engine.relational().committed_vector_profiles().await?;
-        for (profile, dimension) in profiles {
+        for (profile, dimension) in required.vector_profiles {
             self.engine
                 .vector()
                 .check_vector_available(&profile, dimension)

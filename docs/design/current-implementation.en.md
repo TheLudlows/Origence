@@ -102,6 +102,18 @@ One atomic AnySeek group commits a new private turn's body, directory data, and 
 
 The console thread catalog uses the grouping ID, client type, and archive sequence saved in the final archive proof transaction. Reading a thread loads the AnySeek bodies outside the transaction and rechecks archive scope, group membership, sequence, and source proofs before delivery.
 
+<a id="anyseek-p1-group-protocol"></a>
+#### AnySeek group protocol requirements for P1
+
+The pinned SDK and HTTP API expose group replacement, version lookup, and group reads at one cut. Origence uses group reads for individual private turns. Normal publication recovery still compares the complete group with the saved plan.
+
+- **Read the version and members together.** The SDK and HTTP operation return the group version and members from one cut. They distinguish an absent group, an empty group with a version witness, and an unavailable collection. AnySeek checks the collection generation, publication barrier, and expiry before handoff. Origence checks the canonical and search members, sequence, digest, and directory or search hit, then verifies authorization, archive scope, and source proof in SQLite.
+- **Batch page reads.** The protocol returns a result per requested ID in request order with group and byte limits. Paging must preserve its cursor and withdrawal rules and surface missing groups and errors. The directory and group reads select their own cuts. Multiple batches can have different cuts.
+- **Distinguish an original receipt from proof of current contents.** Replaying the original operation ID and complete request can return the original receipt within its retry window. That receipt alone cannot prove the group still contains the publication. Any compact current-state proof must bind collection generation, group ID, version, record count and a versioned canonical digest of all member identities and stored semantics, including text, vectors, graph fields, and any temporal metadata. Origence verifies that proof against the frozen input before publication. Keep the original CAS in any replay path. An expired or missing receipt leaves the outcome unresolved. A later empty group may be rebuilt under its current CAS when the original plan and job are still valid.
+- **Remove a subset atomically.** A deletion operation should bind the operation ID, expected group version, and exact member IDs. Commit removals, the new version, and the receipt together. Preserve retained records and the graph-anchor rule. A retry with the same request returns the original receipt. A stale CAS, a member owned by another group, or an operation ID reused with different parameters must fail before mutation.
+
+Acceptance covers concurrent withdrawal, missing and duplicate members, wrong group or collection generation, lost response and restart, unchanged retry receipts, and stale CAS. Validate both the SDK and HTTP paths on fresh data through the normal archive, source, evidence, publication, and cleanup callers. [P1 validation](../VALIDATION.en.md#anyseek-202-p1)
+
 <a id="storage-configuration"></a>
 ### A2.7 Configuration and failure boundaries
 
