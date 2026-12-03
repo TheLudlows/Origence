@@ -19,6 +19,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    time::Instant,
 };
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
@@ -109,6 +110,7 @@ struct Wire {
     run_requested: AtomicBool,
     unavailable: AtomicBool,
     posts: Mutex<Vec<Submission>>,
+    identity_reads: Mutex<Vec<(&'static str, u16, u128)>>,
 }
 
 async fn archive_wire(State(wire): State<Arc<Wire>>, request: Request, next: Next) -> Response {
@@ -117,6 +119,21 @@ async fn archive_wire(State(wire): State<Arc<Wire>>, request: Request, next: Nex
     }
     if wire.unavailable.load(Ordering::SeqCst) {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({}))).into_response();
+    }
+    let identity_read = match request.uri().path() {
+        "/v1/whoami" => Some("whoami"),
+        "/v1/session" => Some("session"),
+        _ => None,
+    };
+    if let Some(route) = identity_read {
+        let started = Instant::now();
+        let response = next.run(request).await;
+        wire.identity_reads.lock().unwrap().push((
+            route,
+            response.status().as_u16(),
+            started.elapsed().as_millis(),
+        ));
+        return response;
     }
     let archive = request.method() == Method::POST && request.uri().path().ends_with("/turns");
     if !archive {
@@ -148,13 +165,54 @@ struct Plugin<'a> {
 }
 
 impl Plugin<'_> {
+    fn command(&self, event: &Value) -> tokio::process::Command {
+        let mut command = tokio::process::Command::new("node");
+        if std::env::var_os("ORIGENCE_FIXTURE_HOOK_MANIFEST").is_none() {
+            command.args([
+                "--disable-warning=ExperimentalWarning",
+                HOOK_ENTRY,
+                self.client,
+            ]);
+            return command;
+        }
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/plugins/origence");
+        let manifest = match self.client {
+            "codex" => include_str!("../plugins/origence/hooks/codex.json"),
+            "claude-code" => include_str!("../plugins/origence/hooks/claude-code.json"),
+            _ => unreachable!(),
+        };
+        let manifest: Value = serde_json::from_str(manifest).unwrap();
+        let name = event["hook_event_name"].as_str().unwrap();
+        let hook = &manifest["hooks"][name][0]["hooks"][0];
+        let executable = hook["command"].as_str().unwrap();
+        if self.client == "codex" {
+            let (prefix, script) = executable.split_once(" -e \"").unwrap();
+            assert_eq!(prefix, "node --disable-warning=ExperimentalWarning");
+            command.env("PLUGIN_ROOT", root).args([
+                "--disable-warning=ExperimentalWarning",
+                "-e",
+                script.strip_suffix('"').unwrap(),
+            ]);
+        } else {
+            assert_eq!(executable, "node");
+            command.args(
+                hook["args"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|arg| arg.as_str().unwrap().replace("${CLAUDE_PLUGIN_ROOT}", root)),
+            );
+        }
+        command
+    }
+
     async fn invoke(&self, event: Value, enabled: bool) -> Output {
         self.invoke_from(self.project, event, enabled.then_some(self.project))
             .await
     }
 
     async fn invoke_from(&self, cwd: &Path, event: Value, project: Option<&Path>) -> Output {
-        let mut command = tokio::process::Command::new("node");
+        let mut command = self.command(&event);
         command
             .current_dir(cwd)
             .env("OC_API_KEY", self.token)
@@ -163,11 +221,6 @@ impl Plugin<'_> {
             .env("PLUGIN_DATA", &self.data)
             .env("CLAUDE_PLUGIN_DATA", &self.data)
             .env_remove("OC_TURN_SYNC_PROJECT")
-            .args([
-                "--disable-warning=ExperimentalWarning",
-                HOOK_ENTRY,
-                self.client,
-            ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -329,11 +382,14 @@ async fn turn_sync_pairs_both_clients_and_replays_lost_receipts_without_leaking_
         "中文测试 <private>PRIVATE_QUESTION</private> {}",
         owner.token
     );
+    let submitted_started = Instant::now();
     let submitted = codex.invoke(codex.open("turn-1", &question), true).await;
     assert!(
         submitted.stderr.is_empty(),
-        "first enabled Codex UserPromptSubmit: {:?}",
-        stderr_categories(&submitted)
+        "first enabled Codex UserPromptSubmit after {} ms: {:?}; completed identity reads (route, HTTP status, ms): {:?}",
+        submitted_started.elapsed().as_millis(),
+        stderr_categories(&submitted),
+        wire.identity_reads.lock().unwrap(),
     );
     // Stop can arrive before the transcript is written. Pair the documented hook fields.
     let missing = codex.invoke(codex.event("Stop", "turn-1"), true).await;
