@@ -7,6 +7,18 @@
 最新本地检查见首节；后续历史结果只适用于各自注明的提交，不代表本次 CI 状态。
 当前能力和后续工作见 [STATUS](STATUS.md)，本文只登记证据与限制。
 
+<a id="anyseek-publication-group-cut"></a>
+## 2026-12-03 · 普通发布恢复与清理组读（#202 P1.7）
+
+Origence 基线 `f20d1a329c66cc38545a79cb4b3219ea631e5353`，嵌入式与独立服务固定 AnySeek `76ee730a8b8be6cf179b3dbddb6b814ea81fa12f`。普通发布按保存的输入校验完整成员。组版本和这些成员来自同一个 `group/read`。清理保留发现查询，核对发现的记录仍为该组成员，并以快照版本原子替换保留成员。
+
+在 Linux 新建合成库验证。真实 AnySeek HTTP 在首次写入提交后丢掉回执。用旧操作日期重试时只产生一次组读，未再次组写。清理走发现查询、一次组读、一次组替换。代理在组读和替换之间向真实引擎提交竞争写入，随后原清理因 CAS 过期返回 409。已发布记录仍可读，从新切点重试清理成功。服务重开恢复、部分撤回保留向量、正文及图校验和租户隔离也通过。
+
+- `cargo test --locked --offline --no-default-features --features host --test anyseek -j 2` 通过 7 项协议测试。使用 `tools/anyseek_smoke.py --anyseek-binary <anyseek_server> --cargo-tests --binary <host>` 通过 8 项真实引擎契约和 HTTP/MCP 冒烟。
+- 默认构建的 `cargo test --locked --offline --lib -j 2` 通过 228 项，包括嵌入式向量及图组写回归。`tools/anyseek_smoke.py --embedded --binary <origence>` 冒烟和两种模式的 `tools/private_archive_smoke.py` 均通过。格式检查和默认、仅 host、仅 SQLite、无默认特性的全目标严格 Clippy 均通过。
+- `cargo test --locked --offline --test local -j 2` 通过 211 项。最初的 Linux CI 中，两个向量身份回归的夹具直接写入组版本后仍返回可见序号 0。夹具现使用独立的发布水位，覆盖直接写入和 HTTP 提交，保留测试的 HTTP 写入次数断言。两项原失败用例与 8 项生产存储回归均通过。
+- 组读仍返回完整成员。缩减回读字节需要与组版本绑定的完整内容摘要。原生部分撤回需要带组 CAS 的删除协议。未测原生 Windows、真实 S3 或生产负载。
+
 <a id="anyseek-private-page-group-read"></a>
 ## 2026-12-03 · 私有会话分页批读（#202 P1.6）
 

@@ -3,7 +3,7 @@
 #![allow(dead_code)] // Shared by two integration executables with different fixture needs.
 use axum::{
     Json, Router,
-    extract::{Path as RoutePath, Query, State},
+    extract::{Path as RoutePath, State},
     http::StatusCode,
     response::IntoResponse,
     routing::{get, post},
@@ -40,6 +40,8 @@ struct Data {
     private_configs: HashMap<(String, String), Value>,
     private_records: BTreeMap<(String, String, String), Value>,
     private_seq: u64,
+    // Committed cut, including direct fixture seeding. posts counts HTTP attempts.
+    publication_seq: u64,
     creations: usize,
     live_requests: usize,
     routes: Vec<(String, String)>,
@@ -122,7 +124,6 @@ impl AnySeekFixture {
             .route("/api/v1/index", get(list).post(create))
             .route("/api/v1/index/{id}", get(info))
             .route("/api/v1/index/{id}/doc/{record_id}", get(point_read))
-            .route("/api/v1/index/{id}/group", get(group))
             .route("/api/v1/index/{id}/group/read", post(read_groups))
             .route("/api/v1/index/{id}/group/replace", post(replace))
             .route("/api/v1/index/{id}/query", post(query))
@@ -441,31 +442,6 @@ async fn point_read(
         _ => failure(StatusCode::NOT_FOUND),
     }
 }
-async fn group(
-    State(f): State<Arc<AnySeekFixture>>,
-    RoutePath(collection): RoutePath<String>,
-    axum::extract::Extension(Namespace(tenant)): axum::extract::Extension<Namespace>,
-    Query(q): Query<HashMap<String, String>>,
-) -> (StatusCode, Json<Value>) {
-    let data = f.data.lock().unwrap();
-    if data.unavailable {
-        return failure(StatusCode::NOT_FOUND);
-    }
-    if !data
-        .collections
-        .contains(&(tenant.clone(), collection.clone()))
-    {
-        return failure(StatusCode::NOT_FOUND);
-    }
-    let id = q.get("group_id").unwrap();
-    match data.groups.get(&format!("{tenant}/{collection}/{id}")) {
-        Some(v) => (
-            StatusCode::OK,
-            Json(json!({"group_id":id,"group_version":v})),
-        ),
-        None => failure(StatusCode::NOT_FOUND),
-    }
-}
 async fn read_groups(
     State(f): State<Arc<AnySeekFixture>>,
     RoutePath(collection): RoutePath<String>,
@@ -480,6 +456,12 @@ async fn read_groups(
     {
         return failure(StatusCode::NOT_FOUND);
     }
+    let private = collection.starts_with("pr_");
+    let visible_seq = if private {
+        data.private_seq
+    } else {
+        data.publication_seq
+    };
     let groups = q["group_ids"]
         .as_array()
         .unwrap()
@@ -487,20 +469,34 @@ async fn read_groups(
         .map(|group| {
             let group = group.as_str().unwrap();
             let version = data.groups.get(&format!("{tenant}/{collection}/{group}"));
-            let records = data
-                .private_records
-                .iter()
-                .filter(|((t, c, _), row)| {
-                    t == &tenant && c == &collection && row["document"]["archive"] == group
-                })
-                .map(|(_, row)| row.clone())
-                .collect::<Vec<_>>();
+            let records: Vec<_> = if private {
+                data.private_records
+                    .iter()
+                    .filter(|((t, c, _), row)| {
+                        t == &tenant && c == &collection && row["document"]["archive"] == group
+                    })
+                    .map(|(_, row)| row.clone())
+                    .collect()
+            } else {
+                data.records
+                    .values()
+                    .filter(|row| {
+                        let doc = &row["document"];
+                        doc["tenant"] == tenant
+                            && doc["publication"] == group
+                            && doc["workspace"].as_str().is_some_and(|workspace| {
+                                format!("ws_{}", workspace.replace('-', "")) == collection
+                            })
+                    })
+                    .cloned()
+                    .collect()
+            };
             json!({"group_id":group,"group_version":version,"records":records})
         })
         .collect::<Vec<_>>();
     (
         StatusCode::OK,
-        Json(json!({"visible_seq":data.private_seq,"evaluation_time_ms":0,"groups":groups})),
+        Json(json!({"visible_seq":visible_seq,"evaluation_time_ms":0,"groups":groups})),
     )
 }
 
@@ -566,7 +562,8 @@ async fn replace(
     let seq = if private {
         data.private_seq
     } else {
-        data.posts as u64
+        data.publication_seq += 1;
+        data.publication_seq
     };
     let receipt = json!({"atomic":true,"operation_id":q["operation_id"],"receipt":{"group_id":group,"group_version":current+1,"record_count":rows.len(),"seq":seq}});
     data.receipts.insert(operation, receipt.clone());
@@ -760,12 +757,12 @@ async fn query(
     (
         StatusCode::OK,
         Json(
-            json!({"hits":hits,"count_total":count,"visible_seq":if private {data.private_seq} else {data.posts as u64},
+            json!({"hits":hits,"count_total":count,"visible_seq":if private {data.private_seq} else {data.publication_seq},
             "diagnostics":{"format_version":2,"request_id":if data.bad_diagnostics {"PRIVATE BAD REQUEST ID".into()}else{request_id},"engine_version":"fixture-1",
                 "mode":if q.get("query_vector").is_some(){"vector"}else if q["query"].as_str().is_some_and(|s|!s.is_empty()){"lexical"}else{"browse"},
                 "elapsed_us":1,"analysis_fingerprint":analysis_fingerprint(),
                 "embedding_space_sha256":data.info_overrides.get("embedding_space_id").map_or_else(||data.profile.as_deref().map(storage::hash), |v|v.as_str().map(storage::hash)),
-                "index_progress":{"committed_seq":data.posts,"lexical_seq":data.posts,"vector_seq":data.posts,
+                "index_progress":{"committed_seq":data.publication_seq,"lexical_seq":data.publication_seq,"vector_seq":data.publication_seq,
                     "index_failed":false,"recovery_required":false,"sampling":"after_query_not_atomic_with_result"}}}),
         ),
     )
@@ -837,6 +834,7 @@ impl Projection {
                 ))
                 .or_insert(1);
         }
+        data.publication_seq += 1;
         Ok(())
     }
     pub async fn upsert(&self, scope: Scope, entries: Vec<VectorEntry>) -> StorageResult<()> {
@@ -863,6 +861,7 @@ impl Projection {
                 ))
                 .or_insert(1);
         }
+        data.publication_seq += 1;
         Ok(())
     }
     fn rows(

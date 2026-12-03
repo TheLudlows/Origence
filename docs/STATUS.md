@@ -41,7 +41,7 @@ SQLite 仍保存不可变经验候选，以及 Run 精确回放所需的普通�
 
 私有会话单轮回读在同一 AnySeek 切点读取组版本、正文和投影。分页按目录顺序分批组读，每批最多 16 轮。多组请求超出引擎预算时拆分，游标按已检查的目录项推进。Origence 继续核对来源、摘要、授权和最后的权威状态。[P1.6 验证](VALIDATION.md#anyseek-private-page-group-read)
 
-P1 早期实验记录了批量证据回读、组读、紧凑组协议、SDK 转换和重复就绪的对照数据。部分撤回和紧凑当前状态证明仍在评估。 [P1 对照结果](VALIDATION.md#anyseek-202-p1-gains) · [组协议设计](design/current-implementation.md#anyseek-p1-group-protocol)
+普通发布恢复和清理通过一次组读取得版本和成员。清理继续以该版本为 CAS 原子替换整个保留组。紧凑当前状态证明和原生组成员删除仍在评估。[P1.7 验证](VALIDATION.md#anyseek-publication-group-cut) [P1 对照结果](VALIDATION.md#anyseek-202-p1-gains) · [组协议设计](design/current-implementation.md#anyseek-p1-group-protocol)
 
 ## 全局知识正文
 

@@ -105,7 +105,6 @@ pub(super) async fn request(
     let scope = scope.ok_or_else(inconsistent)?;
     let tenant = scope.tenant_id.to_string();
     let collection = collection.ok_or_else(inconsistent)?;
-    let group_version = matches!(request, Request::GroupVersion(_));
     let result = match request {
         Request::Info => engine.collection_info(&tenant, collection).await,
         Request::Create(body) => {
@@ -167,15 +166,6 @@ pub(super) async fn request(
             AnySeekFullTextStore::observe_result(&value, observation)?;
             return Ok((StatusCode::OK, value));
         }
-        Request::GroupVersion(group) => engine
-            .group_version(&tenant, collection, &group)
-            .await
-            .map(|version| {
-                version.map_or(
-                    Value::Null,
-                    |version| json!({"group_id":group,"group_version":version}),
-                )
-            }),
         Request::ReadGroups(body) => {
             let request = decode_request(body).await?;
             let result = match engine.read_groups(&tenant, collection, request).await {
@@ -197,7 +187,6 @@ pub(super) async fn request(
         Request::List | Request::Live => return Err(inconsistent()),
     };
     match result {
-        Ok(Value::Null) if group_version => Ok((StatusCode::NOT_FOUND, Value::Null)),
         Ok(value) => Ok((StatusCode::OK, value)),
         Err(error) => rejected(error, observation),
     }

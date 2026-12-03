@@ -100,11 +100,6 @@ struct ArchiveHits {
     count: usize,
 }
 
-struct ArchiveGroup {
-    version: Option<u64>,
-    records: Vec<Value>,
-}
-
 struct ArchivePageEntry {
     group: String,
     turn: Uuid,
@@ -112,7 +107,7 @@ struct ArchivePageEntry {
     sequence: i64,
 }
 
-impl ArchiveGroup {
+impl GroupSnapshot {
     fn pair(&self, group: &str) -> StorageResult<(&Value, &Value)> {
         let find = |id: &str, kind: &str| {
             self.records
@@ -155,7 +150,7 @@ fn decode_archive_group(
     domain: ArchiveDomain,
     identity: (Uuid, Uuid),
     group: &str,
-    snapshot: &ArchiveGroup,
+    snapshot: &GroupSnapshot,
     seen_in_index: bool,
     admitting: bool,
 ) -> StorageResult<Option<NativeArchiveTurn>> {
@@ -407,7 +402,7 @@ impl AnySeekFullTextStore {
         &self,
         domain: ArchiveDomain,
         group: &str,
-    ) -> StorageResult<ArchiveGroup> {
+    ) -> StorageResult<GroupSnapshot> {
         self.read_archive_groups(domain, &[group])
             .await?
             .and_then(|mut snapshots| snapshots.pop())
@@ -418,8 +413,8 @@ impl AnySeekFullTextStore {
         &self,
         domain: ArchiveDomain,
         groups: &[&str],
-    ) -> StorageResult<Option<Vec<ArchiveGroup>>> {
-        let (status, mut value) = self
+    ) -> StorageResult<Option<Vec<GroupSnapshot>>> {
+        let (status, value) = self
             .archive_request(
                 domain,
                 &native_collection(domain),
@@ -440,35 +435,9 @@ impl AnySeekFullTextStore {
         if !status.is_success() {
             return Err(unavailable());
         }
-        let seq = value["visible_seq"].as_u64().ok_or_else(invalid_archive)?;
-        let snapshots = value["groups"]
-            .as_array_mut()
-            .filter(|snapshots| snapshots.len() == groups.len())
-            .ok_or_else(invalid_archive)?;
-        snapshots
-            .iter_mut()
-            .zip(groups)
-            .map(|(snapshot, &group)| {
-                if snapshot["group_id"] != group {
-                    return Err(invalid_archive());
-                }
-                let Value::Array(records) = snapshot["records"].take() else {
-                    return Err(invalid_archive());
-                };
-                let version = match snapshot.get("group_version") {
-                    Some(Value::Null) if records.is_empty() => None,
-                    Some(version) => Some(
-                        version
-                            .as_u64()
-                            .filter(|v| (1..=seq).contains(v))
-                            .ok_or_else(invalid_archive)?,
-                    ),
-                    None => return Err(invalid_archive()),
-                };
-                Ok(ArchiveGroup { version, records })
-            })
-            .collect::<StorageResult<Vec<_>>>()
+        decode_group_snapshots(value, groups)
             .map(Some)
+            .ok_or_else(invalid_archive)
     }
 
     async fn require_native_collection(&self, domain: ArchiveDomain) -> StorageResult<()> {

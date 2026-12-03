@@ -173,8 +173,6 @@ enum Request {
     Create(Value),
     Query(Value),
     Get(String),
-    GroupVersion(String),
-    #[cfg(feature = "host")]
     ReadGroups(Value),
     ReplaceGroup(Value),
 }
@@ -194,12 +192,6 @@ impl Request {
             Self::Create(body) => (Method::POST, root.into(), Some(body)),
             Self::Query(body) => (Method::POST, format!("{}/query", collection()?), Some(body)),
             Self::Get(id) => (Method::GET, format!("{}/doc/{id}", collection()?), None),
-            Self::GroupVersion(group) => (
-                Method::GET,
-                format!("{}/group?group_id={group}", collection()?),
-                None,
-            ),
-            #[cfg(feature = "host")]
             Self::ReadGroups(body) => (
                 Method::POST,
                 format!("{}/group/read", collection()?),
@@ -212,6 +204,36 @@ impl Request {
             ),
         })
     }
+}
+
+struct GroupSnapshot {
+    version: Option<u64>,
+    records: Vec<Value>,
+}
+
+fn decode_group_snapshots(mut response: Value, groups: &[&str]) -> Option<Vec<GroupSnapshot>> {
+    let seq = response["visible_seq"].as_u64()?;
+    let snapshots = response["groups"].as_array_mut()?;
+    if snapshots.len() != groups.len() {
+        return None;
+    }
+    snapshots
+        .iter_mut()
+        .zip(groups)
+        .map(|(snapshot, &group)| {
+            if snapshot["group_id"] != group {
+                return None;
+            }
+            let Value::Array(records) = snapshot["records"].take() else {
+                return None;
+            };
+            let version = match snapshot.get("group_version")? {
+                Value::Null if records.is_empty() => None,
+                value => Some(value.as_u64().filter(|v| (1..=seq).contains(v))?),
+            };
+            Some(GroupSnapshot { version, records })
+        })
+        .collect()
 }
 
 /// Immutable lexical/vector publications stored in AnySeek.
@@ -1031,8 +1053,7 @@ impl AnySeekFullTextStore {
         Ok(result)
     }
 
-    async fn group_version(&self, scope: Scope, group: &str) -> StorageResult<Option<u64>> {
-        // Group IDs are generated lowercase hex, never caller-provided paths.
+    async fn publication_group(&self, scope: Scope, group: &str) -> StorageResult<GroupSnapshot> {
         if group.len() != 65
             || !group.starts_with('p')
             || !group[1..].bytes().all(|c| c.is_ascii_hexdigit())
@@ -1040,43 +1061,28 @@ impl AnySeekFullTextStore {
             return Err(inconsistent());
         }
         let (status, result) = self
-            .request(scope, Request::GroupVersion(group.to_owned()))
+            .request(scope, Request::ReadGroups(json!({"group_ids":[group]})))
             .await?;
-        if status == StatusCode::NOT_FOUND {
-            return Ok(None);
-        }
-        if !status.is_success() || result["group_id"] != group {
+        if !status.is_success() {
             return Err(unavailable());
         }
-        result["group_version"]
-            .as_u64()
-            .filter(|v| *v > 0)
-            .map(Some)
-            .ok_or_else(unavailable)
-    }
-
-    async fn group_records(&self, scope: Scope, group: &str) -> StorageResult<Vec<Value>> {
-        let mut filters = scope_filters(scope);
-        filters.push(filter("publication", [group.into()]));
-        let result = self.browse(scope, filters, MAX_GROUP + 1, 0, &[]).await?;
-        if result["count_total"].as_u64().unwrap() > MAX_GROUP as u64 {
+        let mut snapshot = decode_group_snapshots(result, &[group])
+            .and_then(|mut snapshots| snapshots.pop())
+            .ok_or_else(inconsistent)?;
+        let rows = &mut snapshot.records;
+        if rows.len() > MAX_GROUP {
             return Err(inconsistent());
         }
-        let hits = result["hits"].as_array().unwrap();
-        if result["count_total"].as_u64() != Some(hits.len() as u64) {
-            return Err(unavailable());
-        }
-        let mut rows = Vec::new();
         let mut seen = HashSet::new();
-        for hit in hits {
-            let (id, doc) = decode_record(&hit["record"], scope)?;
+        for row in rows.iter_mut() {
+            let (id, doc) = decode_record(row, scope)?;
             if doc.publication != group
                 || (doc.kind == "chunk" && doc.terms.is_none())
                 || !seen.insert(id.clone())
             {
                 return Err(inconsistent());
             }
-            rows.push(json!({"record_id":id,"document":doc}));
+            *row = json!({"record_id":id,"document":doc});
         }
         let anchors: Vec<_> = rows
             .iter()
@@ -1097,7 +1103,7 @@ impl AnySeekFullTextStore {
             }
         }
         rows.sort_by(|a, b| a["record_id"].as_str().cmp(&b["record_id"].as_str()));
-        Ok(rows)
+        Ok(snapshot)
     }
 
     /// Publish one immutable <=64-chunk group using the saved operation epoch.
@@ -1227,21 +1233,14 @@ impl AnySeekFullTextStore {
         // A matching group settles a lost response without a new write. Startup
         // cleanup may have cleared an uncommitted projection; its active job
         // can rebuild the empty group under a new CAS and the saved epoch.
-        let expected_version = if let Some(version) = self.group_version(scope, &group).await? {
-            let current = self.group_records(scope, &group).await?;
-            if self.group_version(scope, &group).await? != Some(version) {
-                return Err(unavailable());
-            }
-            if current == records {
-                return Ok(());
-            }
-            if !current.is_empty() {
-                return Err(inconsistent());
-            }
-            version
-        } else {
-            0
-        };
+        let current = self.publication_group(scope, &group).await?;
+        if current.records == records {
+            return Ok(());
+        }
+        if !current.records.is_empty() {
+            return Err(inconsistent());
+        }
+        let expected_version = current.version.unwrap_or(0);
         let next_version = expected_version.checked_add(1).ok_or_else(inconsistent)?;
         let nonce = format!("origence:{}", hash(format!("{expected_version}:{digest}")));
         let request = json!({"operation_id":{"epoch":epoch,"nonce":nonce},"group_id":group,"expected_group_version":expected_version,"records":records});
@@ -1463,7 +1462,7 @@ impl AnySeekFullTextStore {
             return Ok(());
         }
         let wanted: Vec<_> = ids.iter().copied().collect();
-        let mut groups = HashSet::new();
+        let mut groups = HashMap::<String, HashSet<String>>::new();
         let fields = metadata_fields(true);
         for batch in wanted.chunks(MAX_GROUP) {
             let mut filters = scope_filters(scope);
@@ -1480,11 +1479,11 @@ impl AnySeekFullTextStore {
                 }
                 let hits = result["hits"].as_array().unwrap();
                 for hit in hits {
-                    let (_, doc) = decode_record(&hit["record"], scope)?;
+                    let (record_id, doc) = decode_record(&hit["record"], scope)?;
                     if doc.kind != "chunk" || !ids.contains(&doc.chunk_id) {
                         return Err(inconsistent());
                     }
-                    groups.insert(doc.publication);
+                    groups.entry(doc.publication).or_default().insert(record_id);
                 }
                 offset += hits.len();
                 if offset as u64 >= count {
@@ -1495,14 +1494,19 @@ impl AnySeekFullTextStore {
                 }
             }
         }
-        for group in groups {
-            let version = self
-                .group_version(scope, &group)
-                .await?
-                .ok_or_else(inconsistent)?;
+        for (group, mut selected) in groups {
+            let snapshot = self.publication_group(scope, &group).await?;
+            let version = snapshot.version.ok_or_else(inconsistent)?;
             let next_version = version.checked_add(1).ok_or_else(inconsistent)?;
-            let rows = self.group_records(scope, &group).await?;
-            if self.group_version(scope, &group).await? != Some(version) {
+            let rows = snapshot.records;
+            for row in &rows {
+                if let Some(id) = row["record_id"].as_str() {
+                    selected.remove(id);
+                }
+            }
+            // Discovery uses a separate cut. Recheck its selected members before
+            // reporting cleanup success or writing under this group's CAS.
+            if !selected.is_empty() {
                 return Err(unavailable());
             }
             let retained: Vec<_> = rows

@@ -4,6 +4,18 @@
 
 The latest local verification was 2026-12-03. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
 
+<a id="anyseek-publication-group-cut"></a>
+## 2026-12-03 · Group reads for regular publication recovery and cleanup (#202 P1.7)
+
+Origence baseline `f20d1a329c66cc38545a79cb4b3219ea631e5353`. The embedded SDK and standalone service pin AnySeek `76ee730a8b8be6cf179b3dbddb6b814ea81fa12f`. Regular publication verifies the complete membership against the saved input. The group version and members come from one `group/read`. Cleanup still discovers candidates in a query, verifies that they belong to the group, and atomically replaces the group with its retained members under the snapshot version.
+
+Linux verification used fresh synthetic data. The real AnySeek HTTP service committed the first write before the proxy dropped its receipt. Retrying with an old operation epoch issued one group read and made no replacement request. Cleanup issued a discovery query, one group read, and one group replacement. The proxy committed a competing write after the group read and before replacement. The stale CAS returned 409. The published record remained readable, and cleanup retried successfully from the new cut. Service reopen recovery, vector retention after partial withdrawal, body and graph validation, and tenant isolation also passed.
+
+- `cargo test --locked --offline --no-default-features --features host --test anyseek -j 2` passed seven protocol tests. `tools/anyseek_smoke.py --anyseek-binary <anyseek_server> --cargo-tests --binary <host>` passed eight real-engine contracts and the HTTP/MCP smoke.
+- The default build passed all 228 tests in `cargo test --locked --offline --lib -j 2`, including the embedded vector and graph group regression. It passed `tools/anyseek_smoke.py --embedded --binary <origence>`, and `tools/private_archive_smoke.py` passed in both modes. Formatting and strict all-target Clippy passed with default, host-only, SQLite-only, and no default features.
+- `cargo test --locked --offline --test local -j 2` passed all 211 tests. In the first Linux CI run, the two vector identity regressions used a fixture that seeded a group version but still reported a visible sequence of zero. The fixture now tracks the publication cut for both direct seeding and HTTP commits while preserving the HTTP write-attempt assertions. Both previously failing tests and eight production storage regressions passed.
+- Group reads still return complete members. Reducing readback bytes requires a complete content digest tied to the group version. Native partial withdrawal requires a group CAS deletion protocol. Native Windows, real S3, and production load were outside this run.
+
 <a id="anyseek-private-page-group-read"></a>
 ## 2026-12-03 · Batched private-session paging (#202 P1.6)
 
