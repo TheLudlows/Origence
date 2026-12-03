@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.md)
 
-Origence is the unified data foundation for AI agents, covering memory, knowledge, Skills, and Trace. AnySeek provides full-text, vector, and one-hop graph retrieval. SQLite holds authoritative metadata and durable records. Blob storage preserves original files.
+Origence is the unified data foundation for AI agents, covering memory, knowledge, and Skills. AnySeek provides full-text, vector, and one-hop graph retrieval. SQLite holds authoritative metadata and durable records. Blob storage preserves original files.
 
 The first release targets pilot use by internal engineering and business teams on enterprise intranets, initially with Claude Code and Codex.
 
@@ -32,7 +32,7 @@ The target architecture describes the product to be delivered. Implementation st
 | [Improve / Learning](contracts/learning.md) | Learning from explicit feedback, applicability conditions, and the complete support chain |
 | [EvidenceBundle](contracts/evidence-bundle.md) | Retrieval lanes, budgets, conflicts, and citations |
 | [Skill](contracts/skills.md) | Private candidates, selected review packages, approval, publication, and distribution |
-| [Trace / Run](contracts/runs.md) | Private traces, context preparation records, client reports, and collection gaps |
+| [Retired Run API](contracts/runs.md) | Private traces, context preparation records, client reports, and collection gaps |
 | [External Run verification](contracts/run-verification.md) | External assessment records for precise Run prefixes and their withdrawal |
 | [Storage invariants](contracts/storage.en.md) | Identity reservations, publication ledger, original evidence, and same-version recovery |
 | [Message batches](API.en.md#message-batch-rust-library-apis) | Common library interfaces, idempotency, and batch publication state |

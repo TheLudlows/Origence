@@ -25,7 +25,7 @@ After starting the API, create a workspace from the deployment console. Use the 
 
 Sign in with the `deployment-admin.key` created in the data directory on first startup. A local console installed with `origence-deploy install` also accepts its managed administrator account. The deployment administrator can create workspaces, manage credentials, and inspect archives and Runs.
 
-Choose a workspace and a page from the sidebar. When there is a single workspace, sign-in opens its Sessions page. The sidebar shows the workspace name and provides access to Run Overview, Traces, Memory, Knowledge, Skill Review, and API Key.
+Choose a workspace and a page from the sidebar. When there is a single workspace, sign-in opens its Sessions page. The sidebar shows the workspace name and provides access to Sessions, Memory, Knowledge, Skill Review, and API Key.
 To create a workspace, select **+ 新建** next to the workspace list heading. Global Knowledge Review is in the upper-right toolbar.
 
 ### Global knowledge
@@ -51,7 +51,7 @@ In PowerShell, pipe `Read-Host -MaskInput` into the same `set-password` command.
 
 Use the [Origence key management API](../docs/API.en.md#endpoints) to issue a separate key with the appropriate role for each account and workspace grant. Inject each key into the console server environment, for example as `ORIGENCE_ALICE_ENGINEERING_KEY`. The account database stores scrypt password hashes and workspace grants. Run `set-password` again to change a password, `grant` to update a grant, `revoke USERNAME WORKSPACE_ID` to remove a grant, or `remove-account USERNAME` to remove an account and all its grants. If the console is running, restart it to load account changes or rotated keys.
 
-After sign-in, the sidebar lists every workspace the account can access and highlights the current one. Select a workspace to switch to it. The list includes direct account grants and child workspaces accessible through a granted root. The upstream checks each key's workspace and role and denies revoked keys. Agents continue to use their own API tokens. Private sessions and Run writes require the owning logical key. To preserve access to an account holder's existing private records, grant their own original logical key.
+After sign-in, the sidebar lists every workspace the account can access and highlights the current one. Select a workspace to switch to it. The list includes direct account grants and child workspaces accessible through a granted root. The upstream checks each key's workspace and role and denies revoked keys. Agents continue to use their own API tokens. Private sessions require the owning logical key. To preserve access to an account holder's existing private records, grant their own original logical key.
 
 An eight-hour in-memory console session survives page reloads. The browser receives a random HttpOnly, SameSite=Strict cookie. HTTPS also enables Secure. The tab stores only the selected workspace ID in sessionStorage. Sign-out, expiry, or Node restart requires login again.
 
@@ -76,8 +76,8 @@ administrator rights in that key's additional workspaces.
 
 ## Pages
 
-- **Overview** shows service readiness and Run creation counts and trends. Admins can read the selected workspace's Run list, reported outcomes, counts, and full recorded traces. Other roles see their own Runs.
-- **Tracing** displays each Run's private Trace, including event order, reporters, preparation receipts, precise references, PDF page locators, and external verification records. The preparation event can show query embedding input tokens reported by the model service. Without a report it shows unknown. It does not represent the full Agent turn's usage or cost.
+- **Workspace overview** shows the workspace ID and service readiness.
+
 - **Memory** searches loaded entries by title, text, subject or property. Type filters select standalone evidence or entries with an explicit identity. Loading another page keeps the filters. Standalone evidence with a default title displays its own text. Administrators can open the original archived question and answer from the source tab. Workspace key access also supports exact catalog filters, retrieval, explicit and semantic writes, text extraction, and fixed-version comparison.
 - **Knowledge** supports Text/Markdown/PDF uploads, asynchronous publication, updates, job lookup, retry and cancellation, and authorized restore or withdrawal.
 - **Context workbench** displays new query previews, source details, budgets, and omission counts. Budgets are always in UTF-8 bytes.
@@ -95,7 +95,7 @@ src/client/assets.ts       记忆/知识目录与详情
 src/client/asset-editor.ts 写入与提取表单，保持重试幂等身份
 src/client/jobs.ts         有界任务轮询与操作
 src/client/context.ts      上下文预览
-src/client/runs.ts         运行与准备证据
+src/client/skill-draft.ts  固定知识版本上的 Skill 候选
 src/client/source.ts       来源定位与固定版本差异
 ```
 

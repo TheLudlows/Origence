@@ -1,3 +1,4 @@
+import { assetSkillDrafting } from "./skill-draft.js";
 import { memoryCatalog, memoryTitle } from "./memory-catalog.js";
 import { questionAnswer } from "./sessions.js";
 import { api } from "./api.js";
@@ -547,6 +548,11 @@ export async function assetDetail(
     el("p", "mono muted", `SHA256 ${asset.content_hash}`),
     history,
   );
+  if (!workspaceName && asset.kind === "knowledge" && /^[0-9a-f]{64}$/.test(asset.content_hash)) {
+    root.append(assetSkillDrafting({
+      kind: "asset", asset_id: asset.asset_id, version: asset.version, content_sha256: asset.content_hash,
+    }, ctx));
+  }
   if (asset.kind === "memory") root.append(reading, metadata);
   else root.append(metadata, reading);
   if (!evidence)

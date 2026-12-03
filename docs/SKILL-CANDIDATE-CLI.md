@@ -8,19 +8,11 @@ publish as a side effect of drafting. The host must already be running. Use the
 owner's `OC_API_KEY` and `OC_SERVER_URL`. Keep selection files and owner-only candidate output private.
 The normal `origence` CLI remains the default binary.
 
-## Draft from a Run in the console
+## Draft from an exact knowledge version
 
-Sign in with the Run owner's workspace key and open the Run in the trace view.
-Select the endpoint event and choose **选取依据并起草** (Select evidence and draft).
-The editor stays bound to that exact prefix while you inspect other timeline events.
+Open a readable knowledge version (including a published experience) with the workspace key and select **从此版本起草 Skill**. Enter the method and redacted basis, confirm disclosure, then save and submit. The deployment administrator reviews the packet; publication remains a separate action.
 
-Enter the method and the redacted evidence you want to share. Confirm disclosure
-of both before saving. Keep the candidate ID to reopen it from the **Skill 候选**
-section of the same Run. Saving changes creates a revision and invalidates older
-approvals. Enter the target Skill ID and version, then submit the saved revision.
-The administrator signs in with an account, selects the workspace, and opens
-**Skill 审核** (Skill review). After inspecting the disclosed basis and package files,
-the administrator can approve or reject the review. Publication is a separate action.
+Existing Run sources retain their original validation. Prefer exact content versions for new candidates.
 
 ## Select and edit with the CLI
 
@@ -29,26 +21,22 @@ Build with `cargo build --bin origence-skill`; use `target/debug/origence-skill`
 not real task data or credentials. Choose exactly one fixed source:
 
 ```sh
-origence-skill run-source RUN_UUID 3
-# Or an already published Improve → Learning result at a specific version:
 origence-skill asset-source LEARNING_ASSET_UUID 1
 ```
 
-Copy that JSON object into `source` in a private `selection.json`. Run sequences
-are immutable prefix endpoints, not “latest” or an implicit entire Run. The
+Copy that JSON object into `source` in a private `selection.json`. The
 `asset-source` command also accepts authorized exact knowledge or memory versions.
 It returns the address and hash. Source prose and private Learning support stay
 outside the candidate. Existing source visibility and Learning-support checks apply.
-This CLI does not run Improve or extract a private turn; select an existing Run
-prefix or published Learning instead.
+This CLI does not run Improve or extract a private turn. Select an already published version.
 
 ```json
 {
   "source": {
-    "kind": "run",
-    "run_id": "11111111-1111-4111-8111-111111111111",
-    "through_sequence": 3,
-    "digest": "REPLACE_WITH_EXACT_PREFIX_DIGEST"
+    "kind": "asset",
+    "asset_id": "11111111-1111-4111-8111-111111111111",
+    "version": 1,
+    "content_sha256": "REPLACE_WITH_EXACT_CONTENT_SHA256"
   },
   "name": "verify-result",
   "description": "Independently verify a result before reuse",

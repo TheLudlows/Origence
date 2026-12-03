@@ -148,26 +148,6 @@ approval_mode = "approve"
 
 Have Codex search published material and read the body using the hit's `asset_id` and `version`. In `codex exec --json`, verify both `mcp_tool_call` completion statuses and the version cited in the answer. If the search completion is `failed` with an approval error, check whether the session loaded the tool configuration above.
 
-## Record a private Trace
-
-Connect to the HTTP host using `--server-url` to create and read private Runs for tasks. Creating, preparing, and reporting require a Workspace Key.
-
-1. Use `context_run_create` with a stable `run_id` and a redacted task summary.
-2. Use `context_run_prepare` to prepare context. The server writes exact references and a preparation receipt to the Run.
-3. Use `context_run_report` to explicitly report observed Skill loads, tools, results, and collection gaps. Preserve the original `event_id` and request on retry.
-4. Use `context_run_get` to page through Run traces for the current logical key.
-
-Server receipts record context preparation. Client reports retain their reporter, and uncollected activity remains unknown. External verification uses an HTTP API for a precise Run prefix. See the [Run contract](contracts/runs.md) and [external verification contract](contracts/run-verification.md).
-
-Claude Code and Codex use the same MCP API. Use this checklist when investigating a task across the two clients.
-
-| Action to check | Where to check | What the record proves |
-| --- | --- | --- |
-| Explicit archive and readback | `context_turn_archive` and `context_turn_get` calls on both clients plus server-stored question and answer by turn ID | The specified question and answer were stored, and another client with the same logical key can read them. |
-| Create a Run and prepare context | `context_run_create` and `context_run_prepare` receipts and `context_run_get` events | Run ownership and what the server prepared or why it failed. |
-| Use context, load a Skill, and produce a task result | Client observations and reporter, event, and coverage in `context_run_report` | Which actions the client reported. Steps without records remain unknown. |
-| Verify the business result | Verification records and supporting evidence linked to a pinned Run prefix | Who transcribed what conclusion and whether it has independent sign-off. |
-
 ### Rerun dual-client archive acceptance
 
 Install Claude Code and Codex CLIs with configured model access. Prepare the current Origence and a pinned AnySeek executable. Run the command below from the repository root, replacing the four uppercase placeholders with their paths or model names.

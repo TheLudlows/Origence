@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Window } from "happy-dom";
 
-test("five-page DOM flows preserve API contracts, retry identity, version links and logout", async (t) => {
+test("workspace DOM flows preserve API contracts, retry identity, version links and logout", async (t) => {
   const window = new Window({ url: "http://localhost:3000" });
   const original = new Map();
   for (const key of [
@@ -45,28 +45,10 @@ test("five-page DOM flows preserve API contracts, retry identity, version links 
   const ids = {
     asset: "11111111-1111-4111-8111-111111111111",
     evidence: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
-    run: "22222222-2222-4222-8222-222222222222",
     source: "33333333-3333-4333-8333-333333333333",
     job: "44444444-4444-4444-8444-444444444444",
-    coverageRun: "55555555-5555-4555-8555-555555555555",
-    managedRun: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
     reportedAsset: "66666666-6666-4666-8666-666666666666",
-    reportedChunk: "77777777-7777-4777-8777-777777777777",
-    reportedRef: "88888888-8888-4888-8888-888888888888",
-    otherRun: "99999999-9999-4999-8999-999999999999",
-    legacyRun: "99999999-9999-4999-8999-999999999998",
-    otherKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
   };
-  const reportedReference = {
-    kind: "chunk", id: ids.reportedChunk, chunk_id: ids.reportedChunk,
-    asset_id: ids.reportedAsset, asset_version: 1,
-  };
-  const reportedReads = [];
-  let reportedAssetDenied = false;
-  let verificationDenied = false;
-  let coveragePageDenied = false;
-  let holdTrace = false, releaseTrace;
-  const coverageCursors = [];
   const asset = {
     asset_id: ids.asset,
     title: "<img src=x>",
@@ -92,14 +74,12 @@ test("five-page DOM flows preserve API contracts, retry identity, version links 
     semantic_status: "conflict",
   };
   let captureRequest;
+  let savedSkill;
   let evidenceVersion;
   const writes = [],
     keys = [];
   const searches = new Map();
   const catalogQueries = [];
-  let overviewUnavailable = false;
-  let overviewEmpty = false;
-  let agentState = "active";
   let signedIn = false;
   let jobRetries = 0;
   let failMemory = true,
@@ -137,39 +117,6 @@ test("five-page DOM flows preserve API contracts, retry identity, version links 
     assert.equal(options.headers.get("X-Origence-Session"), "fixture-session-binding");
     if (path.pathname === "/api/health/ready")
       return response({ status: "ready" });
-    if (path.pathname === "/api/admin/agents") {
-      if (agentState === "unavailable") return response({ error: { message: "连接列表不可读取" } }, 503);
-      return response({ workspace_id: ids.asset, window_seconds: 300, capacity_reached: false,
-        items: agentState === "active" ? [{ role: "workspace", observation: {
-          credential_id: ids.otherKey, client_kinds: ["codex", "claude_code"],
-          last_seen_at_ms: 1000, active_requests: 2,
-        } }] : [] });
-    }
-    if (path.pathname === "/api/v1/runs/overview") {
-      if (overviewUnavailable)
-        return response({ error: { message: "overview unavailable" } }, 503);
-      const window = path.searchParams.get("window");
-      assert.ok(window === "24h" || window === "7d");
-      const size = window === "24h" ? 24 : 7;
-      const width = window === "24h" ? 3_600_000 : 86_400_000;
-      const created = overviewEmpty ? 0 : window === "24h" ? 31 : 34;
-      return response({
-        scope: "workspace",
-        start_ms: 0,
-        end_ms: size * width,
-        created_runs: created,
-        metering: window === "24h" ? {
-          duration_p95_ms: 1500, duration_runs: 2,
-          agent_tokens: "0", token_runs: 1,
-          costs: [{ basis: "estimated", currency: "USD", micros: "12345", runs: 1 }],
-        } : { duration_p95_ms: null, duration_runs: 0, agent_tokens: null, token_runs: 0, costs: [] },
-        series: Array.from({ length: size }, (_, index) => ({
-          start_ms: index * width,
-          end_ms: (index + 1) * width,
-          created_runs: index === 0 ? created : 0,
-        })),
-      });
-    }
     if (path.pathname === "/api/v1/assets") {
       catalogQueries.push(path.searchParams);
       if (path.searchParams.get("memory_filter")?.includes("staging"))
@@ -179,159 +126,6 @@ test("five-page DOM flows preserve API contracts, retry identity, version links 
         next_after: null,
       });
     }
-    if (path.pathname === `/api/v1/runs/${ids.otherRun}`)
-      return response({
-        run: { run_id: ids.otherRun, summary: "Other Key execution" },
-        is_owner: false,
-        events: [{
-          sequence: 1, evidence_origin: "reported", recorded_at_ms: 1000,
-          report: { reporter: "client", event: { kind: "result_reported", outcome: "failure", summary: "Other Key recorded result" } },
-          references: [],
-        }],
-        next_after: null,
-      });
-    if (path.pathname === "/api/v1/runs")
-      return response({
-        scope: "workspace",
-        items: [
-          { run_id: ids.run, owner_key_id: ids.source, is_owner: true, summary: "fixture task", created_at_ms: 1000, status: "unknown" },
-          { run_id: ids.otherRun, owner_key_id: ids.otherKey, is_owner: false, can_read_trace: true, summary: null, created_at_ms: 1100, status: "reported_failure" },
-          { run_id: ids.legacyRun, owner_key_id: ids.run, is_owner: false, summary: null, created_at_ms: 1200, status: "unknown" },
-        ],
-        next_after: null,
-      });
-    if (path.pathname === `/api/v1/runs/${ids.run}/verifications` && verificationDenied)
-      return response({ error: { message: "source unavailable" } }, 404);
-    if (path.pathname === `/api/v1/runs/${ids.run}/verifications`)
-      return response({ items: [{
-        assessment: { verification_id: ids.source, through_sequence: 2, prefix_digest: "d".repeat(64),
-          verifier_label: "<img src=x> external tester", assessed_at_ms: 1000, conclusion: "failed",
-          basis_summary: "synthetic missing output", basis_sequences: [1, 2], reported_skill_version: null },
-        recorder_principal_id: ids.run, recorded_at_ms: 2000,
-        withdrawal: { reason: "superseded evidence", recorded_at_ms: 3000 },
-      }, {
-        assessment: { verification_id: ids.run, through_sequence: 2, prefix_digest: "d".repeat(64),
-          external_ref: "review:case-17" },
-        recorder_principal_id: ids.run, recorded_at_ms: 2000, withdrawal: null,
-      }], next_after: null });
-    if (path.pathname === `/api/v1/runs/${ids.coverageRun}/verifications`)
-      return response({ items: [], next_after: null });
-    if (path.pathname === `/api/v1/runs/${ids.managedRun}/verifications`)
-      return response({ items: [], next_after: null });
-    if (path.pathname === `/api/v1/runs/${ids.managedRun}`) {
-      return response({
-        run: { run_id: ids.managedRun, summary: "managed fixture" },
-        events: [
-          { kind: "codex_command_reported", status: "failed", exit_code: 0 },
-          { kind: "claude_interrupt_reported", observation: { stage: "receipt", status: "prompt_still_queued" } },
-          { kind: "claude_interrupt_reported", observation: { stage: "result", status: "unknown" } },
-          { kind: "claude_interrupt_reported", observation: { stage: "result", status: "interrupted" } },
-        ].map((event, index) => ({
-          sequence: index + 1,
-          evidence_origin: "reported",
-          recorded_at_ms: 1000,
-          report: { reporter: "client", event },
-          references: [],
-        })),
-        next_after: null,
-      });
-    }
-    if (path.pathname === `/api/v1/runs/${ids.coverageRun}`) {
-      const after = path.searchParams.get("after");
-      coverageCursors.push(after);
-      if (after === "1" && coveragePageDenied)
-        return response({ error: { message: "synthetic trace denied" } }, 403);
-      const claims = after === "0"
-        ? [[1, "codex_hook", "not_collected", "client"]]
-        : [[2, "codex_hook", "reported", "test"], [3, "<img src=x>", "partial", "client"], [4, "other", "unknown", "user"]];
-      return response({
-        run: { run_id: ids.coverageRun, summary: "synthetic coverage Run" },
-        events: claims.map(([sequence, component, status, reporter]) => ({
-          sequence,
-          recorded_at_ms: 1000 + sequence,
-          evidence_origin: "reported",
-          report: { reporter, event: { kind: "coverage", component, status, summary: "synthetic declaration" } },
-          references: [],
-        })),
-        next_after: after === "0" ? 1 : null,
-      });
-    }
-    if (path.pathname === `/api/v1/runs/${ids.run}`) {
-      const embeddingUsage = (tokens) => ({
-        context_query_embedding: {
-          model_config_sha256: "a".repeat(64),
-          provider_reported_prompt_tokens: tokens,
-        },
-      });
-      const trace = response({
-        run: { run_id: ids.run, summary: "fixture task" },
-        events: [
-          {
-            sequence: 1,
-            recorded_at_ms: 1000,
-            evidence_origin: "server_prepared",
-            report: {
-              kind: "context_prepared",
-              reporter: "server",
-              retrieval: embeddingUsage(0),
-              citations: [
-                {
-                  type: "asset_chunk",
-                  asset_id: ids.asset,
-                  asset_version: 1,
-                  source_event_id: ids.source,
-                  locator: {},
-                },
-              ],
-            },
-            references: [],
-          },
-          ...[
-            ["server_observed", "server", "context_preparation_failed", "not_prepared", embeddingUsage(null)],
-            ["reported", "client", "result_reported", undefined, embeddingUsage(42)],
-            ["future_origin", "client", "future_event", undefined],
-            ["server_prepared", "server", "context_prepared", undefined, {requests: [], omitted_requests: 0}],
-            ["reported", "client", "context_prepared", undefined, embeddingUsage(42)],
-          ].map(([evidence_origin, reporter, kind, delivery_status, retrieval], index) => ({
-            sequence: index + 2,
-            recorded_at_ms: 1001 + index,
-            evidence_origin,
-            report: { reporter, kind, delivery_status, retrieval },
-            references: [],
-          })),
-          {
-            sequence: 7,
-            recorded_at_ms: 1006,
-            evidence_origin: "reported",
-            report: {
-              reporter: "client",
-              event: { kind: "context_reported", references: [reportedReference] },
-            },
-            references: [{
-              evidence_ref_id: ids.reportedRef,
-              reference: reportedReference,
-              source_event_id: ids.source, source_version: 1, version_source_event_id: ids.source,
-              locator: { parser: "source-ranges-v1", byte_start: 0, byte_end: 6 },
-            }],
-          },
-          {
-            sequence: 8,
-            recorded_at_ms: 1007,
-            evidence_origin: "reported",
-            report: {
-              reporter: "client",
-              event: { kind: "context_reported", references: [reportedReference] },
-            },
-            references: [],
-          },
-        ],
-        next_after: null,
-      });
-      if (!holdTrace) return trace;
-      const pending = Promise.withResolvers();
-      releaseTrace = () => pending.resolve(trace);
-      return pending.promise;
-    }
     if (path.pathname === `/api/v1/assets/${ids.asset}`) return response(asset);
     if (path.pathname === `/api/v1/assets/${ids.evidence}`) {
       evidenceVersion = path.searchParams.get("version");
@@ -339,15 +133,16 @@ test("five-page DOM flows preserve API contracts, retry identity, version links 
     }
     if (path.pathname === `/api/v1/assets/${ids.reportedAsset}`) {
       const version = path.searchParams.get("version");
-      reportedReads.push(version);
-      if (reportedAssetDenied && version === "1")
-        return response({ error: { message: "fixture historical source withdrawn" } }, 404);
       return response({
         ...asset, asset_id: ids.reportedAsset, kind: "knowledge", identity: null,
         version: version === "1" ? 1 : 2,
         title: version === "1" ? "历史手册" : "当前手册",
         content: version === "1" ? "仅 v1 原文" : "仅 v2 原文",
       });
+    }
+    if (path.pathname.startsWith("/api/v1/skill-candidates/") && options.method === "PUT") {
+      savedSkill = body;
+      return response({ candidate_id: path.pathname.split("/").at(-1), revision: 1 });
     }
     if (path.pathname === "/api/v1/memories/identified") {
       writes.push(body);
@@ -370,10 +165,6 @@ test("five-page DOM flows preserve API contracts, retry identity, version links 
     }
     if (path.pathname === `/api/v1/events/${ids.source}`)
       return response({ content: "source text is not verified PDF page text", file_id: ids.source });
-    if (path.pathname === `/api/v1/assets/${ids.asset}/runs`) {
-      assert.equal(path.searchParams.get("version"), "1");
-      return response({items:[{run_id:ids.run,created_at_ms:1}],next_after:null,scope:"current_logical_key",coverage:"recorded_references"});
-    }
     if (path.pathname === "/api/v1/files") {
       assert.equal(
         options.headers.get("Content-Type"),
@@ -721,6 +512,24 @@ test("five-page DOM flows preserve API contracts, retry identity, version links 
     } finally {
       target.root.remove();
     }
+  });
+  await t.test("Skill drafting uses the displayed historical knowledge version without a Run", async () => {
+    location.hash = `#asset/${ids.reportedAsset}?version=1`;
+    await wait(() => document.querySelector("h1")?.textContent === "历史手册");
+    click("从此版本起草 Skill");
+    await wait(() => [...document.querySelectorAll("button")].some(b => b.textContent === "保存候选"));
+    control("Skill 名称").value = "verify-release";
+    control("描述").value = "Check release";
+    control("方法步骤").value = "Check the exact version.";
+    control("选定依据（审阅者可见）").value = "Public policy";
+    document.querySelector('input[type="checkbox"]').checked = true;
+    click("保存候选");
+    await wait(() => savedSkill);
+    assert.deepEqual(savedSkill.candidate.source, {
+      kind: "asset", asset_id: ids.reportedAsset, version: 1, content_sha256: "a".repeat(64),
+    });
+    assert.equal(savedSkill.candidate.disclosure_confirmed, true);
+    assert.equal(savedSkill.expected_revision, 0);
   });
   await t.test(
     "an invalid account session clears private UI and returns to login",

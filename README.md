@@ -4,14 +4,14 @@
 
 **The unified data foundation for AI agents.**
 
-Origence manages memory, knowledge, Skills, and traces. It provides HTTP and MCP interfaces and a management UI. The first pilot targets internal engineering and business teams using Claude Code and Codex.
+Origence manages memory, knowledge, and Skills. It provides HTTP and MCP interfaces and a management UI. The first pilot targets internal engineering and business teams using Claude Code and Codex.
 
 ## Core data
 
 - **Memory** records scoped facts, preferences, and decisions with version and source references.
 - **Knowledge** manages documents and their published versions, with source references and withdrawal.
 - **Skills** package reusable methods through private candidates, exact human approval, immutable publication, and authorized package downloads.
-- **Trace** stores private Run records, including server-side context preparation, reported Skill loads, tools and results, external assessment records, and collection gaps.
+- **Sessions** archive private questions and answers and can supply source material for memory extraction.
 
 Authorized workspace members can reuse published memory, knowledge, and Skills.
 
@@ -42,7 +42,7 @@ command or use `origence serve` on a cloud host. [Cloud configuration](docs/OPER
 ## Management UI
 
 The lightweight [Node.js management UI](ui/README.en.md) calls Origence's HTTP API
-for memory, knowledge, context previews and private Run evidence. Requires Node.js 24.
+for memory, knowledge, context previews and private sessions. Requires Node.js 24.
 
 ```sh
 cd ui
@@ -71,10 +71,10 @@ Enable `sqlite` for the standalone authority adapter. Empty read sets skip metad
 
 [Product goals and roadmap](docs/ROADMAP.en.md) · [Documentation index](docs/README.en.md) · [API and library interfaces](docs/API.en.md) · [Operations](docs/OPERATIONS.en.md) · [Project status](docs/STATUS.en.md)
 
-Session records, Run traces, and unpublished candidates belong to a logical API key.
+Session records and unpublished candidates belong to a logical API key.
 Published memory, knowledge, and Skills belong to a workspace and are available to authorized members. See the [architecture](docs/design/agent-data-foundation.en.md).
 
-The selected-experience CLI binds a drafted Skill method to one exact source, such as a Run prefix or a published Learning version. Real-client pilot acceptance remains open. See the [CLI guide](docs/SKILL-CANDIDATE-CLI.md), [client setup](docs/CLIENTS.en.md), and [pilot acceptance issue](https://github.com/TheLudlows/Origence/issues/91).
+The selected-experience CLI binds a drafted Skill method to one exact source, such as a published knowledge or Learning version. Real-client pilot acceptance remains open. See the [CLI guide](docs/SKILL-CANDIDATE-CLI.md), [client setup](docs/CLIENTS.en.md), and [pilot acceptance issue](https://github.com/TheLudlows/Origence/issues/91).
 
 Evaluation entry points: [retrieval](evals/retrieval/README.md) and [Agent comparison](evals/agent/README.md).
 

@@ -3,7 +3,7 @@
 **简体中文** · [English](STATUS.en.md)
 
 更新于 2026-12-03，本地实现基于 main `34beaf0`。
-Origence 是面向智能体的统一数据底座，涵盖记忆、知识、Skill 和 Trace。首版目标见[产品路线图](ROADMAP.md)与[架构规划](design/agent-data-foundation.md)。
+Origence 是面向智能体的统一数据底座，涵盖记忆、知识和 Skill。首版目标见[产品路线图](ROADMAP.md)与[架构规划](design/agent-data-foundation.md)。
 
 AML 评测协议的 HTTP 入口与启动开关已移除。消息批次通过[通用 Rust 库接口](API.md#消息批次-rust-库接口)继续提供。
 
@@ -13,15 +13,15 @@ Claude Code 与 Codex 已通过同 Key 会话互读和独立 Run 验收。双向
 | --- | --- | --- |
 | 记忆 | 显式写入与版本化更正、身份条件与精确筛选、受控提取、来源引用与撤回。已有单值的不同提取结果另存为证据，显式确认可更新已发布值。见[记忆契约](contracts/memory.md)。[长期记忆](contracts/memory-consolidation.md)统一接收事实和经验来源并一起召回。 | P0 真实任务验收、归纳的真实模型质量 |
 | 知识 | Text、Markdown、PDF 入库，版本读取与比较、发布与撤回；更新失败保留原发布版本。见 [API](API.md#接口) | P0 真实任务验收 |
-| Skill | [从 Run 详情选取依据、起草及提交审阅](SKILL-CANDIDATE-CLI.zh-CN.md#在控制台从-run-起草)、[选定经历 CLI](SKILL-CANDIDATE-CLI.zh-CN.md)、选定审阅包、精确批准、不可变发布、在线下载。单 Key 工作区由管理员审核，批准后单独发布。历史 Windows 公开样例验证了两端原生加载及撤回来源后的访问限制。见[实测记录](../evals/pilot/native-skill.windows.json) | 两场景未见题跨端复用与独立核验、受管在线重载 |
-| Trace | 私有 Run、上下文准备回执、HTTP/MCP 显式上报、所有者转录的外部核验、精确版本引用与归档 PDF 页内定位。见 [Run 契约](contracts/runs.zh-CN.md) | 两端完整事件覆盖、端到端证据核对及独立签认 |
+| Skill | [从固定知识版本起草及提交审阅](SKILL-CANDIDATE-CLI.zh-CN.md#从固定知识版本起草)、[选定经历 CLI](SKILL-CANDIDATE-CLI.zh-CN.md)、选定审阅包、精确批准、不可变发布、在线下载。单 Key 工作区由管理员审核，批准后单独发布。历史 Windows 公开样例验证了两端原生加载及撤回来源后的访问限制。见[实测记录](../evals/pilot/native-skill.windows.json) | 两场景未见题跨端复用与独立核验、受管在线重载 |
+| 退役中的 Run 接口 | 私有 Run、上下文准备回执、HTTP/MCP 显式上报、所有者转录的外部核验、精确版本引用与归档 PDF 页内定位。见 [Run 契约](contracts/runs.zh-CN.md) | 两端完整事件覆盖、端到端证据核对及独立签认 |
 | 检索与上下文组装 | AnySeek 全文、向量、一跳图候选与权威复核。默认关键词检索要求查询词项全部出现。真实引擎本地回归通过。日常上下文按预算组装带业务日期、时间线和固定引用的归纳事实，控制台可核对原始来源。[证据包契约](contracts/evidence-bundle.zh-CN.md) | 当前后端的模型检索质量、容量与延迟验收 |
 | 会话与反馈 | AnySeek 保存新轮次的正文和目录，按逻辑 Key 隔离。控制台「会话」显示已保存的问答。支持按 ID 与序号读取、关键词与向量召回、显式反馈。工作空间保留原始会话。经验可用人工确认或固定文档版本直接提交，也可走 Improve。 | 在 P0 双场景任务中核对会话和反馈证据 |
-| Node.js 管理界面 | 工作空间 Key 登录、部署管理员跨空间查看和全局知识审核，以及受限目录、异步入库、固定版本与来源、Run 列表与创建趋势。工作台侧栏显示工作区名称，运行总览显示可选中复制的当前工作区 ID。管理员通过账号进入实例管理。 [#76](https://github.com/TheLudlows/Origence/issues/76) 已结项。 | 冻结任务的端到端追溯由 [#91](https://github.com/TheLudlows/Origence/issues/91) 验收。 |
+| Node.js 管理界面 | 工作空间 Key 登录、部署管理员跨空间查看和全局知识审核，以及受限目录、异步入库、固定版本与来源。工作区概览显示 ID 和服务就绪状态。管理员通过账号进入实例管理。 [#76](https://github.com/TheLudlows/Origence/issues/76) 已结项。 | 冻结任务的端到端追溯由 [#91](https://github.com/TheLudlows/Origence/issues/91) 验收。 |
 
 精确测试环境、提交和结果见 [VALIDATION](VALIDATION.md)。
 
-管理员侧栏提供工作区切换及会话、运行总览、调用链路、记忆、知识、Skill 审核和 API Key 入口。只有一个工作区时，登录后直接打开其会话页。
+管理员侧栏提供工作区切换及会话、记忆、知识、Skill 审核和 API Key 入口。只有一个工作区时，登录后直接打开其会话页。
 「会话」先显示已归档的客户端线程列表，选择一项后查看提问、回答和归档时间。记忆目录可手动刷新以查看新发布的记忆。
 管理员和工作区 Key 均可按正文及类型筛选已加载的记忆。管理员从归档提取的记忆详情可直接核对来源问答。
 
@@ -64,10 +64,8 @@ SQLite 仍保存不可变经验候选，以及 Run 精确回放所需的普通�
 ## Streamable HTTP MCP
 
 Claude Code 和 Codex 插件通过 Origence 服务端的 `/mcp` 检索和调用工具。检索无需安装本地 Origence。服务端按请求校验凭据和工作区权限，未指定工作区时使用凭据的默认工作区。
-两个插件共用 Node.js Hook，负责 Run 上报和可选归档。见[客户端接入](CLIENTS.md#直连-http-mcp)与[验证](VALIDATION.md)。
+两个插件共用 Node.js Hook，只负责可选的私有问答归档。见[客户端接入](CLIENTS.md#直连-http-mcp)与[验证](VALIDATION.md)。
 
-工作区 Key 可在控制台「Agent 连接」查看本空间正在处理的 MCP 请求和最近五分钟的活动，
-按凭据汇总并显示握手识别的客户端类型。观测限于当前服务进程。见 [Agent 连接接口](API.md#agent-连接)。
 
 ## 客户端会话归档
 

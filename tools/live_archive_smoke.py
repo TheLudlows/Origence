@@ -17,7 +17,7 @@ from native_fixture import admin_env, workspace as seed_workspace
 from mcp_smoke import Host, isolated_env, require
 
 
-WRITE_TOOLS = ["context_turn_archive", "context_run_create", "context_run_prepare"]
+WRITE_TOOLS = ["context_turn_archive"]
 CLAUDE_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
               "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
               "ANTHROPIC_DEFAULT_OPUS_MODEL")

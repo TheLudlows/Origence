@@ -82,6 +82,16 @@ def main():
                 updated = request("/v1/knowledge", {"title": "Atlas 手册 v2", "content": "Atlas 新版操作说明", "format": "text", "asset_id": knowledge["asset_id"], "expected_version": 1})
                 finish(updated)
                 require(request(f'/v1/assets/{knowledge["asset_id"]}?version=1')["title"] == "Atlas 发布手册", "historical title changed")
+                owner_session = host.request("/v1/session")["session_id"]
+                turn = str(uuid.uuid4())
+                host.request(f"/v1/sessions/{owner_session}/turns", {
+                    "turn_id": turn, "question": "Private synthetic question",
+                    "answer": "Private synthetic answer", "used_evidence": [],
+                })
+                require(request("/v1/session-threads")["items"][0]["session_id"] == owner_session,
+                        "console did not list the owner's private archive")
+                require(not request("/v1/session-threads", key=other["token"])["items"],
+                        "console listed another workspace's archive")
                 try:
                     request("/v1/runs")
                     raise RuntimeError("console proxy still exposes Runs")
