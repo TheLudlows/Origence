@@ -263,7 +263,23 @@ The variant distinguishes missing from retained-empty groups and binds the diges
 
 Timed queries agreed on ordered hits. All 21 full backend comparisons matched JSON Values and serialized bytes. Cross-build replay after restart worked both ways. The two private Runs kept their original 2,668- and 4,284-byte responses, and the lexical score remained `0.49191087`. Median response conversion latency fell at 72 candidates and rose at eight in both paired passes. The 72-candidate engine median also moved from 35.471 to 29.574 ms, so the end-to-end difference cannot be assigned to conversion alone. Raw results, replay hashes, and the binary identity are in `.local/issue-202-p1-gains/p18/results.json`.
 
-Search p99 was 195.990 → 183.330 ms at eight candidates and 697.045 → 563.286 ms at 72. Release builds were outside this run.
+Search p99 was 195.990 → 183.330 ms at eight candidates and 697.045 → 563.286 ms at 72. This run used a debug build. The later release comparison follows.
+
+<a id="anyseek-p18-sdk-release"></a>
+##### P1.8 · Release comparison of embedded SDK response conversion
+
+Linux x86-64 with Rust 1.98.0, on Origence `f20d1a329c66cc38545a79cb4b3219ea631e5353` and embedded AnySeek `76ee730a8b8be6cf179b3dbddb6b814ea81fa12f`. Both variants used the same instrumented binary and the repository's default release profile. The candidate reconstructs output hits from typed values and skips full JSON deserialization of those hits. It retains the 2 MiB request limit, 8 MiB bounded response encoding, JSON depth checks, score normalization, and diagnostic checks.
+
+The regular publication route seeded two workspaces with 8 and 72 synthetic memories using a fixed 384-dimensional loopback embedding model. Each pass reopened a copy of the same published fixture with the OS page cache retained. Two A–B–B–A blocks supplied 64 timed warm searches per workload and variant. SDK conversion time sums queue, encoding, and decoding time for the SDK responses issued by each Search.
+
+| Synthetic records | SDK conversion p50 / p95 (ms), current → prototype | Search p50 / p95 (ms), current → prototype |
+| ---: | ---: | ---: |
+| 8 | 0.515 / 0.807 → 0.528 / 0.767 | 22.532 / 29.035 → 22.390 / 28.599 |
+| 72 | 1.672 / 2.275 → 1.821 / 3.385 | 117.576 / 146.196 → 120.139 / 154.256 |
+
+Median SDK conversion time increased for both workloads in both blocks. The end-to-end direction reversed between blocks at eight records. The response-only prototype showed no release benefit, so the current conversion remains in use. All 256 timed searches matched hit identity, order, score, and body signatures between variants. A separate comparison found equal JSON values and encoded bytes for 44 actual SDK responses. Four Run replays across restarts, covering both workloads and both conversion directions, preserved the exact response bytes.
+
+For a rerun, apply `p18_release_response_probe.patch` in the external workspace, run `cargo build --release --locked --offline --bin origence -j 3`, and then run `p18_release_abba.py <origence> <output> --samples 16 --batches 2`. The external `origence-202-evidence/` directory retains the patch, raw `p18_sdk_release_abba.json`, and rerun environment details. Native Windows, standalone HTTP performance, and production load were outside this run.
 
 #### P1.9 · Deduplicate checks within one readiness request
 
