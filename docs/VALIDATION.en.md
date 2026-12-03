@@ -13,7 +13,7 @@ Linux verification used fresh synthetic data. The real AnySeek HTTP service comm
 
 - `cargo test --locked --offline --no-default-features --features host --test anyseek -j 2` passed seven protocol tests. `tools/anyseek_smoke.py --anyseek-binary <anyseek_server> --cargo-tests --binary <host>` passed eight real-engine contracts and the HTTP/MCP smoke.
 - The default build passed all 228 tests in `cargo test --locked --offline --lib -j 2`, including the embedded vector and graph group regression. It passed `tools/anyseek_smoke.py --embedded --binary <origence>`, and `tools/private_archive_smoke.py` passed in both modes. Formatting and strict all-target Clippy passed with default, host-only, SQLite-only, and no default features.
-- `cargo test --locked --offline --test local -j 2 production_storage::` passed eight regressions for publication retries, withdrawal, and authority mismatches.
+- `cargo test --locked --offline --test local -j 2` passed all 211 tests. In the first Linux CI run, the two vector identity regressions used a fixture that seeded a group version but still reported a visible sequence of zero. The fixture now tracks the publication cut for both direct seeding and HTTP commits while preserving the HTTP write-attempt assertions. Both previously failing tests and eight production storage regressions passed.
 - Group reads still return complete members. Reducing readback bytes requires a complete content digest tied to the group version. Native partial withdrawal requires a group CAS deletion protocol. Native Windows, real S3, and production load were outside this run.
 
 <a id="anyseek-private-page-group-read"></a>
