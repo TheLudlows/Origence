@@ -120,14 +120,28 @@ class Proxy(Peer):
             return
         headers = {name: value for name in ("apikey", "X-AnySeek-Tenant", "X-AnySeek-Request-Id")
                    if (value := self.headers.get(name)) is not None}
+        batch = private and group_read and len(body["group_ids"]) > 1
+        if batch and action == "withdraw_before_batch":
+            group = peer.withdraw_group
+            assert group in body["group_ids"]
+            peer.action = None
+            withdrawn = expect(request(peer.upstream, self.path.removesuffix("read") + "replace", "POST",
+                body={"operation_id": {"epoch": int(time.time() // 86400), "nonce": "page-withdraw-" + group},
+                      "group_id": group, "expected_group_version": 1, "records": []}, headers=headers), 200)
+            assert withdrawn["receipt"]["group_version"] == 2
         upstream_headers = {}
         status, value = request(peer.upstream, self.path, self.command, body=body, headers=headers,
                                 upstream_headers=upstream_headers)
+        page_reads = getattr(peer, "page_reads", None)
+        if batch and page_reads is not None:
+            page_reads.append((len(body["group_ids"]), status))
         if private and put and action == "after" and status == 200:
             peer.action = "block_read"
             self.reply(503, {})
             return
         if private and status == 200 and group_read and "body" in body.get("fields", []):
+            if batch and action == "reorder_groups":
+                value["groups"].reverse()
             if action == "hold_read":
                 peer.action = None
                 peer.entered.set()
@@ -468,6 +482,54 @@ def run_contract(binary, root, model, anyseek):
             expect(request(host.base, clear, "DELETE", token), 404)
             assert host.request(route) == history
             assert host.request(prepare, run_request) == prepared
+            check_batched_pages(host, route, session, history["through_sequence"],
+                                proxy_server if anyseek else None)
+
+
+def check_batched_pages(host, route, session, after, proxy):
+    def save(turns):
+        for turn in turns:
+            assert host.request(route, turn)["turn_id"] == turn["turn_id"]
+
+    def read_page(path, expected, outcomes):
+        if proxy:
+            proxy.page_reads = []
+        try:
+            page = expect(request(host.base, path, token=host.token), 200)
+            assert [row["turn_id"] for row in page["turns"]] == [row["turn_id"] for row in expected]
+            assert all((row["question"], row["answer"]) == (turn["question"], turn["answer"])
+                       for row, turn in zip(page["turns"], expected))
+            if proxy:
+                assert proxy.page_reads == outcomes, proxy.page_reads
+            return page
+        finally:
+            if proxy:
+                proxy.page_reads = None
+
+    small = [new_turn(f"Synthetic page note {i}") for i in range(17)]
+    save(small)
+    small_path = route + f"?after={after}&limit=17"
+    first = read_page(small_path, small, [(16, 200)])
+    assert first["next_after"] == int(after) + 17
+
+    question, answer = "\u0001" * 65535 + "Q", "\u0002" * 65535 + "A"
+    large = [new_turn(question, answer) for _ in range(11)]
+    assert sum(len(json.dumps(turn).encode()) for turn in large) > 8 * 1024 * 1024
+    save(large)
+    last = read_page(route + f"?after={first['next_after']}&limit=11", large,
+                     [(11, 400), (5, 200), (6, 200)])
+    assert last["next_after"] == first["next_after"] + 11
+
+    if proxy:
+        proxy.action = "reorder_groups"
+        try:
+            expect(request(host.base, small_path, token=host.token), 503)
+        finally:
+            proxy.action = None
+        proxy.withdraw_group = "t" + hashlib.sha256(f"{session}:{small[0]['turn_id']}".encode()).hexdigest()
+        proxy.action = "withdraw_before_batch"
+        withdrawn = read_page(small_path, small[1:], [(16, 200)])
+        assert withdrawn["next_after"] == first["next_after"]
 
 
 def wait_for(predicate):

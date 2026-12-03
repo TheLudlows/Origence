@@ -39,7 +39,7 @@ SQLite 仍保存不可变经验候选，以及 Run 精确回放所需的普通�
 
 启动校验和就绪探测各自对每个必需的 AnySeek 集合只查一次 Info。集合缺失或配置漂移仍会阻止启动或就绪。固定版本的 Info 仍会打开冷集合。[P1.9 验证](VALIDATION.md#anyseek-readiness-p19)
 
-私有会话单轮回读在同一 AnySeek 切点读取组版本、正文和投影。Origence 继续核对来源、摘要、授权和最后的权威状态。分页保持目录顺序，逐轮回读。[P1.6 验证](VALIDATION.md#anyseek-private-turn-group-read)
+私有会话单轮回读在同一 AnySeek 切点读取组版本、正文和投影。分页按目录顺序分批组读，每批最多 16 轮。多组请求超出引擎预算时拆分，游标按已检查的目录项推进。Origence 继续核对来源、摘要、授权和最后的权威状态。[P1.6 验证](VALIDATION.md#anyseek-private-page-group-read)
 
 ## 全局知识正文
 

@@ -4,6 +4,15 @@
 
 The latest local verification was 2026-12-03. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
 
+<a id="anyseek-private-page-group-read"></a>
+## 2026-12-03 · Batched private-session paging (#202 P1.6)
+
+Based on Origence [#208](https://github.com/TheLudlows/Origence/pull/208) at `9c471b3c832ca952d704cbf0db00373a3398ea7e`, with AnySeek `6f2107797277a645767d66983f239763be0a0c19`. Paging keeps directory order and its cursor. Each batch has its own cut and includes up to 16 groups. A rejected multi-group read is split in order. A rejected single group, malformed results, or an authorization failure fails the page. A group withdrawn after the directory read is omitted, and the cursor advances through the last directory entry checked.
+
+The real `GET /v1/sessions/{session}/turns` route on Linux passed in embedded and standalone modes with 17 small turns and a page of 11 synthetic turns whose bodies exceed 8 MiB. The standalone service saw a 16-group batch and returned the tail turn. The over-8-MiB group read returned 400, followed by successful reads of five and six groups. An out-of-order group response produced 503. A real group withdrawal on the synthetic collection after the directory read and before group readback omitted that turn while preserving `next_after`.
+
+After #208 landed, the tests were repeated on main `66d6d94`. Formatting, 15 session regressions, and private archive smoke tests in both modes passed. To reproduce, run `tools/private_archive_smoke.py --binary <origence>` and add `--anyseek-binary <anyseek_server>` for standalone mode. The local run used synthetic directories. Native Windows and real S3 were outside its scope.
+
 <a id="anyseek-private-turn-group-read"></a>
 ## 2026-12-03 · Private turn group read (#202 P1.6)
 
