@@ -33,6 +33,30 @@ Linux loopback tests used fresh synthetic data directories. All 10 standalone HT
 
 Origence used Rust 1.98.0 and the standalone engine used Rust 1.99.1. `cargo fmt --all -- --check` passed. `cargo clippy --locked --offline --all-targets -j 2 -- -D warnings` passed with default features and with `--no-default-features --features host`. The `host` dependency tree excludes the embedded SDK. `python3 -B tools/private_archive_smoke.py --binary <origence>` passed in embedded mode and with `--anyseek-binary <anyseek_server>` in standalone mode. Native Windows, real S3, and startup performance were outside the local run.
 
+<a id="anyseek-cold-open-phases-p19"></a>
+### Cold-open phase measurements
+
+Origence `a6f9cc0e2866ab26653a5b65d0eb70c91025ca63` and AnySeek `76ee730a8b8be6cf179b3dbddb6b814ea81fa12f`. Each workspace published three synthetic memories through the application and sealed a checkpoint. Each Linux loopback round used a fresh copy and restarted processes while retaining the OS page cache. Each stock mode and workload ran four times. Origence startup timing began after standalone Live succeeded. The first search is the first keyword query after readiness. Times are medians in milliseconds.
+
+| Mode | Workspaces | First readiness | Host / engine RSS (MiB) | First / subsequent search |
+| --- | ---: | ---: | ---: | ---: |
+| Standalone HTTP | 2 | 503 | 39.0 / 43.4 | 1013 / 46 |
+| Standalone HTTP | 8 | 1834 | 38.5 / 45.3 | 984 / 45 |
+| Embedded | 2 | 447 | 67.3 / in process | 1049 / 48 |
+| Embedded | 8 | 1503 | 69.0 / in process | 937 / 37 |
+
+Standalone mode issued 6 and 24 Info requests before first readiness. Each collection cold-opened once. A separate HTTP A–B–B–A comparison used identical timing probes with four runs per variant and changed only the optimization level of the SHA-256 dependency. The eight workspaces selected 57,779,984 bytes across index packages, including 57,671,680 bytes in `metadata.bin`. Search hit signatures matched across both variants.
+
+| Eight workspaces | Default debug build | Only SHA-256 dependency optimized |
+| --- | ---: | ---: |
+| Selected package file authentication | 1204.55 | 52.89 |
+| Index reader open | 25.92 | 31.40 |
+| Empty tail initialization | 163.67 | 165.03 |
+| Total Record cold open | 1510.56 | 321.62 |
+| Origence first readiness | 1785.06 | 567.85 |
+
+The controlled build comparison identifies costs in the debug build. Production release performance remains unmeasured. Both real entry points passed all 10 standalone and five embedded fault and recovery probes. The timing and optimized SHA-256 standalone builds continued to reject same-length corruption and configuration mismatches. The next candidate is deferring empty tail initialization for a checkpoint with no suffix to replay, with checks for the first write, reopen, and integrity failures. The external `origence-202-evidence/` directory retains the rerun script, timing patch, and JSON. Physical cold-cache behavior, real S3, and formal NVMe acceptance were outside this run.
+
 <a id="anyseek-readiness-p19"></a>
 ## 2026-12-03 · Deduplicate startup and readiness checks (#202 P1.9)
 
