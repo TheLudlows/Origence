@@ -11,7 +11,6 @@ async function listen(server, port = 0) {
   return 'http://127.0.0.1:' + server.address().port;
 }
 
-const overviewStatus = '合成创建量暂不可用';
 const isFocused = (control) => control.evaluate((node) => document.activeElement === node);
 
 async function connectOverview(page, origin) {
@@ -24,7 +23,7 @@ async function checkResponsiveNavigation(page, width) {
   const nav = page.getByRole('navigation', { name: '主导航' });
   const theme = page.getByRole('button', { name: '切换明暗主题' });
   const exit = page.getByRole('button', { name: '退出', exact: true });
-  const labels = ['运行总览', '调用链路', '记忆管理', '知识管理', '全局知识', '上下文工作台', '会话', 'Agent 连接'];
+  const labels = ['工作区概览', '记忆管理', '知识管理', '全局知识', '上下文工作台', '会话'];
   const buttons = labels.map((label) => nav.getByRole('button', { name: new RegExp(label + '$') }));
   const contextIndex = labels.indexOf('上下文工作台');
   const context = buttons[contextIndex];
@@ -50,8 +49,8 @@ async function checkResponsiveNavigation(page, width) {
     }), `Visible focus after ${key}: ${await control.innerText()}`);
   };
 
-  await main.getByRole('heading', { name: '运行总览', exact: true }).waitFor();
-  await main.getByText('新建运行 3 条', { exact: true }).waitFor();
+  await main.getByRole('heading', { name: '工作区概览', exact: true }).waitFor();
+  await main.getByText('就绪', { exact: true }).waitFor();
   assert.equal(await isFocused(main), true);
   assert.equal(await buttons[0].getAttribute('aria-current'), 'page');
   await expectLayout();
@@ -69,148 +68,10 @@ async function checkResponsiveNavigation(page, width) {
   return page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
 }
 
-async function checkOverviewRetry(page, receiveInitial, holdOverview, requestCount) {
-  const trend = page.locator('section').filter({ has: page.getByRole('heading', { name: '运行创建趋势' }) });
-  const range = trend.getByRole('combobox', { name: '统计范围' });
-  const status = trend.getByRole('status');
-  const retry = trend.getByRole('button', { name: '重试读取创建量' });
-  const error = trend.getByRole('alert').getByText(overviewStatus, { exact: true });
-  const openTrace = page.getByRole('button', { name: '查看调用链 →' });
-  const main = page.getByRole('main');
-  const focusRetry = async () => {
-    await range.focus();
-    await page.keyboard.press('Tab');
-    assert.equal(await isFocused(retry), true);
-  };
-  const focusSnapshot = (node) => node.evaluate((button) => ({
-    attached: button.isConnected,
-    focused: document.activeElement === button,
-    activeTag: document.activeElement?.tagName,
-    disabled: button.getAttribute('aria-disabled'),
-    outline: button.isConnected && getComputedStyle(button).outlineStyle === 'solid',
-  }));
-
-  (await receiveInitial())(false);
-  await error.waitFor();
-  assert.equal(await status.innerText(), '创建量暂不可用');
-  assert.equal(await isFocused(main), true);
-  await focusRetry();
-  const originalRetry = await retry.elementHandle();
-  const receiveFailure = holdOverview();
-  await page.keyboard.press('Enter');
-  const sendFailure = await receiveFailure();
-  assert.equal(await status.innerText(), '正在读取创建量…');
-  const during = await focusSnapshot(originalRetry);
-  await page.keyboard.press('Space');
-  sendFailure(false);
-  await error.waitFor();
-  const afterFailure = {
-    ...await focusSnapshot(originalRetry),
-    sameButton: await retry.evaluate((node, before) => node === before, originalRetry),
-  };
-
-  // Finish the recovery probe even on the baseline that loses focus.
-  if (!afterFailure.focused) await focusRetry();
-  const receiveSuccess = holdOverview();
-  await page.keyboard.press('Space');
-  (await receiveSuccess())(true);
-  await trend.getByText('新建运行 3 条', { exact: true }).waitFor();
-  await trend.getByRole('figure', { name: '新建 Run 数' }).waitFor();
-  await retry.waitFor({ state: 'hidden' });
-  const recovered = {
-    focusedRange: await isFocused(range),
-    activeTag: await page.evaluate(() => document.activeElement.tagName),
-  };
-  assert.deepEqual({ during, afterFailure, recovered }, {
-    during: { attached: true, focused: true, activeTag: 'BUTTON', disabled: 'true', outline: true },
-    afterFailure: { attached: true, focused: true, activeTag: 'BUTTON', disabled: null, outline: true, sameButton: true },
-    recovered: { focusedRange: true, activeTag: 'SELECT' },
-  });
-
-  const receiveRangeFailure = holdOverview();
-  await range.press('ArrowDown');
-  (await receiveRangeFailure())(false);
-  await error.waitFor();
-  assert.equal(await trend.getByRole('figure', { name: '新建 Run 数' }).count(), 0);
-  assert.equal(await isFocused(range), true);
-  await focusRetry();
-  const receiveBackgroundSuccess = holdOverview();
-  await page.keyboard.press('Enter');
-  const sendBackgroundSuccess = await receiveBackgroundSuccess();
-  await page.keyboard.press('Shift+Tab');
-  await page.keyboard.press('Shift+Tab');
-  assert.equal(await isFocused(openTrace), true);
-  sendBackgroundSuccess(true);
-  await trend.getByText('新建运行 4 条', { exact: true }).waitFor();
-  await retry.waitFor({ state: 'hidden' });
-  assert.equal(await isFocused(openTrace), true);
-  assert.equal(requestCount(), 5);
-}
-
-async function checkCreationChart(page, hasTouch) {
-  const chart = page.getByRole('figure', { name: '新建 Run 数' });
-  const range = page.getByRole('combobox', { name: '统计范围' });
-  const bars = chart.getByRole('button');
-  const readout = chart.locator('.run-chart-readout');
-  const exactStart = /1970\/01\/01 GMT\+8 08:00:00\.123（含）/;
-  const focusBucket = async (key, index) => {
-    await page.keyboard.press(key);
-    const bar = bars.nth(index);
-    assert.equal(await isFocused(bar), true, `${key} should focus bucket ${index}`);
-    assert.equal(await readout.innerText(), await bar.getAttribute('aria-label'));
-  };
-
-  assert.equal(await bars.count(), 7, '7-day view');
-  await range.selectOption('24h');
-  await page.getByText('新建运行 3 条', { exact: true }).waitFor();
-  assert.equal(await bars.count(), 24);
-  assert.match(await chart.locator('.run-chart-ticks').innerText(), /^08:00/);
-  assert.match(await chart.locator('.run-chart-time').innerText(), /Asia\/Shanghai/);
-  assert.match(await bars.first().getAttribute('aria-label'), exactStart);
-  const geometry = await chart.evaluate((node) => {
-    const marks = [...node.querySelectorAll('.run-chart-mark')].slice(0, 3)
-      .map((mark) => mark.getBoundingClientRect());
-    const baseline = node.querySelector('.run-chart-baseline').getBoundingClientRect();
-    const ticks = [...node.querySelectorAll('.run-chart-ticks span')]
-      .map((tick) => tick.getBoundingClientRect());
-    const chart = node.getBoundingClientRect();
-    const result = node.parentElement.getBoundingClientRect();
-    return {
-      heights: marks.map((mark) => mark.height),
-      fromBaseline: marks.every((mark) => Math.abs(mark.bottom - baseline.bottom) <= 1),
-      distinctTicks: ticks.slice(1).every((tick, index) => ticks[index].right < tick.left),
-      chartFits: chart.right <= innerWidth &&
-        document.documentElement.scrollWidth === innerWidth,
-      fullWidth: Math.abs(chart.width - result.width) < 1,
-    };
-  });
-  assert.ok(geometry.heights[0] > 0);
-  assert.equal(geometry.heights[1], 0);
-  assert.equal(geometry.heights[2], 2 * geometry.heights[0]);
-  assert.ok(geometry.fromBaseline && geometry.distinctTicks && geometry.chartFits, JSON.stringify(geometry));
-  assert.ok(geometry.fullWidth, JSON.stringify(geometry));
-  await range.focus();
-  await focusBucket('Tab', 0);
-  assert.match(await readout.innerText(), exactStart);
-  assert.ok(await bars.first().evaluate((bar) =>
-    bar.matches(':focus-visible') && getComputedStyle(bar).outlineStyle === 'solid'));
-  await focusBucket('ArrowRight', 1);
-  assert.match(await readout.innerText(), /新建 0 个 Run$/);
-  await focusBucket('End', 23);
-  await focusBucket('Home', 0);
-  await focusBucket('ArrowRight', 1);
-  await focusBucket('ArrowLeft', 0);
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true);
-  if (hasTouch) await bars.nth(2).tap();
-  else await bars.nth(2).hover();
-  assert.match(await readout.innerText(), /新建 2 个 Run$/);
-}
-
 (async () => {
   const dist = resolve(__dirname, '../dist');
   const { createUiServer } = await import(pathToFileURL(resolve(dist, 'server.js')));
   const manual = process.argv.includes('--serve');
-  let manualAttempts = 0;
   const pendingRequests = new Map();
   const holdRequest = (name) => {
     assert.equal(pendingRequests.has(name), false);
@@ -228,7 +89,6 @@ async function checkCreationChart(page, hasTouch) {
       }
     };
   };
-  const holdOverview = () => holdRequest('overview');
   const upstream = createServer((request, response) => {
     response.setHeader('Content-Type', 'application/json');
     const url = new URL(request.url, 'http://fixture.invalid');
@@ -238,40 +98,7 @@ async function checkCreationChart(page, hasTouch) {
       role: 'admin',
     }));
     if (url.pathname === '/health/ready') return response.end('{"status":"ready"}');
-    if (url.pathname === '/v1/runs/overview') {
-      const sendOverview = (success) => {
-        if (response.destroyed) return;
-        if (!success) {
-          response.statusCode = 503;
-          response.end(JSON.stringify({ error: { message: overviewStatus } }));
-          return;
-        }
-        const days = url.searchParams.get('window') === '7d';
-        const buckets = days ? 7 : 24;
-        const duration = days ? 86_400_000 : 3_600_000;
-        const created = days ? 4 : 3;
-        response.end(JSON.stringify({
-          scope: 'workspace',
-          start_ms: 123, end_ms: 123 + buckets * duration, created_runs: created,
-          series: Array.from({ length: buckets }, (_, index) => ({
-            start_ms: 123 + index * duration, end_ms: 123 + (index + 1) * duration,
-            created_runs: index === 0 ? created - 2 : index === 2 ? 2 : 0,
-          })),
-        }));
-      };
-      if (manual) {
-        const attempt = ++manualAttempts;
-        setTimeout(() => sendOverview(attempt === 3 || attempt >= 5), 1200);
-      } else if (pendingRequests.has('overview')) {
-        const notify = pendingRequests.get('overview');
-        pendingRequests.delete('overview');
-        notify(sendOverview);
-      } else {
-        sendOverview(true);
-      }
-      return;
-    }
-    if (url.pathname === '/v1/assets' || url.pathname === '/v1/runs') {
+    if (url.pathname === '/v1/assets') {
       const sendPage = () => response.end('{"items":[],"next_after":null}');
       if (url.searchParams.get('kind') === 'knowledge' && pendingRequests.has('knowledge')) {
         const notify = pendingRequests.get('knowledge');
@@ -289,7 +116,7 @@ async function checkCreationChart(page, hasTouch) {
     ui = createFixtureUiServer(createUiServer, { apiBaseUrl: await listen(upstream), accounts: fixtureAccounts('22222222-2222-4222-8222-222222222222', ['synthetic-key']) });
     const origin = await listen(ui, manual ? Number(process.env.ORIGENCE_FIXTURE_PORT ?? 0) : 0);
     if (manual) {
-      console.log(origin + '/#overview · account fixture-synthetic-key · password ' + password + ' · fixture responses: 503, 503, 200, 503, then 200');
+      console.log(origin + '/#overview · account fixture-synthetic-key · password ' + password + '');
       await Promise.race([once(process, 'SIGINT'), once(process, 'SIGTERM')]);
       return;
     }
@@ -304,11 +131,6 @@ async function checkCreationChart(page, hasTouch) {
         hasTouch,
       });
       page.setDefaultTimeout(4000);
-      let overviewRequests = 0;
-      page.on('request', (request) => {
-        if (new URL(request.url()).pathname === '/api/v1/runs/overview') overviewRequests++;
-      });
-      const receiveInitial = holdOverview();
       await connectOverview(page, origin);
 
       const nav = (name) => page.getByRole('navigation').getByRole('button', { name });
@@ -317,11 +139,7 @@ async function checkCreationChart(page, hasTouch) {
         assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('main')), true, title);
         assert.equal(await page.locator('main').getAttribute('tabindex'), '-1');
       };
-      await expectMain('运行总览');
-      await checkOverviewRetry(page, receiveInitial, holdOverview, () => overviewRequests);
-      console.log('PASS ' + width + 'px: keyboard retry, focus during latency and repeated error, recovery with and without focus on Retry');
-      await checkCreationChart(page, hasTouch);
-      console.log(`PASS ${width}px: creation chart layout, counts and baseline, local times, keyboard, and ${hasTouch ? 'emulated tap' : 'hover'}`);
+      await expectMain('工作区概览');
       const receiveKnowledge = holdRequest('knowledge');
       await nav(/知识管理/).press('Enter');
       await expectMain('知识管理');

@@ -201,7 +201,7 @@ Managed integrations can append `codex_command_reported` and
 `claude_interrupt_reported` using the same private HTTP or MCP Run event API.
 They preserve the existing Run authorization, replay, and prefix rules.
 Command status and cancellation are client observations and leave the Run's
-business outcome unchanged. See [managed Run reporting](../MANAGED-RUNS.en.md).
+business outcome unchanged. The managed reporting tool is retired.
 
 ## External verification records
 

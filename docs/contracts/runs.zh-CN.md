@@ -78,7 +78,7 @@ Origence 对已配置 embedding 端点的请求可产生一条 `retrieval.contex
 
 受管任务可通过现有私有 Run HTTP 或 MCP 事件入口上报
 `codex_command_reported` 与 `claude_interrupt_reported`。沿用 Run 权限、幂等和前缀规则。
-命令状态和取消过程属于客户端观察，Run 的业务结果仍由独立结果事件决定。见[受管 Run 上报](../MANAGED-RUNS.md)。
+命令状态和取消过程属于客户端观察，Run 的业务结果仍由独立结果事件决定。原受管上报工具已退役。
 
 ## 外部核验记录
 

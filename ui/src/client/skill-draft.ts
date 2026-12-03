@@ -1,9 +1,8 @@
 import { api } from "./api.js";
 import { button, el, field, form, input, message, panel, submit, type ViewContext } from "./components.js";
-import { readRunPrefix, type RunPrefix } from "./run-prefix.js";
 
 const uuid = "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
-type RunSource = RunPrefix & { kind: "run" };
+type AssetSource = { kind: "asset"; asset_id: string; version: number; content_sha256: string };
 
 interface DraftText {
   name: string;
@@ -31,7 +30,7 @@ function savedNotes(value: string) {
 interface SavedCandidate extends CandidateReceipt {
   input: {
     draft: { name: string; description: string; body: string; references: Record<string, string> };
-    sources: RunSource[];
+    sources: AssetSource[];
     private_notes: string;
   };
 }
@@ -45,27 +44,25 @@ function idInput(value = "") {
   return control;
 }
 
-async function reopen(run: string, id: string, signal: AbortSignal) {
+async function reopen(expected: AssetSource, id: string, signal: AbortSignal) {
   const saved = await api.get<SavedCandidate>(`/v1/skill-candidates/${id}`, signal);
   const { draft, sources, private_notes } = saved.input;
   const source = sources[0];
   if (saved.candidate_id !== id || !Number.isInteger(saved.revision) || saved.revision < 1 ||
-      sources.length !== 1 || source?.kind !== "run" || source.run_id !== run.toLowerCase() ||
-      !Number.isSafeInteger(source.through_sequence) || source.through_sequence < 0 ||
+      sources.length !== 1 || source?.kind !== "asset" || source.asset_id !== expected.asset_id ||
+      source.version !== expected.version || source.content_sha256 !== expected.content_sha256 ||
       Object.keys(draft.references).length !== 0) {
-    throw new Error("该候选不属于此 Run 的选定经历");
+    throw new Error("该候选未绑定到当前内容版本");
   }
   // The existing owner-only API stores selected-experience text in its private notes envelope.
   const notes = savedNotes(private_notes);
-  const prefix = await readRunPrefix(run, source.through_sequence, signal);
-  if (prefix.digest !== source.digest) throw new Error("候选的固定前缀摘要已不匹配");
-  return { prefix, revision: saved.revision, text: {
+  return { revision: saved.revision, text: {
     name: draft.name, description: draft.description, steps: draft.body,
     ...notes,
   } };
 }
 
-export function runSkillDrafting(run: string, ctx: ViewContext) {
+export function assetSkillDrafting(source: AssetSource, ctx: ViewContext) {
   const body = el("div");
   const notice = el("div", "muted");
   notice.setAttribute("role", "status");
@@ -75,10 +72,9 @@ export function runSkillDrafting(run: string, ctx: ViewContext) {
   let active: AbortController | undefined;
   const loadingForm = form(() => {
     const id = existing.value.toLowerCase();
-    return launch(open, id, (signal) => reopen(run, id, signal));
+    return launch(open, id, (signal) => reopen(source, id, signal));
   }, field("已有候选 ID", existing), open);
   const root = panel("Skill 候选", loadingForm, notice, error, body);
-  root.hidden = true;
 
   function reset() {
     active?.abort();
@@ -93,7 +89,7 @@ export function runSkillDrafting(run: string, ctx: ViewContext) {
   async function launch(
     origin: HTMLButtonElement,
     id: string | undefined,
-    load: (signal: AbortSignal) => Promise<{ prefix: RunPrefix; revision: number; text?: DraftText }>,
+    load: (signal: AbortSignal) => Promise<{ revision: number; text?: DraftText }>,
   ) {
     if (ctx.signal.aborted || origin.getAttribute("aria-disabled") === "true") return;
     if (body.hasChildNodes()) {
@@ -104,14 +100,14 @@ export function runSkillDrafting(run: string, ctx: ViewContext) {
     active = new AbortController();
     const signal = AbortSignal.any([active.signal, ctx.signal]);
     origin.setAttribute("aria-disabled", "true");
-    notice.textContent = "正在核对固定前缀…";
+    notice.textContent = "正在核对内容版本…";
     error.replaceChildren();
     try {
-      const { prefix, revision, text } = await load(signal);
+      const { revision, text } = await load(signal);
       if (signal.aborted) return;
       const candidateId = id ?? crypto.randomUUID();
       loadingForm.hidden = true;
-      editCandidate(body, candidateId, { kind: "run", ...prefix }, revision, text, signal, (keepId) => {
+      editCandidate(body, candidateId, source, revision, text, signal, (keepId) => {
         reset();
         if (keepId) existing.value = candidateId;
         (origin.isConnected && !origin.hidden ? origin : existing).focus();
@@ -128,20 +124,15 @@ export function runSkillDrafting(run: string, ctx: ViewContext) {
     }
   }
 
-  return {
-    root,
-    reset,
-    action(sequence: number) {
-      const draft = button("选取依据并起草", () => launch(draft, undefined, async (signal) => ({
-        prefix: await readRunPrefix(run, sequence, signal), revision: 0,
-      })));
-      return draft;
-    },
-  };
+  const draft = button("从此版本起草 Skill", () =>
+    launch(draft, undefined, async () => ({ revision: 0 })),
+  );
+  root.firstElementChild?.after(draft);
+  return root;
 }
 
 function editCandidate(
-  root: HTMLElement, id: string, source: RunSource, revision: number,
+  root: HTMLElement, id: string, source: AssetSource, revision: number,
   initial: DraftText | undefined, signal: AbortSignal, close: (keepId: boolean) => void,
 ) {
   const name = input("例如 verify-result", initial?.name);
@@ -262,7 +253,7 @@ function editCandidate(
   submission.addEventListener("input", update);
   activity.textContent = revision ? `已打开修订 ${revision}。` : "";
   root.replaceChildren(
-    el("p", "code", `固定 Run 前缀截至事件 ${source.through_sequence}\n${source.digest}`),
+    el("p", "code", `选定来源 v${source.version}\n${source.content_sha256}`),
     el("p", "muted", "请手动填写已脱敏的依据。审阅者只能看到保存的方法和选定依据。"),
     field("候选 ID", candidateId), editor, activity,
     el("h3", "", "提交管理员审核"), submission, receipt, error, dismiss,

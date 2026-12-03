@@ -4,31 +4,29 @@
 
 `origence-skill` 是基于认证 HTTP API 的独立入口。起草不会打开数据库、调用模型、挖掘 Run、提交审阅或自动发布。宿主须已运行。使用所有者的 `OC_API_KEY` 与 `OC_SERVER_URL`。选定输入文件和仅所有者可读的候选输出须保密。默认二进制仍为常规 `origence` CLI。
 
-## 在控制台从 Run 起草
+## 从固定知识版本起草
 
-使用 Run 所属工作区的 Key 登录，打开「调用链路」中的 Run。选中截止事件，再点「选取依据并起草」。草稿绑定截至该事件的固定前缀。可切换时间线事件继续核对，草稿的前缀保持固定。
+用工作区 Key 在控制台打开获准读取的知识版本（也可以是已发布经验），点击 **从此版本起草 Skill**。填写方法和脱敏依据并确认披露，再保存候选、提交管理员审核。审批和发布仍是两个独立动作。
 
-手填方法和可披露的脱敏依据，确认两者的披露权限后保存。记录候选 ID，可在同一 Run 的「Skill 候选」区重新打开。保存修改会追加修订，并使旧批准失效。填写目标 Skill ID 和版本，再提交已保存的修订。管理员用账号登录，选中该工作区，打开「Skill 审核」。查看选定依据与包文件后，可以批准或拒绝。批准后可单独点「发布 Skill」。
+已有 Run 来源继续由原接口核验，不改写历史候选或已发布包。新候选优先使用固定内容版本。
 
 ## 使用 CLI 选择依据并编辑
 
 运行 `cargo build --bin origence-skill` 构建，使用 `target/debug/origence-skill`，也可将 `target/debug` 加入 PATH。以下示例使用占位符。选择一个且仅一个固定来源。
 
 ```sh
-origence-skill run-source RUN_UUID 3
-# 或选择已发布的 Improve → Learning 结果的固定版本
 origence-skill asset-source LEARNING_ASSET_UUID 1
 ```
 
-将该 JSON 对象复制为私有 `selection.json` 的 `source`。Run 序号指向不可变前缀端点，不能隐式使用最新或完整 Run。`asset-source` 也接受已获授权的精确知识或记忆版本。它只返回地址和哈希，来源正文及私有 Learning 依据不复制进候选。现有来源可见性和 Learning 依据检查继续生效。CLI 不运行 Improve 或提取私有轮次，应选择已存在的 Run 前缀或已发布 Learning。
+将该 JSON 对象复制为私有 `selection.json` 的 `source`。`asset-source` 也接受已获授权的精确知识或记忆版本。它只返回地址和哈希，来源正文及私有 Learning 依据不复制进候选。现有来源可见性和 Learning 依据检查继续生效。CLI 不运行 Improve 或提取私有轮次，应选择已发布的固定版本。
 
 ```json
 {
   "source": {
-    "kind": "run",
-    "run_id": "11111111-1111-4111-8111-111111111111",
-    "through_sequence": 3,
-    "digest": "REPLACE_WITH_EXACT_PREFIX_DIGEST"
+    "kind": "asset",
+    "asset_id": "11111111-1111-4111-8111-111111111111",
+    "version": 1,
+    "content_sha256": "REPLACE_WITH_EXACT_CONTENT_SHA256"
   },
   "name": "verify-result",
   "description": "Independently verify a result before reuse",

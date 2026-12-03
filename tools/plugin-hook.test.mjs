@@ -6,8 +6,8 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { redact, syncArchive } from "../plugins/origence/hooks/archive.mjs";
-import { observation, report } from "../plugins/origence/hooks/observations.mjs";
 import { spool } from "../plugins/origence/hooks/spool.mjs";
 
 const initial = () => ({ pending: [] });
@@ -49,33 +49,6 @@ test("private spool serializes senders and recovers after a killed process", asy
   }
 });
 
-test("legacy v1 observations produce bounded reports for both clients", () => {
-  const base = {
-    event_id: "2c971331-182f-8cda-a353-58a3e14a889d",
-    observed_at_ms: 111,
-  };
-  const prompt = {
-    hook_event_name: "PostToolUse",
-    session_id: "session-1",
-    turn_id: "turn-1",
-    tool_use_id: "tool-1",
-    tool_name: "mcp__plugin_origence_origence__context_search",
-    tool_response: { isError: false, payload: "raw secret" },
-  };
-  const seen = observation(prompt, "codex").stored;
-  const legacy = { client: "codex", observation: { kind: "tool_completed", tool: "context_search", is_error: false } };
-  assert.deepEqual(seen, legacy);
-  const result = report({ ...base, observation: legacy });
-  assert.match(result.event.summary, /no tool error/);
-  assert.equal(result.event.tool, "mcp__origence__context_search");
-  const claude = observation({
-    ...prompt, hook_event_name: "PostToolUseFailure", prompt_id: base.event_id,
-    is_interrupt: true, duration_ms: 100,
-  }, "claude-code");
-  assert.match(report({ ...base, observation: claude.stored }).event.summary, /abort\. Tool duration: 100 ms\.$/);
-  assert.equal(observation({ ...prompt, tool_name: "READ_PRIVATE_DATA" }, "codex"), null);
-});
-
 test("private spans, credentials and key blocks are redacted before persistence", () => {
   const plain = "你好 <PRIVATE note=\"x\">hide <private>nested</private> too</PRIVATE>\n"
     + "OPENAI_API_KEY = raw-key\nprofile sk-proj-abcdefghijklmnop\nAuthorization: Bearer abc\n"
@@ -100,6 +73,7 @@ test("all-directory archiving accepts private plugin data under the home directo
   const key = "6018ceee-51e1-4d40-8740-e9289f2a9258";
   const tenant = "c683dc0c-b5a3-4f0f-b6f9-2b0e3e012546";
   const saved = [];
+  const nonArchiveRequests = [];
   let loseReceipt = false;
   let requests = 0;
   const server = createServer(async (req, res) => {
@@ -121,6 +95,7 @@ test("all-directory archiving accepts private plugin data under the home directo
       }
       res.end(JSON.stringify({ state: "archived", session_id: session, turn_id: turn.turn_id, source_event_id: key }));
     } else {
+      nonArchiveRequests.push(req.url);
       res.writeHead(404);
       res.end("{}");
     }
@@ -175,4 +150,38 @@ test("all-directory archiving accepts private plugin data under the home directo
   assert.equal(queue.read().prompts.length, 1);
   assert.equal(await syncArchive(context, end, "*"), undefined);
   assert.equal(queue.read().prompts.length, 0);
+
+  for (const client of ["codex", "claude-code"]) {
+    const native = {
+      session_id: "entry-session",
+      [client === "codex" ? "turn_id" : "prompt_id"]: "entry-turn",
+    };
+    const entry = new URL("../plugins/origence/hooks/entry.mjs", import.meta.url);
+    const before = requests;
+    async function invoke(event, enabled = true) {
+      const env = { ...process.env, OC_API_KEY: "archive-fixture", OC_SERVER_URL: context.base,
+        OC_WORKSPACE_ID: workspace, PLUGIN_DATA: data, CLAUDE_PLUGIN_DATA: data };
+      delete env.OC_TURN_SYNC_PROJECT;
+      if (enabled) env.OC_TURN_SYNC_PROJECT = "*";
+      const child = spawn(process.execPath, [fileURLToPath(entry), client], {
+        cwd: home, env, stdio: ["pipe", "pipe", "inherit"],
+      });
+      let response = "";
+      child.stdout.setEncoding("utf8").on("data", chunk => { response += chunk; });
+      const closed = once(child, "close");
+      child.stdin.end(JSON.stringify({ ...native, ...event }));
+      assert.equal((await closed)[0], 0);
+      assert.equal(response, "{}\n");
+    }
+    await invoke({ hook_event_name: "UserPromptSubmit", prompt: "Not enabled" }, false);
+    await invoke({ hook_event_name: "PostToolUse", tool_name: "Bash", tool_response: "Not collected" });
+    assert.equal(requests, before);
+    const index = saved.length;
+    await invoke({ hook_event_name: "UserPromptSubmit", prompt: "Hook question" });
+    await invoke({ hook_event_name: "Stop", last_assistant_message: "Hook answer" });
+    assert.equal(saved.length, index + 1);
+    assert.equal(saved[index].answer, "Hook answer");
+    assert.equal(saved[index].question, "Hook question");
+  }
+  assert.deepEqual(nonArchiveRequests, []);
 });

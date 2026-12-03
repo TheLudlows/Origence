@@ -16,7 +16,7 @@ import {
   table,
   type ViewContext,
 } from "./components.js";
-import { citation } from "./runs.js";
+import { citation } from "./citation.js";
 import { sourcePreview, sourcePreviewTarget } from "./source.js";
 import type {
   Bundle,
@@ -182,7 +182,7 @@ export function contextPage(root: HTMLElement, ctx: ViewContext) {
           el(
             "p",
             "muted",
-            "这是新查询的预览，不是历史 Run 快照，也不证明客户端收到或模型使用。",
+            "这是新查询的预览，不代表客户端已收到或模型已使用。",
           ),
         );
       } catch (e) {

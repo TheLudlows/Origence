@@ -1,5 +1,4 @@
 #[cfg(feature = "host")]
-mod agent_hooks;
 #[cfg(feature = "host")]
 mod catalog;
 #[cfg(feature = "host")]

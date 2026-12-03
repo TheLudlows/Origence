@@ -17,7 +17,6 @@ from native_fixture import admin_env, workspace as seed_workspace
 from mcp_smoke import Host, isolated_env, require
 
 
-WRITE_TOOLS = ["context_turn_archive", "context_run_create", "context_run_prepare"]
 CLAUDE_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
               "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
               "ANTHROPIC_DEFAULT_OPUS_MODEL")
@@ -140,8 +139,7 @@ def run_client(args, client, directory, host, prompt, names, challenge, deadline
 
 
 def archive_case():
-    return {"turn_id": str(uuid.uuid4()), "run_id": str(uuid.uuid4()), "event_id": str(uuid.uuid4()),
-            "answer": secrets.token_hex(12)}
+    return {"turn_id": str(uuid.uuid4()), "answer": secrets.token_hex(12)}
 
 
 def round_trip(args, root, host, session, cases, deadline, report):
@@ -155,10 +153,8 @@ def round_trip(args, root, host, session, cases, deadline, report):
             names.append("context_turn_get")
         if own:
             prompt += (f"Archive turn {own['turn_id']} with question 'Synthetic archive check', "
-                       f"exact answer {own['answer']} and empty used_evidence. Create Run {own['run_id']} "
-                       f"with summary 'Synthetic archive check'. Prepare it with event_id {own['event_id']} "
-                       "and context containing only the query 'synthetic'. ")
-            names.extend(WRITE_TOOLS)
+                       f"exact answer {own['answer']} and empty used_evidence. ")
+            names.append("context_turn_archive")
         if peer:
             prompt += (f"Finally return just the verbatim answer field from context_turn_get for {peer['turn_id']}. "
                        "Read the JSON in the tool result's text content. Preserve all characters.")
@@ -170,10 +166,6 @@ def round_trip(args, root, host, session, cases, deadline, report):
             turn = host.request(f"/v1/sessions/{session}/turns/{own['turn_id']}")
             require(turn["answer"] == own["answer"] and turn["question"] == "Synthetic archive check",
                     "server archive did not match the explicitly submitted turn")
-            events = host.request("/v1/runs/" + own["run_id"])["events"]
-            require(len(events) == 1 and events[0]["report"]["kind"] == "context_prepared"
-                    and events[0]["report"]["event_id"] == own["event_id"], "server preparation missing")
-    require(cases[0]["run_id"] != cases[1]["run_id"], "Run IDs collided")
 
 
 def denied(host, path, expected, body=None):
@@ -186,13 +178,17 @@ def denied(host, path, expected, body=None):
     raise RuntimeError("expected the host to reject the operation")
 
 
-def verify_controls(host, admin, writer, outsider, cases, session, checks):
-    route = "/v1/runs/" + cases[1]["run_id"]
+def verify_controls(host, admin, writer, outsider, first_turn, session, checks):
+    run_id, event_id = str(uuid.uuid4()), str(uuid.uuid4())
+    host.request("/v1/runs", {"run_id": run_id, "summary": "Synthetic archive check"})
+    route = "/v1/runs/" + run_id
     prepare = route + "/context"
-    archived = f"/v1/sessions/{session}/turns/{cases[0]['turn_id']}"
-    payload = {"event_id": cases[1]["event_id"], "context": {"query": "synthetic"}}
-    before = host.request(route)["events"]
+    archived = f"/v1/sessions/{session}/turns/{first_turn['turn_id']}"
+    payload = {"event_id": event_id, "context": {"query": "synthetic"}}
     receipt = host.request(prepare, payload)
+    before = host.request(route)["events"]
+    require(len(before) == 1 and before[0]["report"]["kind"] == "context_prepared"
+            and before[0]["report"]["event_id"] == event_id, "server preparation missing")
     require(receipt == host.request(prepare, payload) and before == host.request(route)["events"],
             "identical replay changed the receipt or the trace")
     checks["replay_preserved"] = True
@@ -213,7 +209,7 @@ def verify_controls(host, admin, writer, outsider, cases, session, checks):
     checks["old_key_denied"] = denied(host, archived, (401,))
     host.token = rotated["token"]
     require(host.request("/v1/session")["session_id"] == session
-            and host.request(archived)["answer"] == cases[0]["answer"] and host.request(prepare, payload) == receipt,
+            and host.request(archived)["answer"] == first_turn["answer"] and host.request(prepare, payload) == receipt,
             "rotation lost the original archive or receipt")
     checks["rotation_preserved_ownership"] = True
     host.token = admin
@@ -256,7 +252,7 @@ def main():
                     session = host.request("/v1/session")["session_id"]
                     cases = [archive_case(), archive_case()]
                     round_trip(args, root, host, session, cases, start + 240, report)
-                    verify_controls(host, admin, writer, outsider["token"], cases, session, report["checks"])
+                    verify_controls(host, admin, writer, outsider["token"], cases[0], session, report["checks"])
             report["status"] = "PASS"
         finally:
             report["elapsed_seconds"] = round(time.monotonic()-start, 2)

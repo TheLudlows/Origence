@@ -4,14 +4,14 @@
 
 **智能体统一数据底座。**
 
-Origence 管理记忆、知识、Skill 和运行轨迹，提供 HTTP、MCP 接口和管理界面。首轮试点面向使用 Claude Code 和 Codex 的内部工程和业务团队。
+Origence 管理记忆、知识和 Skill，提供 HTTP、MCP 接口和管理界面。首轮试点面向使用 Claude Code 和 Codex 的内部工程和业务团队。
 
 ## 核心数据
 
 - **记忆**按作用域记录事实、偏好和决策，并保留版本和来源引用。
 - **知识**管理文档及其已发布版本，支持来源引用和撤回。
 - **技能（Skill）**将可复用方法整理为私有候选，经过对精确版本的人工审批后不可变地发布，并提供已批准包的在线下载。
-- **运行轨迹**保存私有 Run 记录，包括服务端准备的上下文、客户端上报的 Skill 加载、工具与结果、外部评估记录和采集缺口。
+- **会话**归档私有问答，并为记忆提取保留原始来源。
 
 工作区成员可以按权限复用已发布的记忆、知识和技能。
 
@@ -38,7 +38,7 @@ Docker 构建使用远端 AnySeek 客户端。用 `OC_ANYSEEK_URL` 和 `OC_ANYSE
 
 ## 管理界面
 
-轻量级 [Node.js 管理界面](ui/README.md)通过 Origence HTTP API 访问记忆、知识、上下文预览和私有 Run 证据。需要 Node.js 24。
+轻量级 [Node.js 管理界面](ui/README.md)通过 Origence HTTP API 访问记忆、知识、上下文预览和私有会话。需要 Node.js 24。
 
 ```sh
 cd ui
@@ -65,9 +65,9 @@ cargo test --no-default-features
 
 [产品目标与路线图](docs/ROADMAP.md) · [文档入口](docs/README.md) · [API 与库接口](docs/API.md) · [运维](docs/OPERATIONS.md) · [项目进度](docs/STATUS.md)
 
-会话记录、Run 轨迹和未发布候选归属逻辑 API Key。已发布的记忆、知识和 Skill 归属工作空间，由获授权成员访问。见[架构](docs/design/agent-data-foundation.md)。
+会话记录和未发布候选归属逻辑 API Key。已发布的记忆、知识和 Skill 归属工作空间，由获授权成员访问。见[架构](docs/design/agent-data-foundation.md)。
 
-选定经验 CLI 将拟定的 Skill 方法绑定到一个精确来源，例如 Run 前缀或已发布的 Learning 版本。真实客户端试点验收尚未完成。见 [CLI 指南](docs/SKILL-CANDIDATE-CLI.zh-CN.md)、[客户端配置](docs/CLIENTS.md)和[试点验收议题](https://github.com/TheLudlows/Origence/issues/91)。
+选定经验 CLI 将拟定的 Skill 方法绑定到一个精确来源，例如已发布的知识或 Learning 版本。真实客户端试点验收尚未完成。见 [CLI 指南](docs/SKILL-CANDIDATE-CLI.zh-CN.md)、[客户端配置](docs/CLIENTS.md)和[试点验收议题](https://github.com/TheLudlows/Origence/issues/91)。
 
 评估入口包括[检索](evals/retrieval/README.zh-CN.md)和 [Agent 对照](evals/agent/README.zh-CN.md)。
 

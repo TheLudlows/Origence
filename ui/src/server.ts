@@ -16,8 +16,7 @@ const uuid = "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
 const deploymentWorkspacePath = new RegExp(`^/admin/deployment/workspaces/${uuid}$`);
 const deploymentKeys = new RegExp(`^/admin/deployment/workspaces/${uuid}/keys$`);
 const deploymentRotate = new RegExp(`^/admin/deployment/workspaces/${uuid}/keys/rotate$`);
-const agentPath = "/admin/agents";
-const deploymentPath = new RegExp(`^/admin/deployment/workspaces(?:/${uuid}/(?:session-threads|sessions(?:/${uuid}/(?:threads/${uuid}/)?turns)?|runs(?:/(?:overview|${uuid}))?|assets|skill-reviews(?:/${uuid})?))?$`);
+const deploymentPath = new RegExp(`^/admin/deployment/workspaces(?:/${uuid}/(?:session-threads|sessions(?:/${uuid}/(?:threads/${uuid}/)?turns)?|assets|skill-reviews(?:/${uuid})?))?$`);
 const deploymentContentPost = new RegExp(`^/admin/deployment/workspaces/${uuid}/(?:knowledge|files|memories/(?:identified|semantic)|assets/${uuid}/restore|jobs/${uuid}/(?:retry|cancel)|skill-reviews/${uuid}/(?:decision|publish))$`);
 const deploymentContentItem = new RegExp(`^/admin/deployment/workspaces/${uuid}/(?:assets|events)/${uuid}$`);
 const deploymentJob = new RegExp(`^/admin/deployment/workspaces/${uuid}/jobs/${uuid}$`);
@@ -25,28 +24,23 @@ const globalReviewRead = new RegExp(`^/admin/deployment/global-knowledge(?:/${uu
 const globalReviewWrite = new RegExp(`^/admin/deployment/global-knowledge/${uuid}/review$`);
 const rules: [string, RegExp][] = [
   ["GET", /^\/health\/(live|ready)$/],
-  ["GET", /^\/v1\/(whoami|session|session-threads|assets|runs)$/],
+  ["GET", /^\/v1\/(whoami|session|session-threads|assets)$/],
   ["GET", new RegExp(`^/v1/global-knowledge(?:/${uuid})?$`)],
   ["POST", /^\/v1\/global-knowledge$/],
   ["GET", new RegExp(`^/v1/sessions/${uuid}/(?:threads/${uuid}/)?turns$`)],
   ["DELETE", new RegExp(`^/v1/sessions/${uuid}(?:/turns/${uuid})?$`)],
-  ["GET", /^\/v1\/runs\/overview$/],
   [
     "POST",
     /^\/v1\/(search|context|knowledge|files|memories\/(identified|semantic|lookup)|captures\/(identified|semantic))$/,
   ],
-  ["GET", new RegExp(`^/v1/(assets|events|jobs|files|runs)/${uuid}$`)],
+  ["GET", new RegExp(`^/v1/(assets|events|jobs|files)/${uuid}$`)],
   ["GET", new RegExp(`^/v1/memories/long-term/${uuid}$`)],
   ["DELETE", new RegExp(`^/v1/(assets|events|files)/${uuid}$`)],
   ["POST", new RegExp(`^/v1/assets/${uuid}/restore$`)],
   ["POST", new RegExp(`^/v1/jobs/${uuid}/(retry|cancel)$`)],
-  ["GET", new RegExp(`^/v1/runs/${uuid}/prefix$`)],
-  ["GET", new RegExp(`^/v1/runs/${uuid}/pdf-source$`)],
-  ["GET", new RegExp(`^/v1/runs/${uuid}/verifications$`)],
   ["GET", new RegExp(`^/v1/skill-candidates/${uuid}$`)],
   ["PUT", new RegExp(`^/v1/skill-candidates/${uuid}$`)],
   ["POST", new RegExp(`^/v1/skill-candidates/${uuid}/reviews/${uuid}$`)],
-  ["GET", new RegExp(`^/v1/assets/${uuid}/runs$`)],
   ["GET", /^\/v1\/memory-properties\/[a-z0-9_.-]+$/],
 ];
 const security = {
@@ -161,10 +155,8 @@ export function createUiServer(options: ServerOptions) {
           || req.method === "PUT" && deploymentWorkspacePath.test(path)
           || req.method === "POST" && (deploymentContentPost.test(path) || globalReviewWrite.test(path) || deploymentRotate.test(path))
           || req.method === "DELETE" && deploymentContentItem.test(path);
-        const viewingAgents = req.method === "GET" && path === agentPath;
         if (
           !deploymentOperation &&
-          !viewingAgents &&
           !rules.some(
             ([method, pattern]) => method === req.method && pattern.test(path),
           )
@@ -173,11 +165,10 @@ export function createUiServer(options: ServerOptions) {
         const headers = new Headers();
         const authorization = req.headers.authorization;
         if (deploymentOperation) headers.set("authorization", sessions.deploymentAuthorization(req, new URL(origin)));
-        else if (!viewingAgents && authorization?.startsWith("Bearer ")) headers.set("authorization", authorization);
+        else if (authorization?.startsWith("Bearer ")) headers.set("authorization", authorization);
         else if (!path.startsWith("/health/")) {
           const workspace = sessions.authorization(req, new URL(origin));
           headers.set("authorization", workspace.authorization);
-          if (viewingAgents) headers.set("X-Origence-Workspace", workspace.workspaceId);
         }
         const payload = await body(req);
         for (const name of ["content-type", "idempotency-key"]) {

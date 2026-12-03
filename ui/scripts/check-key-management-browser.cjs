@@ -1,6 +1,6 @@
 // Real Chromium and Origence, with disposable loopback workspaces and tokens.
 const assert = require("node:assert/strict");
-const { randomUUID, randomBytes } = require("node:crypto");
+const { randomBytes } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
 const { mkdtemp, rm } = require("node:fs/promises");
@@ -77,16 +77,19 @@ async function run(binary) {
       return response.status;
     }, b.workspace_id);
     assert.equal(denied, 403);
-    const runId = randomUUID();
-    assert.equal((await call("/v1/runs", a.token, { run_id: runId, summary: "Private synthetic Run" })).status, 200);
-    assert.equal((await call(`/v1/runs/${runId}/events`, a.token, {
-      event_id: randomUUID(), reporter: "test", observed_at_ms: 0,
-      event: { kind: "result_reported", outcome: "unknown", summary: "Synthetic result" },
-    })).status, 200);
-    await nav.getByRole("button", { name: "调用链路", exact: true }).click();
-    await page.getByLabel("Run ID", { exact: true }).fill(runId);
-    await page.getByRole("button", { name: "查看链路", exact: true }).click();
-    await page.getByRole("button", { name: "选取依据并起草", exact: true }).click();
+    const seed = await call("/v1/knowledge", a.token, {
+      title: "Synthetic Skill basis", content: "Verify the result and retain exact evidence.", format: "text",
+    });
+    assert.ok(seed.ok);
+    const { asset_id: assetId, job_id: jobId } = await seed.json();
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const job = await (await call(`/v1/jobs/${jobId}`, a.token)).json();
+      if (job.state === "completed") break;
+      assert.ok(!["failed", "cancelled"].includes(job.state), job.state);
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    await page.goto(`${base}/#asset/${assetId}?version=1`);
+    await page.getByRole("button", { name: "从此版本起草 Skill", exact: true }).click();
     await page.getByLabel("Skill 名称", { exact: true }).fill("verify-synthetic-output");
     await page.getByLabel("描述", { exact: true }).fill("Check an output");
     await page.getByLabel("方法步骤", { exact: true }).fill("Verify the reported output independently.");

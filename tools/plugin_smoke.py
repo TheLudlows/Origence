@@ -122,7 +122,7 @@ def codex_tools(cli, project, env, forbidden, probe, bundled):
     with codex_session(cli, project, env, forbidden) as (rpc, thread):
         hook_entries = rpc("hooks/list", {"threadId": thread})["data"]
         hooks = [hook for entry in hook_entries for hook in entry["hooks"] if hook.get("pluginId") == PLUGIN]
-        expected_events = ["interrupt", "postToolUse", "sessionEnd", "stop", "userPromptSubmit"]
+        expected_events = ["sessionEnd", "stop", "userPromptSubmit"]
         require(sorted(hook["eventName"] for hook in hooks) == expected_events
                 and all(hook["enabled"] and hook["source"] == "plugin" for hook in hooks),
                 "Codex did not discover the expected enabled plugin events")
@@ -294,30 +294,16 @@ def check_packages():
         server = json.loads((package / manifest["mcpServers"]).read_text(encoding="utf-8"))["mcpServers"]["origence"]
         require("command" not in server and server["url"].endswith("/mcp"), "Plugin must use HTTP MCP")
         hooks = json.loads((package / manifest["hooks"]).read_text(encoding="utf-8"))["hooks"]
-        require({"UserPromptSubmit", "PostToolUse", "Stop"} <= hooks.keys(), "Plugin is missing lifecycle events")
+        expected = {"UserPromptSubmit", "Stop", "SessionEnd"}
+        if client == "claude-code":
+            expected.add("StopFailure")
+        require(hooks.keys() == expected, "Plugin must subscribe only to archive lifecycle events")
         for groups in hooks.values():
             for group in groups:
                 for handler in group["hooks"]:
                     command = json.dumps(handler)
                     require("node" in command and "entry.mjs" in command and "plugin-hook" not in command,
                             "Hook does not use the packaged Node entry point")
-
-
-def check_hook_run(host, summary, component, forbidden, workspace):
-    matches = [run for run in host.request("/v1/runs?limit=10", workspace=workspace)["items"] if run["summary"] == summary]
-    require(len(matches) == 1, "Plugin did not create one private Run for the synthetic prompt")
-    trace = host.request(f"/v1/runs/{matches[0]['run_id']}", workspace=workspace)
-    sanitized(trace, [*forbidden, "ORIGENCE_FIXTURE_PRIVATE_PROMPT", "Use the installed Origence tools"])
-    events = [item["report"]["event"] for item in trace["events"]]
-    require(any(event["kind"] == "coverage" and event["component"] == component for event in events),
-            "Plugin Run is missing the prompt coverage event")
-    require(any(event["kind"] == "result_reported" and event["outcome"] == "unknown" for event in events),
-            "Plugin Run is missing the terminal observation")
-    if component == "claude_code_hook":
-        tools = {event["tool"] for event in events if event["kind"] == "tool_reported"}
-        require({"mcp__origence__context_search", "mcp__origence__context_get"} <= tools,
-                "Plugin did not observe its own allowlisted MCP calls")
-    return matches[0]["run_id"]
 
 
 def publish_probe(host, label):
@@ -401,25 +387,14 @@ def main():
                 require(not (project / ".claude/settings.local.json").exists() and not (project / ".codex/hooks.json").exists(),
                         "Client project contains standalone Hook registration")
                 host.token = alternate["token"]
-                summary = "Codex turn (hook metadata only)" if label == "Codex" else "Claude Code prompt (hook metadata only)"
-                component = "codex_hook" if label == "Codex" else "claude_code_hook"
-                selected_run = check_hook_run(host, summary, component, forbidden, selected)
+                require(host.request("/v1/runs?limit=1", workspace=selected)["items"] == [],
+                        "Plugin created a Run in the selected workspace")
                 host.token = home["token"]
-                home_runs = host.request("/v1/runs?limit=10")["items"]
-                if label == "Codex":
-                    require(home_runs == [], "Codex reported a Run in the default workspace")
-                else:
-                    require(len(home_runs) == 1, "Claude should report one Run per workspace")
-                    home_run = check_hook_run(host, summary, component, forbidden, home["workspace_id"])
-                    require(home_run != selected_run, "Claude reused one Run across workspaces")
-                try:
-                    host.request(f"/v1/runs/{selected_run}")
-                    raise RuntimeError("The default workspace read the selected workspace's Run")
-                except urllib.error.HTTPError as error:
-                    require(error.code == 404, "Unexpected denial for the selected Run")
+                require(host.request("/v1/runs?limit=1")["items"] == [],
+                        "Plugin created a Run in the default workspace")
                 host.token = alternate["token"]
-                print(f"PASS {label}: install, separate default and selected workspace keys, historical v1 while v2 is published, "
-                      "writer Run hook in selected workspace, uninstall", flush=True)
+                print(f"PASS {label}: installation, workspace isolation, pinned lookup, uninstall; no automatic Runs",
+                      flush=True)
             print("PASS startup diagnostics, packaged hooks, and workspace isolation", flush=True)
 
 

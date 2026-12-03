@@ -50,11 +50,11 @@ test("proxy isolates credentials, preserves binary uploads and business errors",
   );
   assert.equal(a.user, "Bearer alice");
   assert.equal(b.user, "Bearer bob");
-  const verificationPath = "/api/v1/runs/22222222-2222-4222-8222-222222222222/verifications?limit=25";
-  const verificationResponse = await fetch(ui + verificationPath, { headers: { Authorization: "Bearer alice" } });
-  assert.equal(verificationResponse.status, 200);
-  assert.equal(received.at(-1).url, verificationPath.replace("/api", ""));
-  assert.equal(received.at(-1).key, "Bearer alice");
+  const blocked = ["/api/v1/runs", "/api/v1/runs/22222222-2222-4222-8222-222222222222/verifications", "/api/admin/agents"];
+  const forwarded = received.length;
+  for (const path of blocked)
+    assert.equal((await fetch(ui + path, { headers: { Authorization: "Bearer alice" } })).status, 404);
+  assert.equal(received.length, forwarded);
   const bytes = new Uint8Array([0, 255, 1, 128]);
   await fetch(ui + "/api/v1/files?name=中文.pdf&format=pdf", {
     method: "POST",
@@ -189,13 +189,10 @@ test("only administrator sessions can list or rotate the selected workspace key"
   const { headers, session } = await signIn({ workspace_key: workspaceKey });
   assert.deepEqual(session.workspaces.map(({ workspace_id }) => workspace_id), [adminWorkspace]);
   const workspacePath = `/admin/deployment/workspaces/${readerWorkspace}`;
-  const overviewPath = workspacePath + "/runs/overview?window=7d";
   const keys = ui + "/api" + workspacePath + "/keys";
   assert.equal((await fetch(keys, { headers })).status, 403);
   assert.equal((await fetch(keys + "/rotate", { method: "POST", headers: { ...headers, Origin: ui } })).status, 403);
   const operator = await signIn({ username: "operator", password });
-  assert.equal((await fetch(ui + "/api" + overviewPath, { headers })).status, 403);
-  assert.equal((await fetch(ui + "/api" + overviewPath, { headers: operator.headers })).status, 200);
   const threadTurns = `/sessions/${adminId}/threads/${readerWorkspace}/turns?after=1`;
   const workspaceHeaders = { Cookie: headers.Cookie, "X-Origence-Session": session.binding,
     "X-Origence-Workspace": adminWorkspace };
@@ -217,20 +214,14 @@ test("only administrator sessions can list or rotate the selected workspace key"
   ]) {
     assert.equal((await fetch(ui + "/api" + path, { method, headers: { ...operator.headers, Origin: ui } })).status, 404);
   }
-  const agents = ui + "/api/admin/agents";
-  assert.equal((await fetch(agents, { headers })).status, 200);
-  assert.equal((await fetch(agents, { headers: { ...headers, "X-Origence-Workspace": readerWorkspace } })).status, 403);
-  assert.equal((await fetch(agents, { headers: { Authorization: `Bearer ${workspaceKey}` } })).status, 401);
-  assert.equal((await fetch(agents, { method: "POST", headers })).status, 404);
+  assert.equal((await fetch(ui + "/api/admin/agents", { headers })).status, 404);
   assert.deepEqual(calls, [
-    [overviewPath, "GET", "Bearer deployment-secret", undefined, undefined],
     ["/v1/session-threads", "GET", `Bearer ${workspaceKey}`, undefined, undefined],
     ["/v1" + threadTurns, "GET", `Bearer ${workspaceKey}`, undefined, undefined],
     [workspacePath + "/session-threads", "GET", "Bearer deployment-secret", undefined, undefined],
     [workspacePath + threadTurns, "GET", "Bearer deployment-secret", undefined, undefined],
     [workspacePath + "/keys?limit=1", "GET", "Bearer deployment-secret", undefined, undefined],
     [workspacePath + "/keys/rotate", "POST", "Bearer deployment-secret", undefined, undefined],
-    ["/admin/agents", "GET", `Bearer ${workspaceKey}`, adminWorkspace, undefined],
   ]);
 });
 

@@ -27,7 +27,7 @@
 
 `--agent both` 可用同一地址和 Key 一次接好两端。省略 `--agent` 时安装 Claude Code。两端复用各自已安装的 CLI，或通过 npm 获取固定版本。若 CLI 不在 PATH，使用 `--claude` 或 `--codex` 指定路径。[客户端接入细节](CLIENTS.md)
 
-本机 API 通常是 `http://127.0.0.1:8080`，远程地址使用 HTTPS，省略 `/mcp`。交互安装会验证已有工作区 Key，再询问是否沿用。按回车沿用，输入 `n` 更换。没有已有 Key、格式无效或 API 返回 401 时，安装器会提示输入 Key，输入不回显。可用 `--endpoint` 指定地址，用 `--token` 显式传入 Key。自动化优先通过启动环境传入 `OC_SERVER_URL` 和 `OC_API_KEY` 后加 `--from-env`，跳过交互，并避免 Key 进入命令行历史。MCP 检索和 Run Hook 上报使用工作区 Key。Hook 使用插件自带的 Node.js 实现。
+本机 API 通常是 `http://127.0.0.1:8080`，远程地址使用 HTTPS，省略 `/mcp`。交互安装会验证已有工作区 Key，再询问是否沿用。按回车沿用，输入 `n` 更换。没有已有 Key、格式无效或 API 返回 401 时，安装器会提示输入 Key，输入不回显。可用 `--endpoint` 指定地址，用 `--token` 显式传入 Key。自动化优先通过启动环境传入 `OC_SERVER_URL` 和 `OC_API_KEY` 后加 `--from-env`，跳过交互，并避免 Key 进入命令行历史。MCP 检索和私有会话归档使用工作区 Key。Hook 使用插件自带的 Node.js 实现。
 
 接入脚本核对 API、Key 所属工作区和 MCP 工具，再安装 Agent 插件，保存客户端与 Hook 所需的用户环境和 PATH。Codex 非默认地址通过官方 CLI 配置，已有冲突的 MCP 配置会报错并要求用户处理。接入脚本只使用已有 API，负责把 Node.js 放进客户端的 PATH。
 
@@ -53,7 +53,7 @@ Windows 的 Agent 接入仅在用户环境变量 `OC_API_KEY` 中持久化工作
 
 控制台在安装时取得部署管理员凭据后启用账号密码登录。只提供工作区 Key 时，使用该 Key 登录控制台。
 
-首次启动自动创建部署管理员。连接本机 HTTP API 的回环控制台使用 `admin` 和固定密码 `123`。连接远程 API 安装管理员控制台时，安装器生成随机密码。部署摘要列出控制台地址和登录方式，交互式终端摘要也会显示管理员密码。可用 `--credentials-file <路径>` 导出登录信息。要在输出中显示 API Key，或在 JSON 中显示密码，须显式使用 `--show-secrets`。用管理员账号创建工作空间，再用该空间的 Key 接入 Agent。已有服务可以用工作空间 Key 接入，也可以设置 `ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY` 以管理员身份安装控制台。`--verify-write` 需要提供有写权限的工作空间 Key。
+首次启动自动创建部署管理员。连接本机 HTTP API 的回环控制台使用 `admin` 和固定密码 `123`。连接远程 API 安装管理员控制台时，安装器生成随机密码。部署摘要列出控制台地址和登录方式，交互式终端摘要也会显示管理员密码。可用 `--credentials-file <路径>` 导出登录信息。要在输出中显示 API Key，或在 JSON 中显示密码，须显式使用 `--show-secrets`。用管理员账号创建工作空间，再用该空间的 Key 接入 Agent。已有服务可以用工作空间 Key 接入，也可以设置 `ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY` 以管理员身份安装控制台。
 
 从仓库运行 `./bin/origence-deploy uninstall` 或 `.\bin\origence-deploy.cmd uninstall`。它停止部署脚本管理的进程，清理其管理的账号配置，并保留数据库、备份、已导出的凭据文件和 Agent 插件。以前的一键安装记录会按所属范围读取，完整撤销旧安装时分别执行两个卸载命令。日志与私有状态位于 Windows 的 `%LOCALAPPDATA%\Origence\installer` 或 Unix 的 `~/.origence/installer`。
 

@@ -82,21 +82,24 @@ def main():
                 updated = request("/v1/knowledge", {"title": "Atlas 手册 v2", "content": "Atlas 新版操作说明", "format": "text", "asset_id": knowledge["asset_id"], "expected_version": 1})
                 finish(updated)
                 require(request(f'/v1/assets/{knowledge["asset_id"]}?version=1')["title"] == "Atlas 发布手册", "historical title changed")
-                run = str(uuid.uuid4())
-                host.request("/v1/runs", {"run_id": run, "summary": "UI smoke private Run"})
-                host.request(f"/v1/runs/{run}/context", {"event_id": str(uuid.uuid4()), "context": {"query": "Atlas"}})
-                require(request("/v1/runs")["items"][0]["run_id"] == run, "run catalog missing owner record")
-                trace = request(f"/v1/runs/{run}")
-                require(trace["events"][0]["evidence_origin"] == "server_prepared", "preparation origin lost")
-                require(request("/v1/runs", key=other["token"])["items"] == [], "private Run leaked to another key")
+                owner_session = host.request("/v1/session")["session_id"]
+                turn = str(uuid.uuid4())
+                host.request(f"/v1/sessions/{owner_session}/turns", {
+                    "turn_id": turn, "question": "Private synthetic question",
+                    "answer": "Private synthetic answer", "used_evidence": [],
+                })
+                require(request("/v1/session-threads")["items"][0]["session_id"] == owner_session,
+                        "console did not list the owner's private archive")
+                require(not request("/v1/session-threads", key=other["token"])["items"],
+                        "console listed another workspace's archive")
                 try:
-                    request(f"/v1/runs/{run}", key=other["token"])
-                    raise RuntimeError("private Run detail leaked")
+                    request("/v1/runs")
+                    raise RuntimeError("console proxy still exposes Runs")
                 except urllib.error.HTTPError as error:
-                    require(error.code == 404, "unexpected private Run denial")
+                    require(error.code == 404, "unexpected denial for removed Run route")
                 request("/v1/events/" + memory["source_event_id"], method="DELETE")
                 require(request("/v1/assets?kind=memory")["items"] == [], "withdrawn source remained visible")
-                print("PASS: Node UI -> Origence -> real AnySeek: identity, upload, publication, catalogs, history, search, context, private Run isolation and source withdrawal")
+                print("PASS: Node UI -> Origence -> real AnySeek: identity, upload, publication, catalogs, history, search, context, source withdrawal and removed Trace proxy")
             finally:
                 process.terminate()
                 try:

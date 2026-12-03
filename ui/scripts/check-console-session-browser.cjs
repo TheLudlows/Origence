@@ -195,8 +195,6 @@ async function run() {
     await threadRow.click();
     await keyPage.getByText("归档原文", { exact: true }).waitFor();
     assert.equal(await keyPage.evaluate(() => localStorage.length), 0);
-    await keyPage.getByRole("button", { name: "Agent 连接", exact: true }).click();
-    await keyPage.getByRole("cell", { name: "Codex", exact: true }).waitFor();
     console.log("PASS workspace Key sign-in, legacy bookmark redirect, and read-only session controls (synthetic HTTP, Chromium)");
     await keyPage.goto(`${keyBase}/#asset/${alpha}?version=1`);
     await keyPage.getByRole("button", { name: "提交到全局知识审核" }).click();
@@ -215,12 +213,6 @@ async function run() {
     await threadRow.click();
     await keyPage.getByText("管理员查看原始会话", { exact: true }).waitFor();
     assert.equal(await keyPage.getByRole("button", { name: /删除|清空/ }).count(), 0);
-    await keyPage.getByRole("button", { name: "运行总览", exact: true }).click();
-    await keyPage.getByText("新建运行 1 条", { exact: true }).waitFor();
-    await keyPage.getByRole("button", { name: "调用链路", exact: true }).click();
-    await keyPage.getByRole("button", { name: "查看链路 →", exact: true }).click();
-    await keyPage.getByText("Trace sample", { exact: true }).waitFor();
-    await keyPage.getByRole("heading", { name: "事件顺序", exact: true }).waitFor();
     await keyPage.getByRole("button", { name: "记忆", exact: true }).click();
     const findMemory = keyPage.getByLabel("查找已加载记忆");
     await findMemory.fill("no such text");

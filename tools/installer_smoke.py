@@ -151,7 +151,6 @@ def check_hook(project, env, credentials, archive_project):
             "The console login confirmed another workspace")
     headers = {"Cookie": session["Set-Cookie"].split(";")[0], "X-Origence-Workspace": workspace,
                "X-Origence-Session": profile["session"]["binding"]}
-    before, _ = request(ui + "/api/v1/runs", headers=headers)
     hook_env = dict(env, OC_API_KEY=credentials["token"], OC_SERVER_URL=credentials["endpoint"],
                     OC_WORKSPACE_ID=workspace, OC_TURN_SYNC_PROJECT=archive_project,
                     CLAUDE_PLUGIN_DATA=str(Path(archive_project).parent / "plugin data"))
@@ -170,13 +169,6 @@ def check_hook(project, env, credentials, archive_project):
     question, answer = "Installer synthetic question", "Installer synthetic answer"
     invoke_hook("UserPromptSubmit", prompt_id=prompt_id, prompt=question)
     deferred = invoke_hook("Stop", prompt_id=prompt_id, last_assistant_message=answer)
-    after, _ = request(ui + "/api/v1/runs", headers=headers)
-    ids = {entry["run_id"] for entry in before["items"]}
-    added = [entry for entry in after["items"] if entry["run_id"] not in ids]
-    require(len(added) == 1, "The actual Claude Hook entry point must produce one visible private Run")
-    detail, _ = request(ui + "/api/v1/runs/" + added[0]["run_id"], headers=headers)
-    require(any(item["report"].get("event", {}).get("component") == "claude_code_hook" for item in detail["events"]),
-            "The UI response did not contain the recorded Claude hook event")
     request(ui + "/api/console/session", headers=dict(headers, Origin=ui), method="DELETE")
     api = credentials["endpoint"]
     auth = {"Authorization": "Bearer " + credentials["token"], "X-Origence-Workspace": workspace}
@@ -196,13 +188,13 @@ def check_hook(project, env, credentials, archive_project):
     require(turn["question"] == question and turn["answer"] == answer, "The archived turn did not round-trip")
     if replayed:
         print("PASS deferred private turn delivered by a subsequent Hook process")
-    return added[0]["run_id"]
+    return {"question": question, "answer": answer}
 
 
-def check_browser(env, credentials, run, forbidden):
+def check_browser(env, credentials, turn, forbidden):
     info = {name: credentials[name] for name in ("ui", "token")}
     child = subprocess.run(["node", str(REPO / "ui/scripts/check-installer-browser.cjs")],
-                           env=env, input=json.dumps(dict(info, run=run)), capture_output=True,
+                           env=env, input=json.dumps(dict(info, turn=turn)), capture_output=True,
                            encoding="utf-8", timeout=45)
     sanitized(child.stdout + child.stderr, forbidden)
     require(child.returncode == 0, child.stderr[-2000:])
@@ -296,10 +288,10 @@ def smoke(binary, claude, codex, root, browser):
         credentials.update(token=created["key"]["token"], workspace_id=created["workspace_id"])
         forbidden.append(credentials["token"])
         initial_env = dict(env, OC_SERVER_URL=endpoint, OC_API_KEY=credentials["token"])
-        first = installer(initial_env, ["install", "--from-env", "--force", "--verify-write"],
+        first = installer(initial_env, ["install", "--from-env", "--force"],
                           forbidden, entry=deploy_cmd, cwd=root)
         require(first["whoami"]["detail"]["role"] == "workspace"
-                and first["write-check"]["status"] == "success", "Existing workspace must support a write check")
+                and first["console-session"]["status"] == "success", "Existing workspace must support console sign-in")
         config = json.loads(state.read_text(encoding="utf-8"))["deploy"]["config"]
         require(config["password"] == "123", "Forced local setup must retain the fixed admin password")
         require((state.parent / "console-accounts.db").is_file()
@@ -314,10 +306,10 @@ def smoke(binary, claude, codex, root, browser):
                     "Deployment must protect exported credentials and leave shell config alone")
         env_key = dict(env, OC_SERVER_URL=endpoint, OC_API_KEY=credentials["token"])
         deployed = json.loads(state.read_text(encoding="utf-8"))["deploy"]
-        second = installer(env_key, ["install", "--from-env", "--verify-write"], forbidden, entry=deploy_cmd, cwd=root)
+        second = installer(env_key, ["install", "--from-env"], forbidden, entry=deploy_cmd, cwd=root)
         require(second["api"]["status"] == second["ui"]["status"] == "skipped" and
-                second["write-check"]["detail"] == first["write-check"]["detail"],
-                "Deployment rerun must reuse its API, console and probe")
+                second["console-session"]["detail"] == first["console-session"]["detail"],
+                "Deployment rerun must reuse its API and console")
         failure = installer(dict(env_key, OC_API_KEY=invalid), ["install", "--from-env", *setup_args],
                             [*forbidden, invalid], expected=1, entry=setup_cmd, cwd=root)
         require("401" in failure["installation"]["detail"], "Rejected key must yield an actionable 401")
@@ -398,9 +390,9 @@ def smoke(binary, claude, codex, root, browser):
         scoped = dict(env_key, OC_WORKSPACE_ID=credentials["workspace_id"])
         require(Path(inherited).resolve() == project.resolve(), "New sessions must inherit the setup project's Git root")
         check_codex(codex, root / "Codex synthetic project", scoped, credentials, forbidden)
-        hook_run = check_hook(subdir, env, credentials, inherited)
+        turn = check_hook(subdir, env, credentials, inherited)
         if browser:
-            check_browser(env, credentials, hook_run, forbidden)
+            check_browser(env, credentials, turn, forbidden)
 
         stdout, stderr = interactive_installer(env_key, ["install", "--from-env", *setup_args, "--turn-sync-all-projects"],
                                                [], forbidden, cwd=root, tty=True)

@@ -20,7 +20,6 @@ const usage = `Usage: origence-deploy install [--endpoint URL] [--token KEY | --
 --data-dir PATH          Local backend data directory
 --ui-port PORT           Console port on 127.0.0.1 (default 3000)
 --origence PATH          Origence executable, if it is outside PATH and the checkout
---verify-write           Create one labeled test Run and read it through the console
 --show-secrets           Print console and supplied workspace credentials to stdout
 --credentials-file PATH  Write a new private JSON file outside Git (never overwrites)
 --json                   Emit JSON Lines, even in a terminal
@@ -222,18 +221,6 @@ async function install(state, args, terminalOutput) {
   try {
     status("console-session", "success", { mode, workspace_id: config.workspace, role: who?.role ?? "deployment_admin" });
     if (deploymentKey) status("deployment-admin-session", "success", "Verified the deployment administrator account.");
-    if (args["verify-write"] && mcp) {
-      state.value.probes ??= {};
-      const scope = [endpoint.origin, who.workspace_id, who.id].join("/");
-      const run = state.value.probes[scope] ??= randomUUID();
-      state.save();
-      await mcp.call("context_run_create", { run_id: run, summary: "Origence installer connectivity check" });
-      const read = await consoleSession.read(mode === "deployment"
-        ? `/admin/deployment/workspaces/${config.workspace}/runs/${run}`
-        : "/v1/runs/" + run);
-      check(read.run?.run_id === run, "The console did not return the written Run.");
-      status("write-check", "success", { run_id: run, url: mode === "deployment" ? ui : ui + "/#runs/" + run });
-    } else status("write-check", "skipped", "Use --verify-write to record one labeled test Run.");
   } finally {
     await consoleSession.logout().catch(() => {});
   }
@@ -280,5 +267,5 @@ async function install(state, args, terminalOutput) {
 await runInstaller({
   name: "origence-deploy", scope: "deploy", usage, install, uninstall,
   strings: ["endpoint", "token", "data-dir", "ui-port", "origence", "credentials-file"],
-  flags: ["verify-write", "show-secrets"],
+  flags: ["show-secrets"],
 });
