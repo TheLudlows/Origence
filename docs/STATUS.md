@@ -146,6 +146,8 @@ CI 保留 Node UI 构建、真实 UI 门禁和固定夹具缓存，缓存与检�
 
 ## 下一步
 
+P2 本地试验显示，原生 Hybrid 少一次引擎评分调用，当前负载的端到端 p95 未改善。1,000 条向量的 ANN 对照有召回损失，保留全簇扫描。事件时间和显式实体一跳通过了 HTTP 和 SDK 的引擎验证，应用接入需要可信投影及最终权威核对。[P2 实验结果](VALIDATION.md#anyseek-202-p2)
+
 按 [#91](https://github.com/TheLudlows/Origence/issues/91) 冻结客户端、模型和任务材料，验证归档、Skill 复用，以及从 Run 经上下文或 Skill 到结果的追溯，并完成独立签认。
 
 ## 范围与证据
