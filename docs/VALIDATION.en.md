@@ -51,6 +51,8 @@ Windows x86-64, Rust 1.98.0, Node.js 24.15.0, baseline `668bcbf` plus this chang
 `npm.cmd test` passed 35 tests in an isolated UI build directory, including opening a thread, restoring focus on return, and forwarding the new endpoints. `node --disable-warning=ExperimentalWarning --test tools/plugin-hook.test.mjs` passed 4 tests.
 Manual SQLite review verified single-relation catalog queries and scope and source rechecks after body retrieval. This run used fresh databases and left the running database untouched. The Linux and Chromium browser checks were outside this run.
 
+On 2026-12-03, [#205](https://github.com/TheLudlows/Origence/pull/205) was retested on main `a0f076f`. Linux Rust 1.98.0 passed formatting, strict Clippy with default and host-only features, and all 211 `local` tests. Embedded and standalone AnySeek both passed the real MCP smoke, which checked the optional `client_thread` fields and client enum and submitted a threaded archive. Node.js 24.22.1 passed four Hook tests, 35 UI tests, and the Chromium synthetic session flow. A controlled spool lock test verified that a duplicate SessionEnd can finish silently, that later replay sends the same archive, and that unfinished prompts are cleared. Native Windows was outside this local rerun.
+
 <a id="anyseek-issue-202"></a>
 ## 2026-12-02 · AnySeek retrieval follow-up (#202)
 

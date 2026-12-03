@@ -54,6 +54,8 @@ Windows x86-64、Rust 1.98.0、Node.js 24.15.0，基于 `668bcbf` 加本次改�
 `npm.cmd test` 在隔离的 UI 构建目录通过 35 项。进出详情、返回焦点和新接口转发均有断言。`node --disable-warning=ExperimentalWarning --test tools/plugin-hook.test.mjs` 通过 4 项。
 手工复核新增 SQLite 查询，列表和详情目录分别单表读取，详情取回正文后的范围与来源复核保留。现有数据库未迁移，本轮未运行 Linux 或 Chromium 浏览器脚本。
 
+2026-12-03，在主干 `a0f076f` 上复验 [#205](https://github.com/TheLudlows/Origence/pull/205)。Linux Rust 1.98.0 通过格式检查、默认及 host-only 严格 Clippy 和 `local` 的 211 项测试。真实嵌入式及独立 AnySeek 的 MCP 冒烟均通过，断言 `client_thread` 可选、字段类型和客户端枚举，并提交带线程的归档。Node.js 24.22.1 的 4 项 Hook 测试、35 项 UI 测试和 Chromium 合成会话流程通过。可控队列锁竞争确认重复 SessionEnd 仍可静默结束，后续重放使用同一归档且会清除未完成提示。此次本地未重跑原生 Windows。
+
 <a id="anyseek-issue-202"></a>
 ## 2026-12-02 · AnySeek 检索后续优化（#202）
 

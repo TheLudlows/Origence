@@ -184,7 +184,8 @@ export async function syncArchive(context, input, configured) {
     client, pathBytes(project), base, rawUuid(workspace ?? undefined), token);
   const directory = spoolDirectory(data, project, "turns-" + scope + ".queue", { allProjects });
   const queue = spool(directory, "turns-v1.json", 16 * 1024 * 1024, initial, valid);
-  let target = queue.read().target;
+  const snapshot = queue.read();
+  let target = snapshot.target;
   if (!target) {
     if (event.kind !== "UserPromptSubmit" || !event.text) return;
     target = (await identify(scopedHost(context), workspace))?.target;
@@ -193,14 +194,18 @@ export async function syncArchive(context, input, configured) {
   if (!uuid(target.tenant) || !uuid(target.workspace) || !uuid(target.logical_key) || !uuid(target.session) ||
       workspace && target.workspace !== workspace) throw new Error("invalid archive target");
   let notice;
-  try {
-    notice = queue.update(state => {
-      if (state.target && !sameTarget(state.target, target)) throw new Error("archive scope changed");
-      state.target = target;
-      return observe(state, event, client);
-    });
-  } catch {
-    notice = "a turn could not be recorded";
+  // A completed session only needs to flush pending turns. Avoid contending
+  // for the state writer when another sender is already persisting a receipt.
+  if (event.kind !== "SessionEnd" || snapshot.prompts.some(prompt => prompt.session === event.sessionKey)) {
+    try {
+      notice = queue.update(state => {
+        if (state.target && !sameTarget(state.target, target)) throw new Error("archive scope changed");
+        state.target = target;
+        return observe(state, event, client);
+      });
+    } catch {
+      notice = "a turn could not be recorded";
+    }
   }
   if (!["Stop", "SessionEnd"].includes(event.kind)) return notice;
   const delivered = await deliver(queue, context, target).catch(() => "delivery deferred");

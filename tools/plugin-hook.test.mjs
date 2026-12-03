@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -100,6 +100,7 @@ test("all-directory archiving accepts private plugin data under the home directo
   const key = "6018ceee-51e1-4d40-8740-e9289f2a9258";
   const tenant = "c683dc0c-b5a3-4f0f-b6f9-2b0e3e012546";
   const saved = [];
+  let loseReceipt = false;
   let requests = 0;
   const server = createServer(async (req, res) => {
     requests++;
@@ -113,6 +114,11 @@ test("all-directory archiving accepts private plugin data under the home directo
       for await (const bytes of req) body += bytes.toString("utf8");
       const turn = JSON.parse(body);
       saved.push(turn);
+      if (loseReceipt) {
+        res.writeHead(503);
+        res.end("{}");
+        return;
+      }
       res.end(JSON.stringify({ state: "archived", session_id: session, turn_id: turn.turn_id, source_event_id: key }));
     } else {
       res.writeHead(404);
@@ -143,4 +149,30 @@ test("all-directory archiving accepts private plugin data under the home directo
   assert.equal(saved.length, 1);
   assert.equal(saved[0].question, "Question from home");
   assert.equal(saved[0].answer, "Answer from home");
+
+  const retry = { ...turn, prompt_id: "prompt-to-retry" };
+  await syncArchive(context, { ...prompt, ...retry }, "*");
+  loseReceipt = true;
+  assert.equal(await syncArchive(context, { ...stop, ...retry }, "*"), "delivery deferred");
+  loseReceipt = false;
+  const queues = readdirSync(data);
+  assert.equal(queues.length, 1);
+  const queue = spool(join(data, queues[0]), "turns-v1.json", 16 * 1024 * 1024, initial, valid);
+  const end = { ...turn, hook_event_name: "SessionEnd" };
+  let duplicate;
+  await queue.send(async () => {
+    queue.update(() => {
+      duplicate = syncArchive(context, end, "*");
+    });
+    assert.equal(await duplicate, undefined);
+  });
+  assert.equal(saved.length, 2);
+  assert.equal(await syncArchive(context, end, "*"), undefined);
+  assert.equal(saved.length, 3);
+  assert.deepEqual(saved[1], saved[2]);
+
+  await syncArchive(context, { ...prompt, prompt_id: "unfinished" }, "*");
+  assert.equal(queue.read().prompts.length, 1);
+  assert.equal(await syncArchive(context, end, "*"), undefined);
+  assert.equal(queue.read().prompts.length, 0);
 });
