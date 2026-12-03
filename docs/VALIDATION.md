@@ -7,6 +7,17 @@
 最新本地检查见首节；后续历史结果只适用于各自注明的提交，不代表本次 CI 状态。
 当前能力和后续工作见 [STATUS](STATUS.md)，本文只登记证据与限制。
 
+<a id="anyseek-private-turn-group-read"></a>
+## 2026-12-03 · 私有会话单轮组读（#202 P1.6）
+
+Origence 基线 `34beaf0cd5ee1a3b1e2112be8aa53ddb63576d1e`。嵌入式 SDK 和独立 HTTP 服务均固定为 AnySeek [#296](https://github.com/TheLudlows/anyseek/pull/296) 的合入提交 `6f2107797277a645767d66983f239763be0a0c19`。`Cargo.lock` 只更新 AnySeek 源引用。`host` 特性构建的依赖树不含内嵌 SDK。
+
+真实 `GET /v1/sessions/{session}/turns/{turn}` 每轮只发一次组读，取代两次组版本请求和一次正文查询。集合配置检查仍单独执行。正文与投影成员、来源、序号、摘要、租户授权及交付前的权威核验继续生效。分页仍沿用原目录顺序并逐轮回读。
+
+Linux 用 Rust 1.98.0 构建 Origence，使用 Rust 1.99.1 从合入提交构建独立 AnySeek。通过 `cargo fmt --all -- --check`、默认及 `--no-default-features --features host` 的 `cargo clippy --locked --offline --all-targets -j 2 -- -D warnings`。定向 `session_feedback::`（15）、`mcp_runs::`（3）和 `native_archive_orders_and_recovers_groups`（1）均通过。
+
+在新建合成目录中，`tools/private_archive_smoke.py --binary <origence>` 使用嵌入式 SDK 通过，加入 `--anyseek-binary <anyseek_server>` 的独立模式也通过。覆盖重开、同版本配套备份恢复，以及 HTTP 路径的错组、错切点、缺组或成员、正文损坏、丢响应恢复、工作区 Key 轮换和依赖撤回。普通 CI 运行这两种冒烟。此次本地验收未覆盖原生 Windows 和真实 S3。
+
 <a id="anyseek-readiness-p19"></a>
 ## 2026-12-03 · 启动与就绪检查去重（#202 P1.9）
 
