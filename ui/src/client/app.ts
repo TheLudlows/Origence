@@ -1,6 +1,5 @@
 import { sessionsPage } from "./sessions.js";
 import { api, ApiError } from "./api.js";
-import { agentsPage } from "./agents.js";
 import { assetDetail, assetsPage } from "./assets.js";
 import { deploymentConsole } from "./deployment.js";
 import { globalKnowledgePage } from "./global-knowledge.js";
@@ -20,19 +19,17 @@ import {
   type ViewContext,
 } from "./components.js";
 import { contextPage } from "./context.js";
-import { overview, runsPage } from "./runs.js";
+import { overview } from "./overview.js";
 import type { ConsoleSession, ConsoleSessionResponse, ConsoleWorkspace } from "./types.js";
 
 const mount = document.getElementById("app")!;
 const pages = [
-  ["overview", "运行总览"],
-  ["runs", "调用链路"],
+  ["overview", "工作区概览"],
   ["memory", "记忆管理"],
   ["knowledge", "知识管理"],
   ["global-knowledge", "全局知识"],
   ["contexts", "上下文工作台"],
   ["sessions", "会话"],
-  ["agents", "Agent 连接"],
 ] as const;
 const sessionPath = "/console/session";
 let session: ConsoleSession | null = null;
@@ -267,14 +264,12 @@ async function render() {
   try {
     content.replaceChildren();
     if (page === "overview") await overview(content, ctx, activeWorkspace.workspace_id);
-    else if (page === "runs") await runsPage(content, ctx, id);
     else if (page === "memory" || page === "knowledge")
       await assetsPage(content, page, ctx);
     else if (page === "global-knowledge")
       await globalKnowledgePage(content, ctx, id);
     else if (page === "contexts") contextPage(content, ctx);
     else if (page === "sessions") sessionsPage(content, "/v1", ctx.signal);
-    else if (page === "agents") agentsPage(content, ctx, activeWorkspace.workspace_id);
     else if (page === "asset" && id)
       await assetDetail(content, id, version, ctx);
     else content.append(heading("页面不存在", "请使用左侧导航选择功能。"));

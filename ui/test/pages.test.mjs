@@ -467,94 +467,19 @@ test("five-page DOM flows preserve API contracts, retry identity, version links 
     assert.ok(label, `Missing field ${text}`);
     return label.querySelector("input,select,textarea");
   };
-  const coveragePanel = () => [...document.querySelectorAll("section")].find(
-    (section) => section.querySelector("h2")?.textContent === "采集声明",
-  );
   await import("../dist/client/app.js");
-  await t.test("login and real-scope overview", async () => {
+  await t.test("login shows the workspace status and no Run or Agent monitoring navigation", async () => {
     await wait(() => document.querySelector("input[type=password]"));
     control("账号").value = "fixture-user";
     control("密码").value = "disposable-fixture-password";
     document.querySelector("form").requestSubmit();
-    await wait(
-      () =>
-        document.querySelector("nav") &&
-        document.body.textContent.includes("fixture task"),
-    );
-    assert.equal(document.querySelector("h1").textContent, "运行总览");
+    await wait(() => document.querySelector(".stat-health.is-ready"));
+    assert.equal(document.querySelector("h1").textContent, "工作区概览");
     assert.equal(document.querySelector("main header code").textContent, ids.asset);
-    assert.ok(!document.querySelector(".sidebar").textContent.includes("工作区 ID"));
-    assert.ok(document.body.textContent.includes("服务就绪状态"));
-    assert.ok(!document.body.textContent.includes("本页运行数"));
-    const otherRun = [...document.querySelectorAll("tbody tr")].find((row) => row.textContent.includes(ids.otherKey));
-    assert.ok(otherRun.textContent.includes("其他 Key 的任务"));
-    assert.ok(otherRun.textContent.includes("上报失败"));
-    assert.equal(otherRun.querySelector("button").textContent, "查看链路 →");
-    const trend = [...document.querySelectorAll("section")].find(
-      (section) => section.querySelector("h2")?.textContent === "运行创建趋势",
-    );
-    await wait(() => trend.textContent.includes("新建运行 31 条"));
-    const bars = () => [...trend.querySelectorAll(".run-chart-bar")];
-    assert.equal(bars().length, 24);
-    assert.equal(bars().filter((bar) => bar.tabIndex === 0).length, 1);
-    assert.match(bars()[0].getAttribute("aria-label"), /新建 31 个 Run$/);
-    assert.match(bars()[1].getAttribute("aria-label"), /新建 0 个 Run$/);
-    assert.equal(trend.querySelector("details"), null);
-    assert.doesNotMatch(trend.textContent, /运行计量|已上报数值/);
-    assert.ok(document.body.textContent.includes("fixture task"));
-    const range = control("统计范围", trend);
-    range.value = "7d";
-    range.dispatchEvent(new Event("change"));
-    await wait(() => trend.textContent.includes("新建运行 34 条"));
-    assert.equal(bars().length, 7);
-    assert.doesNotMatch(trend.textContent, /运行计量|已上报数值/);
-    overviewUnavailable = true;
-    range.value = "24h";
-    range.dispatchEvent(new Event("change"));
-    await wait(() => trend.textContent.includes("创建量暂不可用"));
-    assert.equal(bars().length, 0);
-    assert.ok(document.body.textContent.includes("fixture task"));
-    overviewUnavailable = false;
-    click("重试读取创建量", trend);
-    await wait(() => trend.textContent.includes("新建运行 31 条"));
-    overviewEmpty = true;
-    range.value = "7d";
-    range.dispatchEvent(new Event("change"));
-    await wait(() => trend.textContent.includes("新建运行 0 条"));
-    assert.equal(bars().length, 7);
-    assert.equal(trend.querySelector(".run-chart-baseline").style.bottom, "0%");
-    assert.equal(trend.querySelectorAll(".run-chart-mark.is-zero").length, 7);
-    overviewEmpty = false;
+    assert.match(document.querySelector("nav").textContent, /会话/);
+    assert.doesNotMatch(document.querySelector("nav").textContent, /调用链路|Agent 连接/);
     assert.equal(window.localStorage.length, 0);
     assert.equal(window.sessionStorage.length, 0);
-  });
-  await t.test("administrator opens another Key's trace with read-only controls", async () => {
-    click("调用链路");
-    const otherRow = () => [...document.querySelectorAll("main tbody tr")].find((row) => row.textContent.includes(ids.otherKey));
-    await wait(otherRow);
-    assert.ok(document.querySelector("main tbody").textContent.includes("仅所有者可查看链路"));
-    click("查看链路 →", otherRow());
-    await wait(() => document.body.textContent.includes("Other Key recorded result"));
-    const main = document.querySelector("main");
-    assert.ok(main.textContent.includes("Other Key execution"));
-    assert.ok(!main.textContent.includes("获取此处的固定前缀摘要"));
-    assert.ok([...main.querySelectorAll("section")].filter((section) =>
-      ["外部核验记录", "Skill 候选"].includes(section.querySelector("h2")?.textContent),
-    ).every((section) => section.hidden));
-  });
-  await t.test("administrator Agent list distinguishes active requests, failures, and empty results", async () => {
-    click("Agent 连接");
-    await wait(() => document.body.textContent.includes("Codex、Claude Code"));
-    assert.equal(document.querySelector("h1").textContent, "Agent 连接");
-    assert.ok(document.body.textContent.includes("正在处理（2）"));
-    assert.ok(document.body.textContent.includes(ids.otherKey));
-    agentState = "unavailable";
-    click("刷新");
-    await wait(() => document.body.textContent.includes("连接列表不可读取"));
-    assert.ok(!document.body.textContent.includes(ids.otherKey));
-    agentState = "empty";
-    click("刷新");
-    await wait(() => document.body.textContent.includes("暂无 Agent 活动"));
   });
   await t.test(
     "memory form retries the same operation without silent version overwrite",
@@ -777,7 +702,7 @@ test("five-page DOM flows preserve API contracts, retry identity, version links 
         document.body.textContent.includes("32 / 4,000 UTF-8 字节"),
       );
       assert.equal(document.querySelector("img"), null);
-      assert.ok(document.body.textContent.includes("不是历史 Run 快照"));
+      assert.ok(document.body.textContent.includes("不代表客户端已收到"));
     },
   );
   await t.test("PDF source distinguishes page locator from unavailable page text", async () => {
@@ -797,188 +722,14 @@ test("five-page DOM flows preserve API contracts, retry identity, version links 
       target.root.remove();
     }
   });
-  await t.test("Run preparation links to the exact asset version", async () => {
-    click("调用链路");
-    await wait(() => document.body.textContent.includes("fixture task"));
-    click("查看链路 →");
-    await wait(
-      () =>
-        document.querySelector("h1")?.textContent === "Run 详情" &&
-        document.body.textContent.includes("context_prepared"),
-    );
-    await wait(() => document.body.textContent.includes("外部结论：失败"));
-    assert.ok(document.body.textContent.includes("已撤销的外部核验"));
-    assert.ok(document.body.textContent.includes("关联的外部核验"));
-    assert.ok(document.body.textContent.includes("review:case-17"));
-    assert.ok(document.body.textContent.includes("实际使用的 Skill 版本：未知"));
-    assert.ok(document.body.textContent.includes("平台未核验其结论"));
-    assert.ok(document.body.textContent.includes("<img src=x> external tester"));
-    assert.equal(document.querySelectorAll("img").length, 0);
-    assert.ok(document.body.textContent.includes("未确认收到或使用"));
-    const events = [...document.querySelectorAll(".timeline button.event")];
-    assert.deepEqual(events.map((event) => event.querySelector(".badge").textContent), [
-      "服务端准备成功", "服务端准备失败", "客户端上报", "来源未知", "服务端准备成功", "客户端上报",
-      "客户端上报", "客户端上报",
-    ]);
-    assert.ok(document.body.textContent.includes("0 Token（模型服务上报）"));
-    assert.ok(document.body.textContent.includes("查询向量配置 SHA-256：" + "a".repeat(64)));
-    assert.ok(document.body.textContent.includes("不是 Agent 或整轮用量，不计算成本"));
-    events[1].click();
-    assert.ok(document.body.textContent.includes("未知（没有可用的模型服务上报）"));
-    assert.ok(!document.body.textContent.includes("0 Token（模型服务上报）"));
-    assert.ok(document.body.textContent.includes("服务端观察到准备失败；未准备上下文"));
-    assert.ok(document.body.textContent.includes("not_prepared"));
-    events[2].click();
-    assert.ok(document.body.textContent.includes("客户端上报；未经独立验证"));
-    assert.ok(!document.body.textContent.includes("上下文查询向量化 · 输入 Token"));
-    events[3].click();
-    assert.ok(document.body.textContent.includes("证据来源未知；不推断为服务端观察或客户端上报"));
-    events[4].click();
-    assert.ok(document.body.textContent.includes("未知（没有可用的模型服务上报）"));
-    assert.ok(!document.body.textContent.includes("查询向量配置 SHA-256："));
-    events[5].click();
-    assert.ok(!document.body.textContent.includes("上下文查询向量化 · 输入 Token"));
-    assert.ok(!document.body.textContent.includes("42 Token（模型服务上报）"));
-    verificationDenied = true;
-    click("刷新核验记录");
-    await wait(() => document.body.textContent.includes("source unavailable"));
-    assert.ok(!document.body.textContent.includes("synthetic missing output"));
-    assert.ok(!document.body.textContent.includes("review:case-17"));
-    assert.ok(!document.body.textContent.includes("<img src=x> external tester"));
-    verificationDenied = false;
-    click("刷新核验记录");
-    await wait(() => document.body.textContent.includes("synthetic missing output"));
-    events[0].click();
-    click("11111111 · v1");
-    await wait(
-      () =>
-        location.hash.includes("?version=1") &&
-        document.querySelector("h1")?.textContent === asset.title,
-    );
-    assert.ok(document.body.textContent.includes("删除记忆"));
-  });
-  await t.test("asset association uses the displayed exact version and returns to Run", async () => {
-    click("读取已记录引用");
-    await wait(() => document.body.textContent.includes(`打开 Run ${ids.run}`));
-    assert.ok(document.body.textContent.includes("仅当前逻辑 key 的已记录引用"));
-    click(`打开 Run ${ids.run}`);
-    await wait(() => location.hash === `#runs/${ids.run}` && document.querySelector("h1")?.textContent === "Run 详情");
-  });
-  await t.test("client-reported non-PDF references open only their authorized archived version", async () => {
-    const select = async (sequence) => {
-      const event = () => document.querySelector(`.timeline button[data-sequence="${sequence}"]`);
-      await wait(event);
-      event().click();
-    };
-    const action = () => [...document.querySelectorAll("button")].filter((b) => b.textContent === "66666666 · v1");
-    await select(8);
-    assert.equal(action().length, 0, "unarchived report payload is not an action");
-    await select(7);
-    assert.equal(action().length, 1);
-    assert.ok(document.body.textContent.includes("客户端上报；未经独立验证"));
-    assert.ok(!document.body.textContent.includes("服务端准备成功；未确认收到或使用"));
-    assert.ok(!document.body.textContent.includes("核验原始引用"));
-    action()[0].click();
-    await wait(() => document.querySelector("h1")?.textContent === "历史手册");
-    assert.equal(location.hash, `#asset/${ids.reportedAsset}?version=1`);
-    assert.ok(document.body.textContent.includes("删除知识"));
-    assert.ok(document.body.textContent.includes("仅 v1 原文"));
-    assert.ok(!document.body.textContent.includes("仅 v2 原文"));
-
-    try {
-      reportedAssetDenied = true;
-      location.hash = `#runs/${ids.run}`;
-      await select(7);
-      action()[0].click();
-      await wait(() => document.body.textContent.includes("fixture historical source withdrawn"));
-      assert.ok(!document.body.textContent.includes("仅 v1 原文"));
-      assert.ok(!document.body.textContent.includes("仅 v2 原文"));
-      assert.deepEqual(reportedReads, ["1", "1"], "never falls back to latest");
-    } finally {
-      reportedAssetDenied = false;
-      location.hash = `#runs/${ids.run}`;
-    }
-  });
-  await t.test("managed Run events show command fields and separate cancellation receipts from results", async () => {
-    location.hash = `#runs/${ids.managedRun}`;
-    const event = sequence => document.querySelector(`button.event[data-sequence="${sequence}"]`);
-    await wait(() => event(1)?.textContent.includes("Codex · 命令结果"));
-    event(1).click();
-    assert.match(document.querySelector("main").textContent, /退出码　0/);
-    assert.match(document.querySelector("main").textContent, /命令耗时　未知/);
-    event(2).click();
-    assert.ok(document.querySelector("main").textContent.includes("目标提示仍在队列"));
-    assert.ok(!document.querySelector("main").textContent.includes("确认中断"));
-    event(3).click();
-    assert.match(document.querySelector("main").textContent, /取消结果[\s\S]*未知/);
-    event(4).click();
-    assert.ok(document.querySelector("main").textContent.includes("确认中断"));
-  });
-  await t.test("Run coverage keeps loaded declarations ordered and clears denied or replaced evidence", async () => {
-    const unknown = "已加载事件中未见采集声明，覆盖未知";
-    await wait(() => coveragePanel()?.textContent.includes(unknown));
-    location.hash = `#runs/${ids.coverageRun}`;
-    await wait(() => coveragePanel()?.textContent.includes("codex_hook"));
-    const panel = coveragePanel();
-    const rows = () => [...panel.querySelectorAll("tbody tr")].map(
-      (row) => [...row.cells].map((cell) => cell.textContent),
-    );
-    const first = ["1", "codex_hook", "未采集", "客户端上报；未经独立验证"];
-    assert.deepEqual(rows(), [first]);
-    assert.match(panel.textContent, /整轮覆盖仍未知.*还有后续事件/u);
-    const hasVerification = () => document.body.textContent.includes("暂无外部核验记录");
-    await wait(hasVerification);
-
-    coveragePageDenied = true;
-    click("加载后续事件");
-    await wait(() => document.body.textContent.includes("synthetic trace denied"));
-    assert.equal(panel.hidden, true);
-    assert.deepEqual(rows(), []);
-    assert.ok(!panel.textContent.includes(unknown));
-    assert.equal(hasVerification(), false);
-
-    coveragePageDenied = false;
-    click("加载后续事件");
-    await wait(() => !panel.hidden && rows().length === 1);
-    assert.ok(!document.body.textContent.includes("synthetic trace denied"));
-    await wait(hasVerification);
-    const selected = document.querySelector('.timeline [aria-pressed="true"]');
-    assert.equal(selected.dataset.sequence, "1");
-    click("加载后续事件");
-    await wait(() => rows().length === 4);
-    assert.deepEqual(coverageCursors, ["0", "1", "0", "1"]);
-    assert.deepEqual(rows(), [first,
-      ["2", "codex_hook", "已上报", "显式上报 · test；未经独立验证"],
-      ["3", "<img src=x>", "部分采集", "客户端上报；未经独立验证"],
-      ["4", "other", "未知", "显式上报 · user；未经独立验证"],
-    ]);
-    assert.equal(panel.querySelector("img"), null);
-    assert.ok(!panel.textContent.includes("还有后续事件"));
-    assert.equal(document.querySelectorAll(".timeline button.event").length, 4);
-    assert.equal(document.querySelector('.timeline [aria-pressed="true"]'), selected);
-    assert.equal(document.querySelectorAll('.timeline [aria-pressed="false"]').length, 3);
-
-    holdTrace = true;
-    location.hash = `#runs/${ids.run}`;
-    await wait(() => releaseTrace && coveragePanel()?.textContent.includes("正在读取采集声明"));
-    assert.equal(panel.isConnected, false);
-    assert.ok(!document.body.textContent.includes("codex_hook"));
-    assert.ok(!coveragePanel().textContent.includes(unknown));
-    holdTrace = false;
-    releaseTrace();
-    await wait(() => coveragePanel()?.textContent.includes(unknown));
-  });
   await t.test(
     "an invalid account session clears private UI and returns to login",
     async () => {
-      location.hash = `#runs/${ids.coverageRun}`;
-      await wait(() => coveragePanel()?.textContent.includes("codex_hook"));
       unauthorized = true;
-      click("加载后续事件");
+      click("记忆管理");
       await wait(() => document.querySelector("input[type=password]"));
       assert.equal(document.querySelector("nav"), null);
       assert.equal(document.querySelector("dialog"), null);
-      assert.equal(coveragePanel(), undefined);
       assert.ok(!document.body.textContent.includes("codex_hook"));
     },
   );
@@ -993,8 +744,6 @@ test("deployment navigation opens a sole workspace and scopes sidebar actions", 
   const prefix = "/admin/deployment/workspaces";
   const alpha = { workspace_id: "11111111-1111-4111-8111-111111111111", name: "研发" };
   const beta = { workspace_id: "22222222-2222-4222-8222-222222222222", name: "支持" };
-  const runId = "33333333-3333-4333-8333-333333333333";
-  const betaRuns = `${prefix}/${beta.workspace_id}/runs`;
   const root = document.createElement("div");
   let controller, workspaces, lastPath;
   t.after(async () => {
@@ -1007,13 +756,6 @@ test("deployment navigation opens a sole workspace and scopes sidebar actions", 
   });
   t.mock.method(api, "get", async (path) => {
     lastPath = path;
-    if (path === "/health/ready") return { status: "ready" };
-    if (path === `${betaRuns}/overview?window=24h`) return { scope: "workspace", created_runs: 1, series: [] };
-    if (path === `${betaRuns}?limit=25`) return { scope: "workspace", next_after: null,
-      items: [{ run_id: runId, is_owner: false, can_read_trace: true, created_at_ms: 1000, status: "unknown" }] };
-    if (path === `${betaRuns}/${runId}?after=0&limit=50`) return { is_owner: false, run: { summary: "管理员可读链路" }, next_after: null,
-      events: [{ sequence: 1, recorded_at_ms: 1000, evidence_origin: "reported", references: [],
-        report: { reporter: "client", event: { kind: "result_reported", outcome: "success" } } }] };
     return { items: path === prefix ? workspaces : [], next_after: null };
   });
   const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -1040,19 +782,8 @@ test("deployment navigation opens a sole workspace and scopes sidebar actions", 
   assert.equal(workspaceNav().childElementCount, 0);
   [...root.querySelectorAll(".workspace-item")].find((button) => button.textContent === beta.name).click();
   const memory = [...workspaceNav().querySelectorAll("button")].find((button) => button.textContent === "记忆");
-  [...workspaceNav().querySelectorAll("button")].find((button) => button.textContent === "运行总览").click();
-  await settle();
-  assert.equal(title(), "运行总览");
-  assert.match(root.querySelector("main").textContent, /新建运行 1 条/);
-  assert.match(root.querySelector("main").textContent, /当前工作区的运行/);
-  [...root.querySelectorAll("main button")].find((button) => button.textContent === "查看链路 →").click();
-  await settle();
-  assert.equal(title(), "Run 详情");
-  assert.equal(workspaceNav().querySelector('[aria-current="page"]').textContent, "调用链路");
-  assert.match(root.querySelector("main").textContent, /管理员可读链路/);
-  assert.equal(root.querySelectorAll(".timeline button.event").length, 1);
-  assert.doesNotMatch(root.querySelector("main").textContent, /读取固定前缀摘要|从该前缀起草/);
-  assert.equal(lastPath, `${betaRuns}/${runId}?after=0&limit=50`);
+  assert.doesNotMatch(workspaceNav().textContent, /调用链路|运行总览/);
+  assert.match(workspaceNav().textContent, /Skill 审核|会话/);
   memory.click();
   await settle();
   assert.equal(activeWorkspace(), beta.name);

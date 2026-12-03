@@ -1,0 +1,30 @@
+import { api } from "./api.js";
+import { el, heading, type ViewContext } from "./components.js";
+
+export async function overview(root: HTMLElement, ctx: ViewContext, workspaceId: string) {
+  const readiness = el("span", "stat-health", "读取中");
+  root.append(
+    heading(
+      "工作区概览",
+      el(
+        "span",
+        "overview-meta",
+        el(
+          "span",
+          "overview-workspace-id",
+          el("span", "", "工作区 ID"),
+          el("code", "mono", workspaceId),
+        ),
+        el("span", "overview-service", el("span", "", "服务就绪状态"), readiness),
+      ),
+    ),
+  );
+  const [health] = await Promise.allSettled([api.get<{ status: string }>("/health/ready", ctx.signal)]);
+  if (ctx.signal.aborted) return;
+  const ready = health.status === "fulfilled" && health.value.status === "ready";
+  readiness.classList.toggle("is-ready", ready);
+  readiness.textContent = ready ? "就绪" : "不可用";
+  root.append(el("p", "muted overview-note",
+    "服务就绪检查 Worker 与本地存储，模型健康需单独核对。",
+  ));
+}

@@ -7,7 +7,6 @@ import type { Asset, Page } from "./types.js";
 import { globalReviewPage } from "./global-knowledge.js";
 import { editor } from "./asset-editor.js";
 import { assetDetail } from "./assets.js";
-import { overview, runsPage } from "./runs.js";
 import { skillReviewPage } from "./skill-review.js";
 import { sessionsPage } from "./sessions.js";
 import { memoryCatalog } from "./memory-catalog.js";
@@ -122,7 +121,6 @@ export function deploymentConsole(root: HTMLElement, account: string, signal: Ab
   function select(workspace: Workspace) {
     const scope = openScope(workspace.workspace_id);
     const base = `${prefix}/${encodeURIComponent(workspace.workspace_id)}`;
-    const runsPath = `${base}/runs`;
     let viewLifetime: AbortController | undefined;
     const show = (headingText: string | null, render: (target: HTMLElement, viewSignal: AbortSignal) => void) => {
       viewLifetime?.abort();
@@ -134,17 +132,6 @@ export function deploymentConsole(root: HTMLElement, account: string, signal: Ab
       render(section, viewSignal);
     };
     const sessions = () => show(null, (target, viewSignal) => sessionsPage(target, base, viewSignal));
-    const runContext = (signal: AbortSignal): ViewContext => ({
-      signal,
-      navigate: (page, id, version) => {
-        if (page === "runs") openRuns(id);
-        else if (page === "asset" && id) openAsset(undefined, id, version);
-      },
-    });
-    const openRuns = (id?: string) => {
-      markPage(workspace.name, "调用链路", traceControl);
-      show(null, (target, signal) => void runsPage(target, runContext(signal), id, runsPath));
-    };
     const label = (kind: Asset["kind"]) => kind === "memory" ? "记忆" : "知识";
     const editContext = (kind: Asset["kind"] | undefined, signal: AbortSignal): ViewContext => ({
       signal,
@@ -162,7 +149,7 @@ export function deploymentConsole(root: HTMLElement, account: string, signal: Ab
           if (!viewSignal.aborted) {
             const feedback = el("div");
             message(feedback, error);
-            target.replaceChildren(button("返回列表", () => kind ? assets(kind) : openRuns()), feedback);
+            target.replaceChildren(button("返回列表", () => kind ? assets(kind) : sessions()), feedback);
           }
         });
     });
@@ -214,14 +201,11 @@ export function deploymentConsole(root: HTMLElement, account: string, signal: Ab
       }, "nav-item");
       return control;
     };
-    const overviewControl = sectionButton("运行总览", () => show(null, (target, signal) =>
-      void overview(target, runContext(signal), workspace.workspace_id, runsPath)));
-    const traceControl = button("调用链路", () => openRuns(), "nav-item");
     const sessionsControl = sectionButton("会话", sessions);
     const memoryControl = sectionButton("记忆", () => assets("memory"));
     const knowledgeControl = sectionButton("知识", () => assets("knowledge"));
     workspaceNav.replaceChildren(
-      overviewControl, traceControl, sessionsControl, memoryControl, knowledgeControl,
+      sessionsControl, memoryControl, knowledgeControl,
       sectionButton("Skill 审核", () => show("Skill 审核", (target, signal) => skillReviewPage(target, `${base}/skill-reviews`, signal))),
       sectionButton("API Key", keys),
     );
