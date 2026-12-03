@@ -38,7 +38,7 @@ Search shares candidate preflight across summary and body scoring. Vector scorin
 
 Startup validation and each readiness probe request Info once per required AnySeek collection. A missing or incompatible collection still blocks startup or readiness. Info still opens a cold collection in the pinned engine. [P1.9 verification](VALIDATION.en.md#anyseek-readiness-p19)
 
-Private-turn readback reads the group version, body and projection at one AnySeek cut. Origence still verifies provenance, digest, authorization and final authority. Paging keeps directory order and reads one turn at a time. [P1.6 verification](VALIDATION.en.md#anyseek-private-turn-group-read)
+Private-turn readback reads the group version, body and projection at one AnySeek cut. Paging reads up to 16 groups per batch in directory order and splits multi-group reads when the engine rejects the batch for its budget. The cursor advances through the last directory entry checked. Origence still verifies provenance, digest, authorization and final authority. [P1.6 verification](VALIDATION.en.md#anyseek-private-page-group-read)
 
 Early P1 experiments measured evidence hydration, group reads, compact group protocols, SDK conversion, and repeat readiness. Compact proof of current group contents and partial withdrawal remain under evaluation. [P1 comparison](VALIDATION.en.md#anyseek-202-p1-gains) · [Group protocol design](design/current-implementation.en.md#anyseek-p1-group-protocol)
 

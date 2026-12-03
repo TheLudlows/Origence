@@ -5,6 +5,7 @@ use crate::session::{ArchiveDomain, ArchivedEvidence, ArchivedTurnBody, SessionT
 const NATIVE_FORMAT: &str = "origence-private-archive-v2";
 const NATIVE_FIELDS: &[&str] = &["archive", "kind", "session", "turn", "source", "sequence"];
 const RECORD_BYTES: usize = 1024 * 1024;
+const GROUPS_PER_READ: usize = 16;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -102,6 +103,13 @@ struct ArchiveHits {
 struct ArchiveGroup {
     version: Option<u64>,
     records: Vec<Value>,
+}
+
+struct ArchivePageEntry {
+    group: String,
+    turn: Uuid,
+    source: Uuid,
+    sequence: i64,
 }
 
 impl ArchiveGroup {
@@ -400,12 +408,23 @@ impl AnySeekFullTextStore {
         domain: ArchiveDomain,
         group: &str,
     ) -> StorageResult<ArchiveGroup> {
+        self.read_archive_groups(domain, &[group])
+            .await?
+            .and_then(|mut snapshots| snapshots.pop())
+            .ok_or_else(unavailable)
+    }
+
+    async fn read_archive_groups(
+        &self,
+        domain: ArchiveDomain,
+        groups: &[&str],
+    ) -> StorageResult<Option<Vec<ArchiveGroup>>> {
         let (status, mut value) = self
             .archive_request(
                 domain,
                 &native_collection(domain),
                 Request::ReadGroups(json!({
-                    "group_ids":[group],"fields":[
+                    "group_ids":groups,"fields":[
                         "archive","kind","session","turn","source","sequence","body","digest","metadata"
                     ]
                 })),
@@ -414,30 +433,42 @@ impl AnySeekFullTextStore {
         if status == StatusCode::TOO_MANY_REQUESTS {
             return Err(transient());
         }
+        if status == StatusCode::BAD_REQUEST {
+            // The pinned protocol uses this status for an over-budget group read.
+            return Ok(None);
+        }
         if !status.is_success() {
             return Err(unavailable());
         }
         let seq = value["visible_seq"].as_u64().ok_or_else(invalid_archive)?;
-        let Some([snapshot]) = value["groups"].as_array_mut().map(Vec::as_mut_slice) else {
-            return Err(invalid_archive());
-        };
-        if snapshot["group_id"] != group {
-            return Err(invalid_archive());
-        }
-        let Value::Array(records) = snapshot["records"].take() else {
-            return Err(invalid_archive());
-        };
-        let version = match snapshot.get("group_version") {
-            Some(Value::Null) if records.is_empty() => None,
-            Some(version) => Some(
-                version
-                    .as_u64()
-                    .filter(|v| (1..=seq).contains(v))
-                    .ok_or_else(invalid_archive)?,
-            ),
-            None => return Err(invalid_archive()),
-        };
-        Ok(ArchiveGroup { version, records })
+        let snapshots = value["groups"]
+            .as_array_mut()
+            .filter(|snapshots| snapshots.len() == groups.len())
+            .ok_or_else(invalid_archive)?;
+        snapshots
+            .iter_mut()
+            .zip(groups)
+            .map(|(snapshot, &group)| {
+                if snapshot["group_id"] != group {
+                    return Err(invalid_archive());
+                }
+                let Value::Array(records) = snapshot["records"].take() else {
+                    return Err(invalid_archive());
+                };
+                let version = match snapshot.get("group_version") {
+                    Some(Value::Null) if records.is_empty() => None,
+                    Some(version) => Some(
+                        version
+                            .as_u64()
+                            .filter(|v| (1..=seq).contains(v))
+                            .ok_or_else(invalid_archive)?,
+                    ),
+                    None => return Err(invalid_archive()),
+                };
+                Ok(ArchiveGroup { version, records })
+            })
+            .collect::<StorageResult<Vec<_>>>()
+            .map(Some)
     }
 
     async fn require_native_collection(&self, domain: ArchiveDomain) -> StorageResult<()> {
@@ -637,21 +668,54 @@ impl AnySeekFullTextStore {
             return Err(invalid_archive());
         }
         let mut next = None;
-        let mut turns = Vec::with_capacity(hits.len());
+        let mut directory = Vec::with_capacity(hits.len());
+        let mut seen = HashSet::with_capacity(hits.len());
         for hit in &hits {
             let (found_session, turn, source, sequence) = native_directory_hit(hit)?;
-            if found_session != session || sequence <= next.unwrap_or(after) {
+            if found_session != session || sequence <= next.unwrap_or(after) || !seen.insert(turn) {
                 return Err(invalid_archive());
             }
             next = Some(sequence);
-            if let Some(archive) = self
-                .native_archive_read_candidate(domain, session, turn)
-                .await?
-            {
-                if archive.source != source || archive.sequence != sequence {
-                    return Err(invalid_archive());
+            directory.push(ArchivePageEntry {
+                group: archive_group(session, turn),
+                turn,
+                source,
+                sequence,
+            });
+        }
+        let mut pending: Vec<_> = (0..directory.len())
+            .step_by(GROUPS_PER_READ)
+            .rev()
+            .map(|start| start..(start + GROUPS_PER_READ).min(directory.len()))
+            .collect();
+        let mut turns = Vec::with_capacity(directory.len());
+        while let Some(batch) = pending.pop() {
+            let entries = &directory[batch.clone()];
+            let groups: Vec<_> = entries.iter().map(|entry| entry.group.as_str()).collect();
+            let Some(snapshots) = self.read_archive_groups(domain, &groups).await? else {
+                if batch.len() == 1 {
+                    return Err(unavailable());
                 }
-                turns.push(archive);
+                let middle = batch.start + batch.len() / 2;
+                // Revisit the left half first to preserve directory order.
+                pending.push(middle..batch.end);
+                pending.push(batch.start..middle);
+                continue;
+            };
+            for (entry, snapshot) in entries.iter().zip(snapshots) {
+                if let Some(archive) = decode_archive_group(
+                    domain,
+                    (session, entry.turn),
+                    &entry.group,
+                    &snapshot,
+                    true,
+                    false,
+                )? {
+                    if archive.source != entry.source || archive.sequence != entry.sequence {
+                        return Err(invalid_archive());
+                    }
+                    turns.push(archive);
+                }
             }
         }
         Ok((next, turns))

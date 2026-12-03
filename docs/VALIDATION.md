@@ -7,6 +7,15 @@
 最新本地检查见首节；后续历史结果只适用于各自注明的提交，不代表本次 CI 状态。
 当前能力和后续工作见 [STATUS](STATUS.md)，本文只登记证据与限制。
 
+<a id="anyseek-private-page-group-read"></a>
+## 2026-12-03 · 私有会话分页批读（#202 P1.6）
+
+基于 Origence [#208](https://github.com/TheLudlows/Origence/pull/208) 的 `9c471b3c832ca952d704cbf0db00373a3398ea7e`，使用 AnySeek `6f2107797277a645767d66983f239763be0a0c19`。继续使用原目录顺序和分页游标。每批有独立切点，最多 16 个组，拒绝的多组批次按顺序二分。已拒绝的单组、损坏的返回数据和授权错误整页失败。目录读取后撤回的组不返回，游标仍按最后检查的目录项推进。
+
+Linux 真实 `GET /v1/sessions/{session}/turns` 在嵌入式与独立服务模式验证了 17 轮小页面，以及由 11 轮合成正文组成的超 8 MiB 页面。独立服务复核捕获到 16 组请求及尾轮结果。超 8 MiB 组读先收到 400，随后以 5 组和 6 组成功读取。组响应乱序返回 503。目录读取后、组读前在合成集合提交真实组撤回，确认该轮省略且 `next_after` 保持一致。
+
+在 #208 合入后的 `main@66d6d94` 上复验，`cargo fmt --all -- --check`、15 项会话回归及两种模式的私有归档冒烟均通过。复跑 `tools/private_archive_smoke.py --binary <origence>`，独立模式增加 `--anyseek-binary <anyseek_server>`。本地运行只使用合成目录，原生 Windows 和真实 S3 在本次范围之外。
+
 <a id="anyseek-private-turn-group-read"></a>
 ## 2026-12-03 · 私有会话单轮组读（#202 P1.6）
 
