@@ -2,9 +2,9 @@
 
 **English** · [简体中文](CLIENTS.md)
 
-Claude Code and Codex use Origence's Streamable HTTP MCP endpoint for retrieval. Register it directly or install the plugin with an automatic Run hook.
+Claude Code and Codex use Origence's Streamable HTTP MCP endpoint for retrieval. Register it directly or install the plugin with automatic session archiving.
 
-Use [`origence-setup`](INSTALLER.en.md#connect-an-agent) to configure the Claude Code or Codex plugin, Run hook, and automatic session archiving. Use `origence-deploy` to run the API and console locally.
+Use [`origence-setup`](INSTALLER.en.md#connect-an-agent) to configure the Claude Code or Codex plugin and automatic session archiving. Use `origence-deploy` to run the API and console locally.
 
 ## Direct HTTP MCP
 
@@ -23,12 +23,12 @@ codex mcp add origence-http --url http://127.0.0.1:8080/mcp --bearer-token-env-v
 Launch the client from that terminal, check `/mcp`, and call `context_session` to confirm `workspace_id`.
 The key determines the workspace. Use the destination workspace's own key to connect to another workspace. The optional `X-Origence-Workspace` header checks the workspace, and the plugins take it from `OC_WORKSPACE_ID`.
 
-MCP uses HTTP. The bundled Run hook and session archiving use Node.js 24 on the client. See [remote MCP deployment](OPERATIONS.en.md#remote-mcp).
+MCP uses HTTP. Automatic session archiving uses Node.js 24 on the client. See [remote MCP deployment](OPERATIONS.en.md#remote-mcp).
 
 ## Install the `origence` plugin
 
 Prepare a reachable Origence HTTP host and a client that supports plugin marketplaces. The plugin installs HTTP
-MCP and enables the private Run hook by default. Ask the administrator for the Workspace Key.
+MCP and includes the private session archive hook. Ask the administrator for the Workspace Key.
 Check `node --version` in the client launch environment to confirm Node.js 24 or later. An administrator issues the required credential from the console or administration API.
 For retrieval alone, you can [register the endpoint directly](#direct-http-mcp).
 
@@ -69,7 +69,7 @@ codex mcp add origence --url "$env:OC_SERVER_URL/mcp" --bearer-token-env-var OC_
 ```
 
 To check the workspace through `OC_WORKSPACE_ID` with this override, add the `env_http_headers` section from the
-[example](../examples/codex.mcp.toml) to that server's configuration. When using the automatic Run hook, set
+[example](../examples/codex.mcp.toml) to that server's configuration. When using automatic session archiving, set
 `OC_SERVER_URL` to the same API origin. To remove the override, run `codex mcp remove origence`.
 
 For a local checkout, pass the absolute path to the repository root to
@@ -95,33 +95,16 @@ to find a known published item. Pass the hit's `asset_id` and `version` to
 | `401` or `authentication required` | Ask the administrator to verify the key is valid and belongs to the intended workspace. |
 | Two Origence servers appear | Check for an older standalone registration and disable the duplicate. |
 
-### Verify the default Run hook
-
-Start the client with a key that can write. Complete a prompt and inspect private Runs in
-the same workspace with that logical key. Use the same API origin, key and workspace for MCP and the hook.
-The hook gets its origin from `OC_SERVER_URL` and its workspace from `OC_WORKSPACE_ID`. Omitting the selector uses the key's default workspace. It captures structured metadata from supported events with
-reliable identifiers. Conversation text, transcripts, tool arguments and raw output stay out of collection.
-
-The installed hook requires no project configuration or separate sender. Each invocation
-has a two-second budget for identity verification and delivery. Enqueued observations can
-retry on later hooks for the same project, workspace and credential. An observation is
-skipped if identity cannot be verified before enqueueing. Queues live in client plugin data.
-On Windows, directory permissions are managed by the client and user environment. Set
-`OC_PLUGIN_RUN_HOOK=0` before startup to stop Run reporting.
-
-For the upgrade to 0.4.0, stop running clients, refresh the Origence marketplace and update the plugin,
-then restart and review the new definition in Codex `/hooks`. Both clients share the Node.js code and
-use their own private plugin data directories. The original v1 JSON spool and event IDs carry forward.
-The old and new versions use different process locks, so finish old sessions before upgrading.
-
 ### Automatic session archiving
+
+The plugin submits paired questions and answers only. It does not create Runs or report tool and subagent events.
 
 With a writable key, a fresh `origence-setup install` archives new turns from any directory by default, including your home directory, and shows the destination workspace name.
 Setup reruns reuse the saved scope. Use `--turn-sync-project <directory>` to limit archiving to one project or `--turn-sync-all-projects` to switch to all directories.
 
 For manual setup, set `OC_TURN_SYNC_PROJECT` in the client's launch environment to `*` (plugin 0.4.1 or later) or the absolute project root.
 Use a writable `OC_API_KEY` and reuse the MCP settings for `OC_SERVER_URL` and `OC_WORKSPACE_ID`.
-Project-scoped archiving supports Git subdirectories. This setting is independent of `OC_PLUGIN_RUN_HOOK`.
+Project-scoped archiving supports Git subdirectories.
 All-directory mode uses the client's private plugin data directory. The queue can live under the home directory and is rejected inside Git working trees.
 
 The plugin removes private spans, the current Origence credential, and common credential forms locally.
@@ -194,14 +177,3 @@ python tools/anyseek_smoke.py --anyseek-binary ANYSEEK_BINARY --run python tools
 ```
 
 Claude Code runs with `--bare` and reads Anthropic credentials and endpoint from the environment. To use existing personal settings, append `--claude-settings PATH` and the runner reads these from the JSON `env`. Codex uses the OpenAI provider. Use `--codex-credential-store` to select the existing sign-in credential storage. Each run invokes real models for three client sessions in a fresh temporary workspace. The three calls share four minutes of wait time, and each waits at most 85 seconds. A new report file contains only model selection, tool names, timings, and acceptance results.
-
-## Events and correlation boundaries
-
-Applications driving either client can use [managed Run reporting](MANAGED-RUNS.en.md) for Codex App Server command completion and Claude Agent SDK cancellation.
-
-| Client | Correlation keys | Recorded observations | Coverage gaps |
-| --- | --- | --- | --- |
-| Codex | `session_id` and `turn_id` | `UserPromptSubmit`, allowlisted `PostToolUse`, `Stop`, and main-thread `Interrupt`. Origence MCP tools use only `isError` actually supplied in structured results. | Bash and patch tool results stay unknown. Hook timing is unavailable. Subagent lifecycle, managed tools, or abnormal process exits are not used to infer termination. |
-| Claude Code | `session_id` and UUID `prompt_id` for the current user prompt | `UserPromptSubmit`, allowlisted `PostToolUse` and `PostToolUseFailure`, `Stop`, `StopFailure`, and `SubagentStart` and `SubagentStop` that include both `prompt_id` and `agent_id`. Tool duration and abort are recorded when supplied. | `prompt_id` covers one prompt. Steering or follow-up prompts can use a new UUID. No reliable turn-wide user interruption signal exists, and cancellation of an ongoing tool can skip the failure hook. `SessionEnd` has no turn outcome. Internal subagent tools and background jobs are not collected. Subagent events describe only the prompt context when observed. |
-
-The exact tool allowlist is defined by the plugin hook configuration and code. Repeated signals of the same lifecycle type within one turn are coalesced. Subagent lifecycle signals of the same type are also coalesced by prompt and agent ID, so they cannot count actual starts or stops. `Stop` means the client is checking for shutdown. Other hooks can continue the turn. Interruptions and API errors are client observations and the business result remains unknown. Missing final events remain collection gaps. Observations without reliable IDs are skipped, including Claude Code versions or events that only provide a session ID.

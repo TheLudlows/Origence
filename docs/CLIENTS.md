@@ -2,9 +2,9 @@
 
 **简体中文** · [English](CLIENTS.en.md)
 
-Claude Code 和 Codex 通过 Origence 服务端的 Streamable HTTP MCP 检索。可直接注册端点，或安装带自动 Run Hook 的插件。
+Claude Code 和 Codex 通过 Origence 服务端的 Streamable HTTP MCP 检索。可直接注册端点，或安装支持自动归档会话的插件。
 
-用 [`origence-setup`](INSTALLER.md#接入-agent) 配置 Claude Code 或 Codex 的插件、Run Hook 和会话自动归档。部署本地 API 和控制台使用 `origence-deploy`。
+用 [`origence-setup`](INSTALLER.md#接入-agent) 配置 Claude Code 或 Codex 的插件和会话自动归档。部署本地 API 和控制台使用 `origence-deploy`。
 
 ## 直连 HTTP MCP
 
@@ -22,13 +22,12 @@ codex mcp add origence-http --url http://127.0.0.1:8080/mcp --bearer-token-env-v
 在同一终端启动客户端，用 `/mcp` 检查连接，并调用 `context_session` 核对 `workspace_id`。
 工作区由 Key 确定。要接入另一个工作区，请使用那个工作区的 Key。可用 `X-Origence-Workspace` 请求头核对；插件使用启动环境中的 `OC_WORKSPACE_ID` 填充该头。
 
-MCP 走 HTTP。插件中的自动 Run Hook 和会话归档使用客户端机器上的 Node.js 24。[远程部署配置](OPERATIONS.md#远程-mcp)
+MCP 走 HTTP。插件自动归档会话使用客户端机器上的 Node.js 24。[远程部署配置](OPERATIONS.md#远程-mcp)
 
 ## 安装 `origence` 插件
 
-准备一台客户端可访问的 Origence HTTP 宿主和支持插件 Marketplace 的客户端。插件安装 HTTP MCP，并默认启用私有
-Run Hook。请管理员提供工作区 Key。只需检索时可[直接注册端点](#直连-http-mcp)。
-使用自动 Run Hook 时准备具有写权限的 Key，并确保启动客户端的终端可以运行 `node --version`（24 或以上）。管理员在控制台或通过管理 API 签发所需凭据。
+准备一台客户端可访问的 Origence HTTP 宿主和支持插件 Marketplace 的客户端。插件安装 HTTP MCP，并提供私有会话归档 Hook。请管理员提供工作区 Key。只需检索时可[直接注册端点](#直连-http-mcp)。
+使用自动归档时准备具有写权限的 Key，并确保启动客户端的终端可以运行 `node --version`（24 或以上）。管理员在控制台或通过管理 API 签发所需凭据。
 
 从设置了 `OC_API_KEY` 的终端启动客户端。默认宿主是 `http://127.0.0.1:8080`。
 远程宿主使用 HTTPS。PowerShell 示例：
@@ -66,7 +65,7 @@ codex mcp add origence --url "$env:OC_SERVER_URL/mcp" --bearer-token-env-var OC_
 ```
 
 同名覆盖后，若要用 `OC_WORKSPACE_ID` 核对工作区，把 [示例](../examples/codex.mcp.toml) 中的
-`env_http_headers` 节加入该服务器配置。使用自动 Run Hook 时，`OC_SERVER_URL` 应指向同一 API 宿主。
+`env_http_headers` 节加入该服务器配置。使用自动归档时，`OC_SERVER_URL` 应指向同一 API 宿主。
 移除覆盖配置使用 `codex mcp remove origence`。
 
 测试本地检出时，Marketplace 来源可换成仓库根目录的绝对路径。在新的 `codex` 会话中用
@@ -91,30 +90,16 @@ codex mcp add origence --url "$env:OC_SERVER_URL/mcp" --bearer-token-env-var OC_
 | `401` 或 `authentication required` | 请管理员核对 key 所属 workspace、有效性及撤销状态。 |
 | 显示两个 Origence 服务 | 检查历史手工注册，停用重复入口后再试。 |
 
-### 验证默认 Run Hook
-
-用具有写权限的 key 启动客户端并完成一轮提示，再在同一工作区用该逻辑 key 检查私有 Run。
-对 MCP 和 Hook 使用同一 `OC_API_KEY`、API 宿主和工作区。Hook 从 `OC_SERVER_URL` 和可选的
-`OC_WORKSPACE_ID` 读取目标，省略工作区时使用该 Key 的默认工作区。Hook 只记录受支持事件的结构化元数据，跳过缺少可靠标识的事件。
-会话正文、原始 transcript、工具参数和原始输出均不采集。
-
-安装后无需另写项目 Hook 配置或启动发送器。每次 Hook 用至多两秒确认身份并尝试上报，
-已入队的记录可在同项目、工作区和凭据的后续 Hook 重试。在身份确认前无法连接时，当前观察会跳过。
-队列位于客户端的插件数据目录，Windows 的目录权限由客户端和用户环境管理。
-可在启动前设置 `OC_PLUGIN_RUN_HOOK=0` 停止上报。
-
-升级到 0.4.0 时，先退出正在运行的客户端，再刷新 Origence Marketplace 并更新插件，
-最后重新启动并在 Codex 的 `/hooks` 审查新入口。两端共用 Node.js 代码，各自使用客户端提供的私有数据目录。
-队列继续使用原 v1 JSON 文件和事件 ID。升级期间请让旧会话退出，因为新旧版本使用不同的进程锁。
-
 ### 自动归档会话
+
+插件只上报配对后的问答，不创建 Run，也不上报工具和子 Agent 事件。
 
 使用可写 Key 首次接入时，`origence-setup install` 默认归档任意目录的新问答，包括用户主目录，并显示接收问答的工作区名称。
 重新安装时沿用保存的归档范围。可用 `--turn-sync-project <目录>` 限定到一个项目，或用 `--turn-sync-all-projects` 切换到不限目录。
 
 手工配置时，在客户端的启动环境将 `OC_TURN_SYNC_PROJECT` 设为 `*`（插件需为 0.4.1 或以上版本）或项目根目录的绝对路径。
 提供可写的 `OC_API_KEY`，并沿用 MCP 的 `OC_SERVER_URL` 和 `OC_WORKSPACE_ID`。
-按项目归档时支持从 Git 仓库的子目录启动。此开关独立于 `OC_PLUGIN_RUN_HOOK`。
+按项目归档时支持从 Git 仓库的子目录启动。
 不限目录模式使用客户端提供的私有插件数据目录，可在用户主目录内存放队列，并拒绝在 Git 工作树中存放队列。
 
 插件在本地过滤 `<private>…</private>`、当前 Origence 凭据和常见凭据，只暂存启用后能配对的主会话问答。
@@ -201,18 +186,3 @@ Claude Code 以 `--bare` 运行，从环境获取 Anthropic 凭据和端点。�
 Codex 使用 OpenAI provider，可用 `--codex-credential-store` 选择已有登录凭据的存储方式。
 每次运行会调用真实模型，在新的临时 workspace 中完成三次客户端会话。三次调用共享四分钟等待预算，
 单次最多等待 85 秒。报告写入一个新文件，仅含模型选择、工具名、耗时和验收结果。
-
-## 事件和关联边界
-
-由应用直接驱动的任务可用[受管 Run 上报](MANAGED-RUNS.md)记录 Codex App Server 命令完成数据及 Claude Agent SDK 取消结果。
-
-| 客户端 | 关联键 | 可记录的观察 | 覆盖缺口 |
-| --- | --- | --- | --- |
-| Codex | `session_id` 和 `turn_id` | `UserPromptSubmit`、允许名单内的 `PostToolUse`、`Stop`、主线程 `Interrupt`。Origence MCP 工具只使用结构化结果中实际给出的 `isError` | Bash 与补丁工具状态保留未知，无 Hook 耗时字段。无子代理生命周期、托管工具或异常进程退出来推定终止 |
-| Claude Code | `session_id` 和当前用户提示的 UUID `prompt_id` | `UserPromptSubmit`、允许名单内的 `PostToolUse` 和 `PostToolUseFailure`、`Stop`、`StopFailure`，及同时含 `prompt_id` 和 `agent_id` 的 `SubagentStart`、`SubagentStop`。工具耗时及 abort 标记按实际字段记录 | `prompt_id` 的粒度是一条提示，转向或后续提示可使用新 UUID。整轮用户中断没有可靠信号，取消运行中的工具可跳过失败 Hook。`SessionEnd` 无轮次结论。子代理内部工具与后台任务不采集，子代理事件只代表收到时的提示上下文 |
-
-精确工具名单由插件 Hook 配置和代码限定。同一轮多次收到相同生命周期信号时会合并。
-子代理同一种生命周期信号也按当前提示和代理 ID 合并，不能据此计算实际启动或停止次数。
-`Stop` 表示客户端进入停机检查，其他 Hook 仍可延续该轮。中断和 API 错误均是客户端观察，
-业务结果保持未知。没有末尾事件时保留采集缺口。缺少可靠标识时跳过该观察，包括只提供会话 ID 的
-Claude Code 版本或事件。

@@ -23,7 +23,10 @@ use std::{
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
-use super::agent_hooks::{HOOK_ENTRY, HookFixture};
+const HOOK_ENTRY: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/plugins/origence/hooks/entry.mjs"
+);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Submission {
@@ -34,11 +37,15 @@ struct Submission {
 #[derive(Default)]
 struct Wire {
     lost_receipt: AtomicBool,
+    run_requested: AtomicBool,
     unavailable: AtomicBool,
     posts: Mutex<Vec<Submission>>,
 }
 
 async fn archive_wire(State(wire): State<Arc<Wire>>, request: Request, next: Next) -> Response {
+    if request.uri().path().starts_with("/v1/runs") {
+        wire.run_requested.store(true, Ordering::SeqCst);
+    }
     if wire.unavailable.load(Ordering::SeqCst) {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({}))).into_response();
     }
@@ -84,7 +91,6 @@ impl Plugin<'_> {
             .env("OC_API_KEY", self.token)
             .env("OC_WORKSPACE_ID", self.workspace.to_string())
             .env("OC_SERVER_URL", self.base)
-            .env("OC_PLUGIN_RUN_HOOK", "0")
             .env("PLUGIN_DATA", &self.data)
             .env("CLAUDE_PLUGIN_DATA", &self.data)
             .env_remove("OC_TURN_SYNC_PROJECT")
@@ -203,17 +209,21 @@ async fn turn_sync_pairs_both_clients_and_replays_lost_receipts_without_leaking_
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
-    let fixture = HookFixture::new();
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let data = root.path().join("plugin-data");
+    fs::create_dir(&data).unwrap();
     let codex = Plugin {
-        project: &fixture.project,
-        data: fixture.data.join("codex-data"),
+        project: &project,
+        data: data.join("codex-data"),
         base: &base,
         token: &owner.token,
         workspace: scope.workspace_id,
         client: "codex",
     };
     let claude = Plugin {
-        data: fixture.data.join("claude-data"),
+        data: data.join("claude-data"),
         client: "claude-code",
         ..codex
     };
@@ -230,7 +240,7 @@ async fn turn_sync_pairs_both_clients_and_replays_lost_receipts_without_leaking_
     assert!(paused.stderr.is_empty());
     codex
         .invoke_from(
-            fixture.data.as_path(),
+            data.as_path(),
             codex.open("turn-1", "prompt outside the opted-in project"),
             Some(codex.project),
         )
@@ -341,6 +351,7 @@ async fn turn_sync_pairs_both_clients_and_replays_lost_receipts_without_leaking_
         .await;
     assert_eq!(wire.posts.lock().unwrap().len(), 3);
 
+    assert!(!wire.run_requested.load(Ordering::SeqCst));
     let authorized = HostClient::new(&base, owner.token.clone())
         .unwrap()
         .with_workspace(scope.workspace_id);
