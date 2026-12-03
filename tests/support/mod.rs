@@ -41,6 +41,7 @@ struct Data {
     private_records: BTreeMap<(String, String, String), Value>,
     private_seq: u64,
     creations: usize,
+    live_requests: usize,
     routes: Vec<(String, String)>,
     lose_next_create: bool,
     stale_graph_anchors: Vec<Value>,
@@ -111,7 +112,13 @@ impl AnySeekFixture {
             data: Arc::new(Mutex::new(Data::default())),
         });
         let app = Router::new()
-            .route("/api/v1/live", get(|| async { Json("fixture-1") }))
+            .route(
+                "/api/v1/live",
+                get(|State(f): State<Arc<AnySeekFixture>>| async move {
+                    f.data.lock().unwrap().live_requests += 1;
+                    Json("fixture-1")
+                }),
+            )
             .route("/api/v1/index", get(list).post(create))
             .route("/api/v1/index/{id}", get(info))
             .route("/api/v1/index/{id}/doc/{record_id}", get(point_read))
@@ -148,6 +155,9 @@ impl AnySeekFixture {
     }
     pub fn creations(&self) -> usize {
         self.data.lock().unwrap().creations
+    }
+    pub fn live_requests(&self) -> usize {
+        self.data.lock().unwrap().live_requests
     }
     pub fn routes(&self) -> Vec<(String, String)> {
         self.data.lock().unwrap().routes.clone()

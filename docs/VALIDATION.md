@@ -2,10 +2,28 @@
 
 **简体中文** · [English](VALIDATION.en.md)
 
-最近一次本地核验为 2026-12-02，代码基线按各节所列提交。2026-11-17 的验证记录已同步至 main
+最近一次本地核验为 2026-12-03，代码基线按各节所列提交。2026-11-17 的验证记录已同步至 main
 [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a)。
 最新本地检查见首节；后续历史结果只适用于各自注明的提交，不代表本次 CI 状态。
 当前能力和后续工作见 [STATUS](STATUS.md)，本文只登记证据与限制。
+
+<a id="anyseek-readiness-p19"></a>
+## 2026-12-03 · 启动与就绪检查去重（#202 P1.9）
+
+Origence 基线 `0067230c6ea6c7384bcedfa8793c1c0bd30b87b2`。独立 HTTP 与嵌入式 SDK 使用固定 AnySeek `032faa359cd557122e4f80d40697c5942bad8012`。启动与每次 `/health/ready` 分别从同一个 SQLite 快照读取必需集合和向量配置，释放事务后执行 AnySeek 校验。每次校验对必需集合和已准入集合的并集各取一次 Info。保留全局知识、缺失集合、配置漂移和底层服务检查。
+
+Linux x86-64 回环 HTTP A–B–B–A，每轮重启，并使用同一合成夹具的新副本。8 个工作区各发布 3 条记录，保留操作系统页缓存。单位为毫秒，p95 和 p99 取最近秩。字节只计 AnySeek 响应正文。
+
+| 重复就绪 | 基线 | 候选 |
+| --- | ---: | ---: |
+| 成功 / 请求 | 48 / 48 | 48 / 48 |
+| 每次 Live / Info | 2 / 24 | 1 / 8 |
+| 每次响应字节 | 77,942 | 25,983 |
+| p50 / p95 / p99 | 115.701 / 155.581 / 204.483 | 60.882 / 101.694 / 108.430 |
+
+两边均通过 16 次逐集合配置漂移检查，漂移时返回 503，恢复后返回 200。独立服务就绪后到宿主首次就绪的两轮累计调用从 6 Live、48 Info 降为 4 Live、24 Info。起至首次就绪耗时为 918–941 对 949–1,159 ms，首次搜索为 1,044–1,292 对 955–1,487 ms，后续搜索为 36–52 对 39–84 ms，查询命中完全相同。初始宿主 RSS 为 39.3 对 41.2–41.7 MiB，独立引擎为 104.6–110.7 对 104.8–110.4 MiB。两轮不足以确认启动、查询延迟或内存的变化。固定引擎的 Info 仍会打开冷集合。目录层替代需提供等价的缺失、损坏和配置漂移证据。
+
+Rust 1.98.0 下通过 `cargo fmt --all -- --check`、`cargo clippy --locked --offline --all-targets -j 3 -- -D warnings` 及同命令增加 `--no-default-features --features host`。`cargo test --locked --offline -j 3 --test local` 的 `production_storage::`（8）和 `global_knowledge::`（2）通过，`host` 特性的 `production_storage::committed_`（2）通过。`tools/anyseek_smoke.py` 在两种真实模式均通过，覆盖发布、读取、重放、撤回及重开，嵌入式另验证缺失目录拒绝。宿主使用本次构建，合成工作区夹具使用同基线的预构建二进制。回环驱动 `p19_abba.py` 和原始数据 `p19_abba.json` 保存在外层 `origence-202-evidence/`。未执行原生 Windows、本地物理冷缓存、生产负载或可选全量 CI。
 
 <a id="anyseek-issue-202"></a>
 ## 2026-12-02 · AnySeek 检索后续优化（#202）

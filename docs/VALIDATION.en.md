@@ -2,7 +2,25 @@
 
 **English** · [简体中文](VALIDATION.md)
 
-The latest local verification was 2026-12-02. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
+The latest local verification was 2026-12-03. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
+
+<a id="anyseek-readiness-p19"></a>
+## 2026-12-03 · Deduplicate startup and readiness checks (#202 P1.9)
+
+Origence baseline `0067230c6ea6c7384bcedfa8793c1c0bd30b87b2`. Standalone HTTP and the embedded SDK use AnySeek `032faa359cd557122e4f80d40697c5942bad8012`. Startup and each `/health/ready` probe read the required collections and vector profiles from one SQLite snapshot and release it before AnySeek validation. Each validation requests Info once per collection in the union of required and previously admitted collections. Global knowledge, missing collections, configuration drift, and backend health checks remain covered.
+
+Linux x86-64 loopback HTTP A–B–B–A with restarts and an independent copy of the same synthetic fixture per pass. Eight workspaces each publish three records. The OS page cache stays in place. Times are in milliseconds, and p95 and p99 use nearest rank. Bytes count only AnySeek response bodies.
+
+| Repeated readiness | Baseline | Candidate |
+| --- | ---: | ---: |
+| Successes / attempts | 48 / 48 | 48 / 48 |
+| Live / Info per probe | 2 / 24 | 1 / 8 |
+| Response bytes per probe | 77,942 | 25,983 |
+| p50 / p95 / p99 | 115.701 / 155.581 / 204.483 | 60.882 / 101.694 / 108.430 |
+
+Both binaries returned 503 in all 16 per-collection drift checks and 200 after restoring the response. Between standalone service readiness and first host readiness, each pass went from six Live and 48 Info requests to four Live and 24 Info requests. Time to first readiness was 918–941 versus 949–1,159 ms, first search was 1,044–1,292 versus 955–1,487 ms, and subsequent searches were 36–52 versus 39–84 ms. Search hits were identical. Initial host RSS was 39.3 versus 41.2–41.7 MiB and engine RSS was 104.6–110.7 versus 104.8–110.4 MiB. Two passes per variant give inconclusive startup, search, and RSS measurements. In the pinned engine, Info still opens cold collections. A catalog-only check needs equivalent evidence for missing or damaged collections and configuration drift.
+
+Rust 1.98.0 passed `cargo fmt --all -- --check`, `cargo clippy --locked --offline --all-targets -j 3 -- -D warnings` with default features and with `--no-default-features --features host`, and `cargo test --locked --offline -j 3 --test local` with `production_storage::` (8) and `global_knowledge::` (2). The `host`-only build passed `production_storage::committed_` (2). Both real `tools/anyseek_smoke.py` modes passed, including publication, reads, replay, withdrawal, and reopening. Embedded startup also refused a missing catalog. The host used the candidate binaries and the synthetic workspace fixture used prebuilt binaries from the same baseline. The loopback driver `p19_abba.py` and raw output `p19_abba.json` are in the outer `origence-202-evidence/` directory. Native Windows, physical cold-cache behavior, production workloads, and optional full CI were outside this run.
 
 <a id="anyseek-issue-202"></a>
 ## 2026-12-02 · AnySeek retrieval follow-up (#202)

@@ -1144,11 +1144,35 @@ async fn committed_full_text_table_loss_blocks_readiness_search_and_reopen() {
     )
     .await;
     let indexed = published_entries(&service, dir.path(), &auth, &receipt).await;
+    let (_, second) = provision(&service).await;
+    publish(
+        &service,
+        &second,
+        &models,
+        "another-table",
+        "Another publication",
+    )
+    .await;
     // Isolate the storage half of readiness without starting another worker.
     // No job is pending, and no background task races the test-owned move.
     service.worker_running.store(true, Ordering::Release);
-    assert!(service.ready().await);
     let remote = crate::support::fixture(dir.path(), Some(2));
+    let (live_before, info_before) = (remote.live_requests(), remote.routes().len());
+    assert!(service.ready().await);
+    assert_eq!(remote.live_requests() - live_before, 1);
+    let mut expected = [&auth, &second].map(|auth| {
+        let scope = scope(auth);
+        (
+            scope.tenant_id.to_string(),
+            format!("ws_{}", scope.workspace_id.simple()),
+        )
+    });
+    expected.sort_unstable();
+    assert_eq!(&remote.routes()[info_before..], expected.as_slice());
+    remote.info_override("vector_dimensions", json!(3));
+    assert!(!service.ready().await);
+    remote.info_override("vector_dimensions", json!(2));
+    assert!(service.ready().await);
     remote.unavailable(true);
     assert!(!service.ready().await);
     let native = crate::support::projection(&service)
