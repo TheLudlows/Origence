@@ -41,6 +41,8 @@ SQLite 仍保存不可变经验候选，以及 Run 精确回放所需的普通�
 
 私有会话单轮回读在同一 AnySeek 切点读取组版本、正文和投影。Origence 继续核对来源、摘要、授权和最后的权威状态。分页保持目录顺序，逐轮回读。[P1.6 验证](VALIDATION.md#anyseek-private-turn-group-read)
 
+P1 早期实验记录了批量证据回读、组读、紧凑组协议、SDK 转换和重复就绪的对照数据。部分撤回和紧凑当前状态证明仍在评估。 [P1 对照结果](VALIDATION.md#anyseek-202-p1-gains) · [组协议设计](design/current-implementation.md#anyseek-p1-group-protocol)
+
 ## 全局知识正文
 
 独立全局版本的分块正文和关键词索引由 AnySeek 保存。SQLite 保存每次发布的来源和审核状态，以及校验固定分块与 Run 引用所需的摘要和范围。待审、驳回和下架的版本不会进入公开候选。

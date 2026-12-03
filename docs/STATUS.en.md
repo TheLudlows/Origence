@@ -40,6 +40,8 @@ Startup validation and each readiness probe request Info once per required AnySe
 
 Private-turn readback reads the group version, body and projection at one AnySeek cut. Origence still verifies provenance, digest, authorization and final authority. Paging keeps directory order and reads one turn at a time. [P1.6 verification](VALIDATION.en.md#anyseek-private-turn-group-read)
 
+Early P1 experiments measured evidence hydration, group reads, compact group protocols, SDK conversion, and repeat readiness. Compact proof of current group contents and partial withdrawal remain under evaluation. [P1 comparison](VALIDATION.en.md#anyseek-202-p1-gains) · [Group protocol design](design/current-implementation.en.md#anyseek-p1-group-protocol)
+
 ## Global knowledge content
 
 AnySeek stores the chunks and keyword index of independent global releases. SQLite keeps each release’s source, review state, and the digests and ranges needed to validate frozen chunks and Run citations. Pending, rejected, and withdrawn releases stay out of public candidates.
