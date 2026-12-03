@@ -4,6 +4,17 @@
 
 The latest local verification was 2026-12-03. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
 
+<a id="anyseek-private-turn-group-read"></a>
+## 2026-12-03 · Private turn group read (#202 P1.6)
+
+Origence baseline `34beaf0cd5ee1a3b1e2112be8aa53ddb63576d1e`. The embedded SDK and standalone HTTP service use the AnySeek [#296](https://github.com/TheLudlows/anyseek/pull/296) merge commit `6f2107797277a645767d66983f239763be0a0c19`. Only the AnySeek source revision changes in `Cargo.lock`. The `host`-only dependency tree excludes the embedded SDK.
+
+A real `GET /v1/sessions/{session}/turns/{turn}` issues one group read in place of two group-version requests and one body query. Collection configuration validation still runs separately. Body and projection membership, source, sequence, digest, tenant authorization, and final authority validation still apply. Paging keeps directory order and reads one turn at a time.
+
+Linux builds used Rust 1.98.0 for Origence and 1.99.1 for the standalone engine built from the merge commit. `cargo fmt --all -- --check` and `cargo clippy --locked --offline --all-targets -j 2 -- -D warnings` passed with default features and with `--no-default-features --features host`. Targeted `session_feedback::` (15), `mcp_runs::` (3), and `native_archive_orders_and_recovers_groups` (1) tests all passed.
+
+On fresh synthetic directories, `tools/private_archive_smoke.py --binary <origence>` passed with the embedded SDK. The standalone test with `--anyseek-binary <anyseek_server>` also passed. Coverage includes reopening and paired same-version backup and restore. HTTP assertions cover incorrect group identities or cuts, missing groups and members, corrupt content, lost-response recovery, workspace key rotation, and dependency withdrawal. Ordinary CI runs both smoke tests. Native Windows and real S3 were outside this local run.
+
 <a id="anyseek-readiness-p19"></a>
 ## 2026-12-03 · Deduplicate startup and readiness checks (#202 P1.9)
 

@@ -2,7 +2,7 @@
 
 **English** · [简体中文](STATUS.md)
 
-Updated 2026-12-03. The local implementation is based on main `0067230`. Origence is the unified data foundation for AI agents, covering memory, knowledge, Skills, and Trace. See the [product roadmap](ROADMAP.en.md) and [architecture plan](design/agent-data-foundation.en.md) for first-release goals.
+Updated 2026-12-03. The local implementation is based on main `34beaf0`. Origence is the unified data foundation for AI agents, covering memory, knowledge, Skills, and Trace. See the [product roadmap](ROADMAP.en.md) and [architecture plan](design/agent-data-foundation.en.md) for first-release goals.
 
 AML evaluation-protocol HTTP endpoints and startup switches have been removed. Message batches remain available via the [common Rust library APIs](API.en.md#message-batch-rust-library-apis).
 
@@ -37,6 +37,8 @@ Embedded and standalone modes use the same pinned AnySeek revision. Collection a
 Search shares candidate preflight across summary and body scoring. Vector scoring reuses the identity proof when the request shares the same scoped candidates, generation, and provenance. Exact single-chunk reads can use the verified record ID. Validation and outstanding experiments are tracked under [#202](https://github.com/TheLudlows/Origence/issues/202) and [VALIDATION](VALIDATION.en.md#anyseek-issue-202).
 
 Startup validation and each readiness probe request Info once per required AnySeek collection. A missing or incompatible collection still blocks startup or readiness. Info still opens a cold collection in the pinned engine. [P1.9 verification](VALIDATION.en.md#anyseek-readiness-p19)
+
+Private-turn readback reads the group version, body and projection at one AnySeek cut. Origence still verifies provenance, digest, authorization and final authority. Paging keeps directory order and reads one turn at a time. [P1.6 verification](VALIDATION.en.md#anyseek-private-turn-group-read)
 
 ## Global knowledge content
 

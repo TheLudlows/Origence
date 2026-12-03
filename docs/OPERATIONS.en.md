@@ -65,7 +65,7 @@ key. See [client commands](CLIENTS.en.md#direct-http-mcp).
 
 ## AnySeek full-text and vector retrieval
 
-The embedded SDK and standalone CI service both pin AnySeek revision `032faa359cd557122e4f80d40697c5942bad8012`. Use a fresh Origence data directory for a new deployment. Remote mode also needs a fresh AnySeek storage root. This release does not provide upgrades or data migration.
+The embedded SDK and standalone CI service both pin AnySeek revision `6f2107797277a645767d66983f239763be0a0c19`, which provides private-session group reads. Use a fresh Origence data directory for a new deployment. Remote mode also needs a fresh AnySeek storage root. This release does not provide upgrades or data migration.
 
 Full-text, summary, vector, and one-hop graph candidates come only from AnySeek. SQLite decides versions, permissions, sources, and visibility. Published text and summary text are persisted in the same AnySeek collection. Claude Code and Codex need only an Origence key. See [client integration](CLIENTS.en.md).
 

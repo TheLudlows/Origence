@@ -174,6 +174,7 @@ enum Request {
     Query(Value),
     Get(String),
     GroupVersion(String),
+    ReadGroups(Value),
     ReplaceGroup(Value),
 }
 
@@ -196,6 +197,11 @@ impl Request {
                 Method::GET,
                 format!("{}/group?group_id={group}", collection()?),
                 None,
+            ),
+            Self::ReadGroups(body) => (
+                Method::POST,
+                format!("{}/group/read", collection()?),
+                Some(body),
             ),
             Self::ReplaceGroup(body) => (
                 Method::POST,

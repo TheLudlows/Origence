@@ -176,6 +176,14 @@ pub(super) async fn request(
                     |version| json!({"group_id":group,"group_version":version}),
                 )
             }),
+        Request::ReadGroups(body) => {
+            let request = decode_request(body).await?;
+            let result = match engine.read_groups(&tenant, collection, request).await {
+                Ok(result) => result,
+                Err(error) => return rejected(error, observation),
+            };
+            return Ok((StatusCode::OK, result_value(result).await?));
+        }
         Request::ReplaceGroup(body) => {
             let group: anyseek::sdk::GroupReplace = decode_request(body).await?;
             let operation_id = group.operation_id.clone();
