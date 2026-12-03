@@ -15,6 +15,15 @@ Linux builds used Rust 1.98.0 for Origence and 1.99.1 for the standalone engine 
 
 On fresh synthetic directories, `tools/private_archive_smoke.py --binary <origence>` passed with the embedded SDK. The standalone test with `--anyseek-binary <anyseek_server>` also passed. Coverage includes reopening and paired same-version backup and restore. HTTP assertions cover incorrect group identities or cuts, missing groups and members, corrupt content, lost-response recovery, workspace key rotation, and dependency withdrawal. Ordinary CI runs both smoke tests. Native Windows and real S3 were outside this local run.
 
+<a id="anyseek-cold-config-p19"></a>
+## 2026-12-03 · Local cold collection configuration validation (#202 P1.9)
+
+Origence baseline `66d6d948066ed1928f88215147ab67c803236f6b`. The embedded SDK and standalone HTTP fixture both use AnySeek [#298](https://github.com/TheLudlows/anyseek/pull/298) merge commit `76ee730a8b8be6cf179b3dbddb6b814ea81fa12f`. Only the AnySeek source revision changes in `Cargo.lock`.
+
+Linux loopback tests used fresh synthetic data directories. All 10 standalone HTTP and 5 embedded probe cases passed. Replacing the disk partition while retaining the original Catalog made standalone Info, point reads, and Origence readiness return 503. Embedded startup refused the mismatch. Restoring the original partition recovered readiness and published asset reads to 200. Standalone mode continued to reject missing partitions, missing or damaged committed WAL, and damaged checkpoints or selected index components. An invalid unreferenced segment did not affect readiness. The external `origence-202-evidence/` directory retains `p19_cold_authority.py --fixed` and `p19_cold_authority_merged.json`.
+
+Origence used Rust 1.98.0 and the standalone engine used Rust 1.99.1. `cargo fmt --all -- --check` passed. `cargo clippy --locked --offline --all-targets -j 2 -- -D warnings` passed with default features and with `--no-default-features --features host`. The `host` dependency tree excludes the embedded SDK. `python3 -B tools/private_archive_smoke.py --binary <origence>` passed in embedded mode and with `--anyseek-binary <anyseek_server>` in standalone mode. Native Windows, real S3, and startup performance were outside the local run.
+
 <a id="anyseek-readiness-p19"></a>
 ## 2026-12-03 · Deduplicate startup and readiness checks (#202 P1.9)
 

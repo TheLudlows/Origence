@@ -12,7 +12,7 @@ autotests = false
 anyhow = "1"
 axum = { version = "0.8", features = ["multipart"] }
 chrono = { version = "0.4", default-features = false, optional = true }
-anyseek = { git = "https://github.com/TheLudlows/anyseek.git", rev = "6f2107797277a645767d66983f239763be0a0c19", default-features = false, optional = true }
+anyseek = { git = "https://github.com/TheLudlows/anyseek.git", rev = "76ee730a8b8be6cf179b3dbddb6b814ea81fa12f", default-features = false, optional = true }
 clap = { version = "4", features = ["derive", "env"] }
 fs2 = { version = "0.4", optional = true }
 jieba-rs = "0.7"
