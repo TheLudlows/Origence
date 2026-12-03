@@ -170,24 +170,29 @@ async function deliver(queue, context, target) {
   });
 }
 
-export async function syncArchive(context, input, configured) {
+export async function syncArchive(context, input, configured, diagnose = () => {}, stage = () => {}) {
   if (!configured) return;
+  stage("check-project-scope");
   const allProjects = configured === "*";
   if (!allProjects) {
     if (!isAbsolute(configured)) throw new Error("invalid archive project");
     if (realpathSync.native(configured) !== context.project) return;
   }
   const { client, token, data, project, base, workspace } = context;
+  stage("parse-event");
   const event = archiveEvent(input, client, token);
   if (!event) return;
   const scope = scopedId("origence-private-turn-sync-scope-v1",
     client, pathBytes(project), base, rawUuid(workspace ?? undefined), token);
+  stage("open-spool-directory");
   const directory = spoolDirectory(data, project, "turns-" + scope + ".queue", { allProjects });
   const queue = spool(directory, "turns-v1.json", 16 * 1024 * 1024, initial, valid);
+  stage("read-spool-state");
   const snapshot = queue.read();
   let target = snapshot.target;
   if (!target) {
     if (event.kind !== "UserPromptSubmit" || !event.text) return;
+    stage("identify-archive-target");
     target = (await identify(scopedHost(context), workspace))?.target;
     if (!target?.tenant || !target.session) return;
   }
@@ -197,13 +202,15 @@ export async function syncArchive(context, input, configured) {
   // A completed session only needs to flush pending turns. Avoid contending
   // for the state writer when another sender is already persisting a receipt.
   if (event.kind !== "SessionEnd" || snapshot.prompts.some(prompt => prompt.session === event.sessionKey)) {
+    let writeStage = "record-event";
     try {
       notice = queue.update(state => {
         if (state.target && !sameTarget(state.target, target)) throw new Error("archive scope changed");
         state.target = target;
         return observe(state, event, client);
-      });
-    } catch {
+      }, value => { writeStage = value; });
+    } catch (error) {
+      diagnose(writeStage, error);
       notice = "a turn could not be recorded";
     }
   }

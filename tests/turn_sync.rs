@@ -28,6 +28,75 @@ const HOOK_ENTRY: &str = concat!(
     "/plugins/origence/hooks/entry.mjs"
 );
 
+fn stderr_categories(output: &Output) -> Vec<(&str, &str, Option<u16>)> {
+    const STAGES: &[&str] = &[
+        "entry",
+        "resolve-project",
+        "decode-hook-input",
+        "check-project-scope",
+        "parse-event",
+        "open-spool-directory",
+        "read-spool-state",
+        "identify-archive-target",
+        "record-event",
+        "obtain-spool-lock",
+        "read-locked-spool",
+        "prepare-spool-stage",
+        "write-spool-stage",
+        "sync-spool-stage",
+        "commit-spool-stage",
+    ];
+    const KINDS: &[&str] = &[
+        "TimeoutError",
+        "AbortError",
+        "TypeError",
+        "SyntaxError",
+        "EACCES",
+        "EPERM",
+        "ENOENT",
+        "EBUSY",
+        "ENAMETOOLONG",
+        "EEXIST",
+        "ENOSPC",
+        "ERR_SQLITE_ERROR",
+        "UND_ERR_CONNECT_TIMEOUT",
+        "ECONNREFUSED",
+        "ECONNRESET",
+        "ETIMEDOUT",
+        "other",
+    ];
+    String::from_utf8_lossy(&output.stderr)
+        .lines()
+        .map(|line| {
+            if let Some(diagnostic) = line.strip_prefix("Origence fixture diagnostic: ") {
+                let mut fields = diagnostic.split_whitespace();
+                if let (Some(stage), Some(kind), Some(sqlite)) =
+                    (fields.next(), fields.next(), fields.next())
+                    && let (Some(stage), Some(kind)) = (
+                        STAGES.iter().find(|&&s| s == stage),
+                        KINDS.iter().find(|&&k| k == kind),
+                    )
+                {
+                    return (
+                        *stage,
+                        *kind,
+                        sqlite.strip_prefix("sqlite=").and_then(|s| s.parse().ok()),
+                    );
+                }
+            }
+            match line {
+                "Origence turn sync: synchronization could not finish" => {
+                    ("hook", "sync-failed", None)
+                }
+                "Origence turn sync: a turn could not be recorded" => {
+                    ("hook", "record-failed", None)
+                }
+                _ => ("node-or-hook", "unrecognized-stderr", None),
+            }
+        })
+        .collect()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Submission {
     key: String,
@@ -115,8 +184,17 @@ impl Plugin<'_> {
             .await
             .unwrap();
         let output = child.wait_with_output().await.unwrap();
-        assert!(output.status.success(), "{output:?}");
-        assert_eq!(output.stdout, b"{}\n");
+        assert!(
+            output.status.success(),
+            "hook exit {:?}, stderr categories {:?}",
+            output.status.code(),
+            stderr_categories(&output)
+        );
+        assert!(
+            output.stdout == b"{}\n",
+            "unexpected hook stdout, stderr categories {:?}",
+            stderr_categories(&output)
+        );
         output
     }
 
@@ -251,12 +329,11 @@ async fn turn_sync_pairs_both_clients_and_replays_lost_receipts_without_leaking_
         "中文测试 <private>PRIVATE_QUESTION</private> {}",
         owner.token
     );
+    let submitted = codex.invoke(codex.open("turn-1", &question), true).await;
     assert!(
-        codex
-            .invoke(codex.open("turn-1", &question), true)
-            .await
-            .stderr
-            .is_empty()
+        submitted.stderr.is_empty(),
+        "first enabled Codex UserPromptSubmit: {:?}",
+        stderr_categories(&submitted)
     );
     // Stop can arrive before the transcript is written. Pair the documented hook fields.
     let missing = codex.invoke(codex.event("Stop", "turn-1"), true).await;

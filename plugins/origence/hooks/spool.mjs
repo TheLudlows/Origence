@@ -92,15 +92,18 @@ export function spool(directory, filename, limit, initial, valid) {
     } finally { closeSync(fd); }
   }
 
-  function update(mutate) {
+  function update(mutate, stage = () => {}) {
+    stage("obtain-spool-lock");
     const guard = lock(directory, "state", 75);
     if (!guard) throw new Error("spool busy");
     try {
+      stage("read-locked-spool");
       const current = read();
       const result = mutate(current);
       const bytes = Buffer.from(JSON.stringify(current));
       if (bytes.length > limit || !valid(current)) throw new Error("spool exceeded limit");
       const temporary = path + ".node-stage";
+      stage("prepare-spool-stage");
       const previous = lstatSync(temporary, { throwIfNoEntry: false });
       if (previous) {
         privateFile(previous);
@@ -108,9 +111,12 @@ export function spool(directory, filename, limit, initial, valid) {
       }
       const fd = openSync(temporary, "wx", 0o600);
       try {
+        stage("write-spool-stage");
         writeFileSync(fd, bytes);
+        stage("sync-spool-stage");
         fsyncSync(fd);
       } finally { closeSync(fd); }
+      stage("commit-spool-stage");
       renameSync(temporary, path);
       syncDirectory(directory);
       return result;
