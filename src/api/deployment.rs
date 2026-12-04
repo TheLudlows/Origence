@@ -83,6 +83,14 @@ pub(super) fn routes() -> Router<Service> {
             get(content_source).delete(retract_source),
         )
         .route(
+            "/admin/deployment/workspaces/{workspace}/memories/private",
+            get(member_memories),
+        )
+        .route(
+            "/admin/deployment/workspaces/{workspace}/memories/private/{id}",
+            get(member_memory),
+        )
+        .route(
             "/admin/deployment/workspaces/{workspace}/memories/identified",
             post(identified_memory),
         )
@@ -128,6 +136,41 @@ pub(super) fn routes() -> Router<Service> {
 #[serde(deny_unknown_fields)]
 struct WorkspaceInput {
     name: String,
+}
+
+async fn member_memory(
+    State(service): State<Service>,
+    headers: HeaderMap,
+    Path((workspace, id)): Path<(Uuid, Uuid)>,
+    Query(query): Query<AssetVersion>,
+) -> Result<impl IntoResponse> {
+    let access = ReadAccess::Deployment {
+        token: token(&headers)?,
+        workspace,
+    };
+    Ok(uncached_json(json!(
+        service
+            .read_member_memory(access, id, query.version)
+            .await?
+    )))
+}
+
+async fn member_memories(
+    State(service): State<Service>,
+    headers: HeaderMap,
+    Path(workspace): Path<Uuid>,
+    Query(page): Query<CursorPage>,
+) -> Result<impl IntoResponse> {
+    Ok(uncached_json(
+        service
+            .inspect_member_memories(
+                token(&headers)?,
+                workspace,
+                page.after.unwrap_or_default(),
+                page.limit.unwrap_or(50),
+            )
+            .await?,
+    ))
 }
 
 async fn provision(

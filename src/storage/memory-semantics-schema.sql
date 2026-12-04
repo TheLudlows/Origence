@@ -5,19 +5,26 @@ CREATE TABLE oc_memory_properties (
     FOREIGN KEY (tenant_id, workspace_id) REFERENCES oc_workspaces(tenant_id, id)
 );
 
+-- Shared topics use a nil owner. Only active member topics have member_terms.
 CREATE TABLE oc_long_term_memories (
     tenant_id BLOB NOT NULL, workspace_id BLOB NOT NULL, id BLOB NOT NULL,
     identity_key TEXT NOT NULL, identity_json TEXT NOT NULL,
+    owner_logical_key_id BLOB NOT NULL DEFAULT x'00000000000000000000000000000000',
+    member_terms TEXT,
     current_version INTEGER NOT NULL DEFAULT 0 CHECK (current_version >= 0),
+    CHECK (member_terms IS NULL OR owner_logical_key_id != x'00000000000000000000000000000000'),
     PRIMARY KEY (tenant_id, workspace_id, id),
-    UNIQUE (tenant_id, workspace_id, identity_key),
+    UNIQUE (tenant_id, workspace_id, owner_logical_key_id, identity_key),
     FOREIGN KEY (tenant_id, workspace_id) REFERENCES oc_workspaces(tenant_id, id)
 );
+
+CREATE INDEX oc_member_memory_active ON oc_long_term_memories(tenant_id, workspace_id, owner_logical_key_id, id)
+    WHERE member_terms IS NOT NULL;
 
 CREATE TABLE oc_long_term_memory_versions (
     tenant_id BLOB NOT NULL, workspace_id BLOB NOT NULL, memory_id BLOB NOT NULL,
     version INTEGER NOT NULL CHECK (version > 0),
-    created_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL, member_content TEXT,
     PRIMARY KEY (tenant_id, workspace_id, memory_id, version),
     FOREIGN KEY (tenant_id, workspace_id, memory_id)
         REFERENCES oc_long_term_memories(tenant_id, workspace_id, id)

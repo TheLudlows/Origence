@@ -12,6 +12,7 @@ Claude Code 与 Codex 已通过同 Key 会话互读。双向 Skill 复用已在�
 | 范围 | 已实现 | 尚未完成 |
 | --- | --- | --- |
 | 记忆 | 显式写入与版本化更正、身份条件与精确筛选、受控提取、来源引用与撤回。已有单值的不同提取结果另存为证据，显式确认可更新已发布值。见[记忆契约](contracts/memory.md)。[长期记忆](contracts/memory-consolidation.md)统一接收事实和经验来源并一起召回。 | P0 真实任务验收、归纳的真实模型质量 |
+| 成员私有记忆 | 通过专用 HTTP、Rust 和 MCP 工具显式保存、按问题召回和更正，HTTP 与 Rust 支持撤回。按稳定逻辑 Key 隔离，部署管理员可在选定空间分页检查与回读。 | 真实 Agent 客户端与实际任务验收，见 [#218](https://github.com/TheLudlows/Origence/issues/218)。 |
 | 知识 | 工作空间内建库、列库、定向入库及按库检索。Text、Markdown、PDF 沿用异步入库、版本、发布和撤回。控制台支持从单条记忆成文、按精确修订审核与显式发布。见 [知识库 API](API.md#工作空间知识库)和[记忆晋升](API.md#记忆晋升) | [#218](https://github.com/TheLudlows/Origence/issues/218) 的实际 Agent 与双产品任务验收 |
 | Skill | [从固定知识版本起草及提交审阅](SKILL-CANDIDATE-CLI.zh-CN.md#从固定知识版本起草)、[选定经历 CLI](SKILL-CANDIDATE-CLI.zh-CN.md)、选定审阅包、精确批准、不可变发布、在线下载。由部署管理员审核，批准后单独发布。历史 Windows 公开样例验证了两端原生加载及撤回来源后的访问限制。见[实测记录](../evals/pilot/native-skill.windows.json) | 两场景未见题跨端复用与独立核验、受管在线重载 |
 | Run 退役 | 清除 Run 专属 HTTP、MCP、库、活动观测和数据库结构。[退役记录](contracts/runs.zh-CN.md) | 详见 #216 验收证据。 |

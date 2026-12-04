@@ -268,6 +268,29 @@ Only knowledge ingest with an extraction model produces summaries and graph proj
 
 Domain errors use `{error:{code,message}}` without exposing SQL, passwords, model responses, or document text. 401 unauthenticated, 403 forbidden, 404 absent or invisible, 409 version or idempotency conflict, 422 invalid input, 503 model or other dependency unavailable, and 500 internal or database error. Before the handler runs, Axum uses framework defaults for JSON, path, and request size errors, for example 400/413/422.
 
+## Private member long-term memory
+
+Members can save explicit facts through dedicated HTTP, Rust, and MCP interfaces. A memory belongs to the authenticated workspace and logical Key and stays with the member after rotation.
+
+| HTTP | Input and result |
+| --- | --- |
+| `POST /v1/memories/private` | Send `{identity,content,expected_version}` with an `Idempotency-Key`. Use 0 to create and the current version to correct. Returns `{memory_id,version}`. Content is limited to 4096 UTF-8 bytes. |
+| `POST /v1/memories/private/recall` | Send `{query,limit?}` to receive `{memories,scan_exhausted}`. Match terms within up to 512 active entries scoped to the member before ranking. The default result limit is 10 and the maximum is 20. |
+| `GET /v1/memories/private/{id}?version=N` | Read the current or an exact historical version with its content, identity, logical Key, and version. |
+| `DELETE /v1/memories/private/{id}` | Withdraw with an `Idempotency-Key` and `{expected_version}`. Returns the withdrawal version. The original identity remains reserved and all versions become unavailable through this read surface. |
+| `GET /admin/deployment/workspaces/{id}/memories/private` | The deployment administrator pages active memories in the selected workspace using `after` and `limit`. Append `/{memory_id}?version=N` to inspect an exact version. |
+
+Rust callers use `Service::{save_member_memory,recall_member_memories,member_memory,withdraw_member_memory}`. Other members are denied and version conflicts return 409. These interfaces return versions a member explicitly saved. Published Retain, workspace Identified, and the ordinary Search and Bundle keep their existing scope. A private revision uses its own identifier, separate from publication source events.
+
+Call `context_private_memory_save` explicitly with `{identity,content,expected_version,idempotency_key}` to receive
+`{memory_id,version}`. Use 0 to create and the current version to correct. An identical retry returns the original receipt.
+A stale version or a changed request with the same key returns `VERSION_OR_IDEMPOTENCY_CONFLICT`.
+Call `context_private_memory_recall` with `{query,limit?}` to receive the member's current `{memories,scan_exhausted}` using
+the same bounds as HTTP. Authentication determines the workspace and member. Ordinary Search, Resolve, Bundle, and
+`context_memory_recall` retain their existing scope.
+
+Recall checks member scope, active state, the current version, and content in one authorized SQLite read snapshot. New requests use the authorization in effect after Key rotation or revocation.
+
 ## Explicit memory identity
 
 `POST /v1/memories/identified` example.

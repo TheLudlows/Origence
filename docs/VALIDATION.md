@@ -39,6 +39,24 @@ C2 为叠加在 C1 上的草稿，常规 CI 仅对目标为 main 的 PR 触发�
 
 C1 专项验证限 Linux 成员与管理员 HTTP 入口和草稿阶段。Windows C1 专项、控制台接入、实际 Agent、真实模型及 C2 审核发布待验收。
 
+## 2026-12-04 · 成员私有长期记忆（#218 D2）
+
+基线 `57cc76d78096c3de2ef3865dce97bffd44723bb1`，Linux Rust 1.98.0 和全新合成库。成员私有条目复用长期记忆主题、版本表和有界词项选择。管理员通过既有部署鉴权分页检查选定工作空间。普通工作区召回、已发布的 Retain 和工作区 Identified 继续使用原有范围。
+
+- `cargo test --locked --offline --no-default-features --features host --test local workspace_access::member_long_term_memory_is_versioned_and_scoped_through_http -- --exact` 通过。现有 `workspace_access::workspace_archive_extracts_once_across_restart_and_rotation` 和 `learning_loop::unified_long_term_memory_reuses_evidence_permissions_and_recall` 各一项通过。
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline --no-default-features --features host --lib --bin origence --test local -j 3 -- -D warnings` 和仅 `sqlite` 的库 Clippy 通过。
+- 独立 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` 的环回 HTTP 合成复验通过。两个成员分别写同一事实身份，另一成员及外空间读取返回 404，已发布召回零命中。部署管理员分页取得两条，仅持成员 Key 访问管理员目录返回 401。轮换后原 Key 返回 401，新 Key 保有归属。更正到 v2、指定版本读取和同版本宿主重开通过。旧版本写入返回 409。撤回生成 v3，历史读取返回 404，另一成员的条目仍可召回。
+- 同一候选重放 [D2 基线夹具](https://github.com/TheLudlows/Origence/issues/218#issuecomment-7416785014)，七条结果保持一致，覆盖工作区 Retain、私有问答/反馈及公开更正。现有 MCP 启动检查在基线和候选都因 #229 的知识库参数未进入旧夹具字段清单而失败。该轮 D2 交付为新库的 HTTP/Rust 接口。
+- D2 生产代码快照 `9c4056e0ed1839dff7addd7a9f5487406727a1f1`，Linux Rust 1.98.0。以默认特性构建 `cargo build --locked --offline --bin origence --example native_fixture`，用真实 `origence serve --local` 在新目录创建嵌入式 Catalog。HTTP 私有生命周期 5 组、[Retain 基线夹具](https://github.com/TheLudlows/Origence/issues/218#issuecomment-7416785014) 7 组通过。保留宿主重开、相同逻辑 Key、公开召回和撤回对照。
+- 扩展既有定向用例 `workspace_access::member_long_term_memory_is_versioned_and_scoped_through_http`，覆盖他人高分候选在返回限额前排除、同幂等键改变有效写入请求被拒、同一预期版本的两次更正恰有一次成功并读回胜者、管理员撤销后成员请求 401、其他成员与已授权的管理员读取不受影响。Search、Resolve、普通记忆 Bundle 和工作区长期召回均无私有内容。用 `cargo test --locked --offline --test local <用例名> -- --exact` 在默认配置使用真实嵌入式 Catalog，另以 `--no-default-features --features host` 走独立引擎合成替身，两种配置均通过。
+- 原 #232 [Linux CI](https://github.com/TheLudlows/Origence/actions/runs/47374140591/job/145184845659) 在旧 MCP schema 清单处失败。将 #231 精确头 `45810bf5a47f76c21c931f438c3184f746cdcdc0` 的检查脚本放在工作树外，用同一 D2 嵌入式二进制执行其 `--local` 检查，通过。该精确头尚未提供私有记忆 MCP 工具。
+
+### Streamable HTTP MCP 显式私有保存与召回
+
+在 D2 历史头 `61f97a05bd802a7eb45cdadc8dbaa2f395444aa7` 之后，Linux Rust 1.98.0、默认嵌入式 AnySeek 和新合成库上，`cargo test --locked --offline --test local -j 2 mcp_http::` 通过四项。新增用例经真实环回 HTTP 检查工具名单、字段和必填项、未知字段拒绝、同空间两成员及跨空间隔离、写后读、轮换后的同键回执、过期版本冲突和正确更正。撤销凭据后原成员返回 401，另一成员仍能召回自己的版本。普通 Search、Resolve、Bundle 和工作区长期召回均未命中私有内容。
+
+单独复制 [#231 精确脚本](https://github.com/TheLudlows/Origence/blob/45810bf5a47f76c21c931f438c3184f746cdcdc0/tools/mcp_smoke.py) 到工作树外运行。精确脚本因固定工具名单报 `MCP exposed unexpected tool names`；在本地副本增加两工具的字段、必填规则、私有保存的身份校验和召回可选限额校验后，嵌入式真实宿主的组合复验通过。这个结果基于两个提交和临时 schema 断言，单头 CI 仍依赖共享脚本协调。真实 Claude Code/Codex 客户端未运行。
+
 ## 2026-12-04 · Windows CI 精简
 
 基线 `7b09e9a24a262b6148b1c29d182d35dd7b56c16c`。Windows 作业以合并提交第一父提交核对 PR 基线。差异仅涉及 `docs/` 下的 Markdown 或根目录的 `README.md`、`README.zh-CN.md` 时跳过重型步骤。主干推送、代码或配置改动、基线无法确认和空差异走完整验证。构建脚本由选中的 Cargo 构建或测试命令生成所需的库，移除单独的库预构建。

@@ -1,5 +1,6 @@
 //! Scoped source facts and durable evidence revisions for derived memories.
 use super::*;
+mod member_memory;
 use crate::{
     consolidation::{Evidence, GroundedFact, MemoryRevision, MemoryView, RETAIN_SOURCE_KIND},
     long_term_memory::FactSearchRow,
@@ -124,10 +125,10 @@ impl SqliteTx {
         // can replay the saved extraction plan only before that commit.
         let mut revisions = Vec::with_capacity(grouped.len());
         for (key, entries) in grouped {
-            let topic = match self.long_term_slot(&key).await? {
+            let topic = match self.long_term_slot(&key, Uuid::nil()).await? {
                 Some(slot) => slot,
                 None => {
-                    self.create_long_term_slot(&key, &entries[0].1.identity)
+                    self.create_long_term_slot(&key, &entries[0].1.identity, Uuid::nil())
                         .await?
                 }
             };
@@ -149,7 +150,7 @@ impl SqliteTx {
             }
 
             let version = self
-                .append_long_term_revision(memory_id, topic.current_version)
+                .append_long_term_revision(memory_id, topic.current_version, None)
                 .await?;
             for (ordinal, fact) in entries {
                 sqlite_db::query(
@@ -198,7 +199,9 @@ impl SqliteTx {
             .fetch_one(&mut *self.tx)
             .await
             .map_err(sqlite_err)?;
-            let version = self.append_long_term_revision(memory_id, current).await?;
+            let version = self
+                .append_long_term_revision(memory_id, current, None)
+                .await?;
             sqlite_db::query(
                 "UPDATE oc_long_term_memory_facts SET withdrawn_version=?
                  WHERE tenant_id=? AND workspace_id=? AND source_event_id=? AND memory_id=? AND withdrawn_version IS NULL",
@@ -224,7 +227,7 @@ impl SqliteTx {
         let key = identity
             .key(self.scope)
             .map_err(|_| StorageError::InvalidArgument("invalid long-term memory identity"))?;
-        let Some(topic) = self.long_term_slot(&key).await? else {
+        let Some(topic) = self.long_term_slot(&key, Uuid::nil()).await? else {
             return Ok(None);
         };
         self.read_long_term_memory(topic, version, as_of_ms).await
@@ -238,11 +241,12 @@ impl SqliteTx {
     ) -> StorageResult<Option<MemoryView>> {
         let row: Option<(String, i32, String)> = sqlite_db::query_as(
             "SELECT identity_key,current_version,identity_json FROM oc_long_term_memories
-             WHERE tenant_id=? AND workspace_id=? AND id=?",
+             WHERE tenant_id=? AND workspace_id=? AND id=? AND owner_logical_key_id=?",
         )
         .bind(self.scope.tenant_id)
         .bind(self.scope.workspace_id)
         .bind(memory_id)
+        .bind(Uuid::nil())
         .fetch_optional(&mut *self.tx)
         .await
         .map_err(sqlite_err)?;
@@ -368,13 +372,14 @@ impl SqliteTx {
         Ok(visible == sources.len() as i64)
     }
 
-    async fn long_term_slot(&mut self, key: &str) -> StorageResult<Option<TopicSlot>> {
+    async fn long_term_slot(&mut self, key: &str, owner: Uuid) -> StorageResult<Option<TopicSlot>> {
         let row: Option<(Uuid, i32, String)> = sqlite_db::query_as(
             "SELECT id,current_version,identity_json FROM oc_long_term_memories
-             WHERE tenant_id=? AND workspace_id=? AND identity_key=?",
+             WHERE tenant_id=? AND workspace_id=? AND owner_logical_key_id=? AND identity_key=?",
         )
         .bind(self.scope.tenant_id)
         .bind(self.scope.workspace_id)
+        .bind(owner)
         .bind(key)
         .fetch_optional(&mut *self.tx)
         .await
@@ -408,17 +413,19 @@ impl SqliteTx {
         &mut self,
         key: &str,
         identity: &MemoryIdentity,
+        owner: Uuid,
     ) -> StorageResult<TopicSlot> {
         let memory_id = Uuid::new_v4();
         sqlite_db::query(
-            "INSERT INTO oc_long_term_memories(tenant_id,workspace_id,id,identity_key,identity_json)
-             VALUES (?,?,?,?,?)",
+            "INSERT INTO oc_long_term_memories(tenant_id,workspace_id,id,identity_key,identity_json,owner_logical_key_id)
+             VALUES (?,?,?,?,?,?)",
         )
         .bind(self.scope.tenant_id)
         .bind(self.scope.workspace_id)
         .bind(memory_id)
         .bind(key)
         .bind(encode(identity)?)
+        .bind(owner)
         .execute(&mut *self.tx)
         .await
         .map_err(sqlite_err)?;
@@ -433,19 +440,21 @@ impl SqliteTx {
         &mut self,
         memory_id: Uuid,
         previous: i32,
+        member_content: Option<&str>,
     ) -> StorageResult<i32> {
         let version = previous.checked_add(1).ok_or_else(|| {
             StorageError::Conflict("long-term memory version limit reached".into())
         })?;
         sqlite_db::query(
-            "INSERT INTO oc_long_term_memory_versions(tenant_id,workspace_id,memory_id,version,created_at)
-             VALUES (?,?,?,?,?)",
+            "INSERT INTO oc_long_term_memory_versions(tenant_id,workspace_id,memory_id,version,created_at,member_content)
+             VALUES (?,?,?,?,?,?)",
         )
         .bind(self.scope.tenant_id)
         .bind(self.scope.workspace_id)
         .bind(memory_id)
         .bind(version)
         .bind(now_ms())
+        .bind(member_content)
         .execute(&mut *self.tx)
         .await
         .map_err(sqlite_err)?;
