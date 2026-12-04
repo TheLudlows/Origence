@@ -175,21 +175,45 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Detect documentation-only pull requests
+        id: scope
+        shell: pwsh
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          $docsOnly = $false
+          if ($env:PR_BASE_SHA) {
+            # The first parent of the checked-out PR merge commit is its base.
+            $base = git rev-parse --verify --quiet 'HEAD^1'
+            if ($LASTEXITCODE -eq 0 -and $base -eq $env:PR_BASE_SHA) {
+              $paths = @(git -c core.quotePath=false diff --name-only --no-renames $base HEAD --)
+              $docsOnly = $LASTEXITCODE -eq 0 -and $paths.Count -gt 0 -and
+                -not ($paths | Where-Object { $_ -cnotmatch '^(docs/.+\.md|README(\.zh-CN)?\.md)$' })
+            }
+          }
+          "docs_only=$($docsOnly.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.scope.outputs.docs_only != 'true'
         with:
           toolchain: 1.98.0
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        if: steps.scope.outputs.docs_only != 'true'
         with:
           prefix-key: v3-sqlite
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
           cache-on-failure: true
       - uses: actions/setup-node@v4
+        if: steps.scope.outputs.docs_only != 'true'
         with:
           node-version: 24
       - name: Build tools, lint, and all local lifecycle tests
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
-        run: ./tools/build.ps1 -Action Validate -Jobs 1 -SkipFormatCheck
+        run: ./tools/build.ps1 -Action Validate -Jobs 2 -SkipFormatCheck
       - name: Authority contracts without host features
+        if: steps.scope.outputs.docs_only != 'true'
         run: cargo check --locked --no-default-features --features sqlite --lib -j 1
 

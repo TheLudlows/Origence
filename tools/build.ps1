@@ -38,9 +38,6 @@ try {
         & cargo clippy --locked --all-targets -j $NativeJobs -- -D warnings
         if ($LASTEXITCODE -ne 0) { throw 'Clippy failed.' }
     }
-    # Compile native dependencies in parallel, but link executables conservatively.
-    & cargo build --locked --lib -j $NativeJobs
-    if ($LASTEXITCODE -ne 0) { throw 'Library build failed.' }
     if ($Action -eq 'Build') {
         & cargo build --locked -j $Jobs
     } else {

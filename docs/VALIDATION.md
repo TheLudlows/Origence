@@ -3,6 +3,16 @@
 本页收录 2026-12-01 起的验证。各节所列提交为对应的验证基线。
 较早的结果见[历史验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md)。当前能力与后续工作见 [STATUS](STATUS.md)。
 
+## 2026-12-04 · Windows CI 精简
+
+基线 `7b09e9a24a262b6148b1c29d182d35dd7b56c16c`。Windows 作业以合并提交第一父提交核对 PR 基线。差异仅涉及 `docs/` 下的 Markdown 或根目录的 `README.md`、`README.zh-CN.md` 时跳过重型步骤。主干推送、代码或配置改动、基线无法确认和空差异走完整验证。构建脚本由选中的 Cargo 构建或测试命令生成所需的库，移除单独的库预构建。
+
+- 解析工作流 YAML 和 PowerShell，核对四个现有作业及 Windows 步骤条件。用实际 Git 合并提交复验 10 种分类，包括中文文档、文档与代码混合、代码移动到文档目录、空差异、主干推送、基线不符，以及两个浅克隆深度。全部符合预期。
+- Windows PowerShell 5.1 和 Rust 1.98.0 MSVC，使用独立构建目录与离线依赖，`cargo fmt --all -- --check` 通过。`tools/build.ps1 -Action Validate -Jobs 2 -SkipFormatCheck` 的严格 Clippy 和默认测试套件通过，其中库单元测试 211 项、`local` 集成测试 197 项。`cargo check --locked --no-default-features --features sqlite --lib -j 1` 通过。
+- 在同一构建目录运行插件工作流共用的 `tools/build.ps1 -Action Build -Jobs 2`，构建成功，产出的 `origence.exe --help` 正常退出。
+
+GitHub runner 的耗时待该分支触发工作流后测量。
+
 ## 2026-12-04 · 本机控制台默认管理员登录
 
 基线为 `ead454b`。Windows 上用 Node.js 24.15.0 执行 `npm --prefix ui run check` 和 `npm --prefix ui test`，全部 30 项测试通过。新增的进程测试覆盖直接启动时读取指定实例的 Key、用固定密码登录并保留无账号库的启动方式，以及显式关闭自动配置。既有测试覆盖通配监听、公开 origin 和远程 API 拒绝固定密码。
