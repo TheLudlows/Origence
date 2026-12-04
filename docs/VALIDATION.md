@@ -3,6 +3,37 @@
 本页收录 2026-12-01 起的验证。各节所列提交为对应的验证基线。
 较早的结果见[历史验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md)。当前能力与后续工作见 [STATUS](STATUS.md)。
 
+## 2026-12-04 · Windows CI 精简
+
+基线 `7b09e9a24a262b6148b1c29d182d35dd7b56c16c`。Windows 作业以合并提交第一父提交核对 PR 基线。差异仅涉及 `docs/` 下的 Markdown 或根目录的 `README.md`、`README.zh-CN.md` 时跳过重型步骤。主干推送、代码或配置改动、基线无法确认和空差异走完整验证。构建脚本由选中的 Cargo 构建或测试命令生成所需的库，移除单独的库预构建。
+
+- 解析工作流 YAML 和 PowerShell，核对四个现有作业及 Windows 步骤条件。用实际 Git 合并提交复验 10 种分类，包括中文文档、文档与代码混合、代码移动到文档目录、空差异、主干推送、基线不符，以及两个浅克隆深度。全部符合预期。
+- Windows PowerShell 5.1 和 Rust 1.98.0 MSVC，使用独立构建目录与离线依赖，`cargo fmt --all -- --check` 通过。`tools/build.ps1 -Action Validate -Jobs 2 -SkipFormatCheck` 的严格 Clippy 和默认测试套件通过，其中库单元测试 211 项、`local` 集成测试 197 项。`cargo check --locked --no-default-features --features sqlite --lib -j 1` 通过。
+- 在同一构建目录运行插件工作流共用的 `tools/build.ps1 -Action Build -Jobs 2`，构建成功，产出的 `origence.exe --help` 正常退出。
+
+GitHub runner 的耗时待该分支触发工作流后测量。
+
+## 2026-12-04 · 插件和 AnySeek CI 去重
+
+基线 `03d812f`。Windows 只运行一轮完整的 Codex 和 Claude Code 插件验收。随后以 `127.0.0.1:0` 启动 Origence，验证系统分配端口和带鉴权的 MCP 会话读取。安装器验收仍覆盖显式配置的非默认端口。Linux 在固定 AnySeek 服务就绪后，用一次 `cargo test --locked --no-default-features --features host --test anyseek -j 2 -- --include-ignored --nocapture --test-threads=1` 执行普通和真实引擎用例，并将产出的 host 二进制交给后续远程冒烟步骤。
+
+原生 Windows 插件验收现在由有权限的操作员从 Actions 手动运行。以 `dce5f64` 为基线解析 YAML，确认事件只剩 `workflow_dispatch`，作业和步骤配置一致。本次触发配置核验未派发 Windows 验收。
+
+- 工作流 YAML 结构、Python 语法、6 项工具测试和 host 依赖树检查通过。核对了原有作业、安装器入口和远程冒烟的执行顺序。
+- Windows Rust 1.98.0 MSVC 的 `cargo fmt --all -- --check` 和 `cargo clippy --locked --offline --all-targets -j 2 -- -D warnings` 通过。
+- Windows 本地 `tools/plugin_smoke.py --binary <origence> --codex <codex> --claude <claude>` 通过完整插件验收和动态端口 MCP 探针。由于 8080 已被占用，在隔离副本中把固定端口和插件配置一起换成 53680。使用本机 Codex 0.174.0 和 Claude Code 2.1.336。此次本地验证未运行写入 Windows 用户环境的安装器验收。
+- Linux 容器使用 Rust 1.98.0，从固定提交 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` 构建 AnySeek 服务。`tools/anyseek_smoke.py --anyseek-binary <anyseek_server> --cargo-tests --binary <host>` 一次通过 15 项测试，0 项忽略，HTTP/MCP 检索、历史版本、撤回和真实服务重启检查通过。GitHub runner 使用 Rust 1.99.1 构建独立服务。
+
+同一 PR 移除独立的 `fast-check` 作业。无默认特性和仅 SQLite 的全套测试、旧存储依赖禁用检查、Rust 格式检查及 Python 工具与评测单元测试随该作业退出自动运行。Windows 作业仍编译仅 SQLite 的库，Linux 和 Windows 原生作业仍执行严格 Clippy 和默认特性测试。[删除前的 GitHub Actions 作业](https://github.com/TheLudlows/Origence/actions/runs/47362146425/job/145142251955) 通过，耗时约 3 分 20 秒，包含并行于其他作业的运行时间。
+
+## 2026-12-04 · 原生 CI 目标精简
+
+基线 `a93cf3a`。主 Windows 作业移除 Node 安装。Windows Clippy 只检查库、两个 CLI 和实际执行的 `local`、`core`、`anyseek`、`memory-consolidation`、`skill-workflow` 测试目标，手动基准与夹具 example 的 lint 由 Linux 全目标 Clippy 覆盖。Linux 默认特性测试显式选择其余目标，移除重复的 `anyseek` 执行，后续 host 测试仍一次执行 15 项用例。当前库没有可执行的文档测试。本轮按要求未在本机运行构建或测试，验证结果以 PR #230 的 GitHub Actions 为准。
+
+## 2026-12-04 · Windows local 测试范围
+
+基线 `997e137`。Windows CI 通过 `tools/build.ps1 -Action Validate -Jobs 2 -SkipFormatCheck -LocalTestFilter` 筛选 `local` 的 11 项原生回归，覆盖 SQLite 锁与释放、失败恢复与幂等、备份重开、宿主启动与关闭，以及不兼容数据库拒绝。Linux 继续执行完整 `local` 目标。Windows 仍编译完整测试目标，筛选只影响执行。本次变更按要求未在本机运行构建或测试。[GitHub Actions 检查](https://github.com/TheLudlows/Origence/pull/230/checks)
+
 ## 2026-12-04 · 本机控制台默认管理员登录
 
 基线为 `ead454b`。Windows 上用 Node.js 24.15.0 执行 `npm --prefix ui run check` 和 `npm --prefix ui test`，全部 30 项测试通过。新增的进程测试覆盖直接启动时读取指定实例的 Key、用固定密码登录并保留无账号库的启动方式，以及显式关闭自动配置。既有测试覆盖通配监听、公开 origin 和远程 API 拒绝固定密码。

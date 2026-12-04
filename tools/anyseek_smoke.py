@@ -167,7 +167,7 @@ def embedded_contract(binary):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--anyseek-binary")
-    parser.add_argument("--cargo-tests", action="store_true", help="run the real-backend Rust target through Cargo")
+    parser.add_argument("--cargo-tests", action="store_true", help="run all host-only Rust AnySeek tests")
     parser.add_argument("--binary")
     parser.add_argument("--embedded", action="store_true", help="run the in-process local startup and restart contract on Unix")
     parser.add_argument("--run", nargs=argparse.REMAINDER, help="run another isolated smoke/eval command against this fixture")
@@ -199,9 +199,11 @@ def main():
                 # Workspace collections are provisioned by Origence on first use.
                 env.pop("MASTER_KEY_SECRET", None)
                 if args.cargo_tests:
+                    # This invocation also compiles the host-only binary on a cold cache.
                     subprocess.run(["cargo", "test", "--locked", "--no-default-features", "--features", "host",
-                                    "--test", "anyseek", "--", "--ignored", "--nocapture", "--test-threads=1"],
-                                   env=env, check=True, timeout=300, cwd=Path(__file__).resolve().parent.parent)
+                                    "--test", "anyseek", "-j", "2", "--",
+                                    "--include-ignored", "--nocapture", "--test-threads=1"],
+                                   env=env, check=True, timeout=1800, cwd=Path(__file__).resolve().parent.parent)
                 if args.run:
                     subprocess.run(args.run, env=env, check=True, timeout=600)
                 if args.binary:

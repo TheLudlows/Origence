@@ -2,7 +2,8 @@ param(
     [ValidateSet('Build', 'Test', 'Validate')][string]$Action = 'Validate',
     [int]$Jobs = 1,
     [int]$NativeJobs = 4,
-    [switch]$SkipFormatCheck
+    [switch]$SkipFormatCheck,
+    [string[]]$LocalTestFilter
 )
 $ErrorActionPreference = 'Stop'
 $buildRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -35,14 +36,19 @@ try {
             & cargo fmt --all -- --check
             if ($LASTEXITCODE -ne 0) { throw 'Formatting failed.' }
         }
-        & cargo clippy --locked --all-targets -j $NativeJobs -- -D warnings
+        & cargo clippy --locked --lib --bins --test local --test core --test anyseek `
+            --test memory-consolidation --test skill-workflow -j $NativeJobs -- -D warnings
         if ($LASTEXITCODE -ne 0) { throw 'Clippy failed.' }
     }
-    # Compile native dependencies in parallel, but link executables conservatively.
-    & cargo build --locked --lib -j $NativeJobs
-    if ($LASTEXITCODE -ne 0) { throw 'Library build failed.' }
     if ($Action -eq 'Build') {
         & cargo build --locked -j $Jobs
+    } elseif ($LocalTestFilter) {
+        # Libtest filters apply to every selected executable. Run the local target separately.
+        & cargo test --locked -j $Jobs --no-fail-fast --lib --bins --test anyseek --test core `
+            --test identity-layout --test memory-consolidation --test skill-workflow
+        $otherTestsExitCode = $LASTEXITCODE
+        & cargo test --locked -j $Jobs --test local -- @LocalTestFilter
+        if ($otherTestsExitCode -ne 0 -or $LASTEXITCODE -ne 0) { throw 'Cargo tests failed.' }
     } else {
         & cargo test --locked -j $Jobs --no-fail-fast
     }

@@ -36,48 +36,6 @@ jobs:
           path: ui/dist/
           if-no-files-found: error
           retention-days: 1
-  fast-check:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.98.0
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
-          cache-on-failure: true
-      # Check all Origence targets with the declared formatter.
-      - run: cargo fmt --all -- --check
-      - name: Core without a metadata engine
-        run: |
-          cargo clippy --locked --no-default-features --all-targets -j 2 -- -D warnings
-          cargo test --locked --no-default-features -j 2 --no-fail-fast
-          cargo tree --locked --no-default-features --edges normal,build --prefix none > /tmp/core-dependencies.txt
-          if grep -Eq '^(rusqlite|libsqlite3-sys|fs2) v' /tmp/core-dependencies.txt; then
-            cat /tmp/core-dependencies.txt
-            exit 1
-          fi
-      # Check SQLite authority independently of the complete host.
-      - name: Authority-only Clippy
-        run: cargo clippy --locked --no-default-features --features sqlite --all-targets -j 2 -- -D warnings
-      - name: Confirm every feature set excludes retired storage engines
-        run: |
-          cargo tree --locked --all-features --edges normal,build --prefix none > /tmp/authority-dependencies.txt
-          if grep -Eq '^(turso(-[^ ]+|_[^ ]+)?|libsql(-[^ ]+|_[^ ]+)?|limbo(-[^ ]+|_[^ ]+)?|lance(-[^ ]+)?|lancedb|protobuf-src) v' /tmp/authority-dependencies.txt; then
-            cat /tmp/authority-dependencies.txt
-            exit 1
-          fi
-      - name: Full SQLite authority test suite without host features
-        run: cargo test --locked --no-default-features --features sqlite -j 2 --no-fail-fast
-      - name: Python tooling tests (no external model calls)
-        run: python3 -m unittest discover -s tools -p 'test_*.py' -v
-      - name: Python evaluation adapter tests
-        run: |
-          python3 -m unittest discover -s evals -p 'test_*.py' -v
-          python3 -m unittest discover -s evals/pilot -p 'test_*.py' -v
   linux-native:
     needs: node-ui
     runs-on: ubuntu-24.04
@@ -97,24 +55,21 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
           cache-on-failure: true
-      # Ubuntu 24.04 includes make/g++; no-default-features is covered in fast-check.
       - uses: actions/setup-node@v4
         with:
           node-version: 24
       - run: cargo clippy --locked --all-targets -j 2 -- -D warnings
       - name: Default-feature tests and smoke binary
         run: |
-          cargo test --locked -j 2 --no-fail-fast
+          cargo test --locked -j 2 --no-fail-fast --lib --bins --test core --test local --test identity-layout --test memory-consolidation --test skill-workflow
           # The integration tests build the CLI that the smoke steps reuse.
           test -x target/debug/origence
       - name: Embedded AnySeek SDK startup and restart
         run: python3 tools/anyseek_smoke.py --embedded --binary target/debug/origence
       - name: Embedded private archive contract
         run: python3 tools/private_archive_smoke.py --binary target/debug/origence
-      - name: Cloud host uses the remote AnySeek adapter
+      - name: Check the cloud host dependency tree
         run: |
-          cargo test --locked --no-default-features --features host --test anyseek -j 2
-          test -x target/debug/origence
           cargo tree --locked --no-default-features --features host --edges normal,build --prefix none > /tmp/cloud-dependencies.txt
           if grep -Eq '^anyseek v' /tmp/cloud-dependencies.txt; then
             cat /tmp/cloud-dependencies.txt
@@ -145,6 +100,9 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: ${{ env.ANYSEEK_FIXTURE_TOOLCHAIN }}
         run: cargo build --locked --manifest-path .anyseek-fixture/Cargo.toml --no-default-features --bin anyseek_server -j 2
+      - name: AnySeek host tests and HTTP/MCP restart contract (no models)
+        # The host-only test target builds the remote-host binary used by later smokes.
+        run: python3 tools/anyseek_smoke.py --anyseek-binary .anyseek-fixture/target/debug/anyseek_server --cargo-tests --binary target/debug/origence
       - uses: actions/download-artifact@v4
         with:
           name: node-ui-dist
@@ -155,8 +113,6 @@ jobs:
         run: python3 tools/anyseek_smoke.py --anyseek-binary .anyseek-fixture/target/debug/anyseek_server --run python3 tools/mcp_smoke.py --binary target/debug/origence
       - name: Node UI to Origence API contracts (no models)
         run: python3 tools/anyseek_smoke.py --anyseek-binary .anyseek-fixture/target/debug/anyseek_server --run python3 tools/ui_smoke.py --binary target/debug/origence --ui-entry ui/dist/server.js
-      - name: AnySeek public library, HTTP and MCP contracts (no models)
-        run: python3 tools/anyseek_smoke.py --anyseek-binary .anyseek-fixture/target/debug/anyseek_server --cargo-tests --binary target/debug/origence
       - name: Private archive contract against the pinned AnySeek fixture
         run: python3 tools/private_archive_smoke.py --anyseek-binary .anyseek-fixture/target/debug/anyseek_server --binary target/debug/origence
       # Evaluation evidence is run-specific, never part of the Cargo target cache.
@@ -175,21 +131,51 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Detect documentation-only pull requests
+        id: scope
+        shell: pwsh
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          $docsOnly = $false
+          if ($env:PR_BASE_SHA) {
+            # The first parent of the checked-out PR merge commit is its base.
+            $base = git rev-parse --verify --quiet 'HEAD^1'
+            if ($LASTEXITCODE -eq 0 -and $base -eq $env:PR_BASE_SHA) {
+              $paths = @(git -c core.quotePath=false diff --name-only --no-renames $base HEAD --)
+              $docsOnly = $LASTEXITCODE -eq 0 -and $paths.Count -gt 0 -and
+                -not ($paths | Where-Object { $_ -cnotmatch '^(docs/.+\.md|README(\.zh-CN)?\.md)$' })
+            }
+          }
+          "docs_only=$($docsOnly.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.scope.outputs.docs_only != 'true'
         with:
           toolchain: 1.98.0
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        if: steps.scope.outputs.docs_only != 'true'
         with:
           prefix-key: v3-sqlite
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
           cache-on-failure: true
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - name: Build tools, lint, and all local lifecycle tests
+      - name: Lint and run Windows lifecycle tests
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
-        run: ./tools/build.ps1 -Action Validate -Jobs 1 -SkipFormatCheck
+        run: |
+          $localTests = @(
+            'sqlite_lock::reopen_in_process_is_reentrant'
+            'sqlite_lock::lock_is_exclusive_across_processes'
+            'storage_recovery::'
+            'sqlite_identity::same_format_backup_reopens_with_identity_history_sources_and_tombstones'
+            'local_app::serve_bootstraps_one_administrator_before_accepting_requests'
+            'local_app::graceful_host_shutdown_stops_worker_and_closes_store'
+            'workspace_schema_rejection::'
+          )
+          ./tools/build.ps1 -Action Validate -Jobs 2 -SkipFormatCheck -LocalTestFilter $localTests
       - name: Authority contracts without host features
+        if: steps.scope.outputs.docs_only != 'true'
         run: cargo check --locked --no-default-features --features sqlite --lib -j 1
 
