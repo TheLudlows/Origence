@@ -27,7 +27,7 @@ Sign in with the existing `admin` account. The administrator can select any work
 
 The deployment administrator can review or withdraw pinned knowledge publications. Ordinary members can read an approved copy by publication ID within their workspace. Search, Resolve and Context Bundle also use the current workspace.
 
-The account database defaults to `.data/console-accounts.db`. Use `ORIGENCE_UI_ACCOUNTS_DB` to override its path. Set the administrator password with `node scripts/console-accounts.mjs set-password admin`, which reads the password from standard input. The browser uses an HttpOnly session cookie and must sign in again after a restart or credential revocation.
+The account database defaults to `.data/console-accounts.db`. Use `ORIGENCE_UI_ACCOUNTS_DB` to override its path. Set the administrator password with `node scripts/console-accounts.mjs set-password`, which reads the password from standard input. The browser uses an HttpOnly session cookie and must sign in again after a restart or credential revocation.
 
 ## Pages
 

@@ -1,18 +1,15 @@
 import { parseArgs } from "node:util";
 import {
-  configureConsoleAccount,
   consoleAccountsPath,
   hashConsolePassword,
   hashLocalAdminPassword,
-  initializeConsoleAccounts,
   prepareConsoleAccounts,
+  setConsoleAdminPassword,
 } from "../dist/console-accounts.js";
 
 const usage = `Usage: node scripts/console-accounts.mjs [--db PATH] COMMAND
-  init
-  set-password USERNAME                 read password from stdin
-  set-local-admin-password              configure the loopback admin account
-  remove-account USERNAME`;
+  set-password                 read the admin password from stdin
+  set-local-admin-password     configure the loopback admin password`;
 
 async function readPassword() {
   const chunks = [];
@@ -30,22 +27,15 @@ try {
     options: { db: { type: "string" } },
     allowPositionals: true,
   });
-  const [command, username] = positionals;
+  const [command] = positionals;
   const path = consoleAccountsPath(values.db ?? process.env.ORIGENCE_UI_ACCOUNTS_DB);
-  const length = positionals.length;
-  if (command === "init" && length === 1) initializeConsoleAccounts(path);
-  else if (command === "set-password" && length === 2) {
-    const passwordHash = await hashConsolePassword(await readPassword());
-    prepareConsoleAccounts(path);
-    configureConsoleAccount(path, { kind: command, username, passwordHash });
-  } else if (command === "set-local-admin-password" && length === 1) {
-    const passwordHash = await hashLocalAdminPassword();
-    prepareConsoleAccounts(path);
-    configureConsoleAccount(path, { kind: "set-password", username: "admin", passwordHash });
-  }
-  else if (command === "remove-account" && length === 2)
-    configureConsoleAccount(path, { kind: command, username });
-  else throw new Error(usage);
+  if (positionals.length !== 1 || !["set-password", "set-local-admin-password"].includes(command))
+    throw new Error(usage);
+  const passwordHash = command === "set-password"
+    ? await hashConsolePassword(await readPassword())
+    : await hashLocalAdminPassword();
+  prepareConsoleAccounts(path);
+  setConsoleAdminPassword(path, passwordHash);
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

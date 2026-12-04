@@ -29,7 +29,7 @@ npm start
 
 知识发布的审核、驳回和撤回仍从顶部的「全局知识审核」进入。普通成员可按发布 ID 访问自己工作区保留的固定版本。Search、Resolve 和 Context Bundle 默认使用当前工作区。
 
-账号库默认位于 `.data/console-accounts.db`，可通过 `ORIGENCE_UI_ACCOUNTS_DB` 指定。使用 `node scripts/console-accounts.mjs set-password admin` 从标准输入更新管理员密码。浏览器会话使用 HttpOnly Cookie，部署重启或凭据失效后需重新登录。
+账号库默认位于 `.data/console-accounts.db`，可通过 `ORIGENCE_UI_ACCOUNTS_DB` 指定。使用 `node scripts/console-accounts.mjs set-password` 从标准输入更新管理员密码。浏览器会话使用 HttpOnly Cookie，部署重启或凭据失效后需重新登录。
 
 ## 页面
 

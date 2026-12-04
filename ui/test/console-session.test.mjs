@@ -5,11 +5,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createUiServer } from "../dist/server.js";
 import {
-  configureConsoleAccount,
   hashConsolePassword,
-  initializeConsoleAccounts,
-  loadConsoleAccounts,
-  loadConfiguredConsoleAccounts,
+  prepareConsoleAccounts,
+  removeConsoleAdmin,
+  setConsoleAdminPassword,
+  loadConfiguredConsoleAdmin,
 } from "../dist/console-accounts.js";
 import { DatabaseSync } from "node:sqlite";
 import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
@@ -20,8 +20,8 @@ import { pathToFileURL } from "node:url";
 const a = "11111111-1111-4111-8111-111111111111";
 const b = "22222222-2222-4222-8222-222222222222";
 const adminKey = "oc_admin_" + "b".repeat(64);
-const alicePassword = "fixture-Al!ce-密码-15";
-const bobPassword = "fixture-Bob-密码-15";
+const adminPassword = "fixture-Al!ce-密码-15";
+const newAdminPassword = "fixture-Bob-密码-15";
 const sessionPath = "/api/console/session";
 
 async function listen(server, t, host = "127.0.0.1") {
@@ -38,7 +38,7 @@ async function accountDatabase(t) {
   const dir = await mkdtemp(join(tmpdir(), "origence-console-config-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const db = join(dir, "accounts.db");
-  initializeConsoleAccounts(db);
+  prepareConsoleAccounts(db);
   return db;
 }
 
@@ -51,9 +51,9 @@ test("default console account login needs no database path or initialization com
   await cp(new URL("../dist/console-accounts.js", import.meta.url), accountsModule);
   await cp(new URL("../scripts/console-accounts.mjs", import.meta.url), accountsCli);
   await cp(new URL("../package.json", import.meta.url), join(dir, "ui", "package.json"));
-  const { loadConfiguredConsoleAccounts } = await import(pathToFileURL(accountsModule).href);
-  assert.deepEqual(loadConfiguredConsoleAccounts({}), []);
-  assert.throws(() => loadConfiguredConsoleAccounts({ ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY: adminKey, ORIGENCE_UI_ACCOUNTS_DB: join(dir, "wrong-path.db") }), { code: "ENOENT" });
+  const { loadConfiguredConsoleAdmin } = await import(pathToFileURL(accountsModule).href);
+  assert.equal(loadConfiguredConsoleAdmin({}), undefined);
+  assert.throws(() => loadConfiguredConsoleAdmin({ ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY: adminKey, ORIGENCE_UI_ACCOUNTS_DB: join(dir, "wrong-path.db") }), { code: "ENOENT" });
 
   const ui = await listen(createUiServer({ apiBaseUrl: "http://127.0.0.1:1" }), t);
   assert.deepEqual(await (await fetch(ui + sessionPath)).json(), {
@@ -65,21 +65,21 @@ test("default console account login needs no database path or initialization com
     body: JSON.stringify(credentials),
   });
   assert.equal((await signIn(ui, { key: "fixture-key" })).status, 400);
-  const credentials = { username: "admin", password: alicePassword };
+  const credentials = { username: "admin", password: adminPassword };
   assert.equal((await signIn(ui, credentials)).status, 503);
 
   const env = { ...process.env };
   delete env.ORIGENCE_UI_ACCOUNTS_DB;
-  execFileSync(process.execPath, [accountsCli, "set-password", credentials.username], {
+  execFileSync(process.execPath, [accountsCli, "set-password"], {
     cwd: dir, env, input: credentials.password + "\n",
   });
-  const accounts = loadConfiguredConsoleAccounts({ ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY: adminKey });
+  const administrator = loadConfiguredConsoleAdmin({ ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY: adminKey });
   const upstream = await listen(createServer((req, res) => {
     assert.equal(req.url, "/admin/deployment/me");
     assert.equal(req.headers.authorization, `Bearer ${adminKey}`);
     res.end(JSON.stringify({ role: "deployment_admin" }));
   }), t);
-  const configured = await listen(createUiServer({ apiBaseUrl: upstream, accounts }), t);
+  const configured = await listen(createUiServer({ apiBaseUrl: upstream, administrator }), t);
   const login = await signIn(configured, credentials);
   assert.equal(login.status, 200);
   assert.equal((await login.json()).session.account, credentials.username);
@@ -91,10 +91,7 @@ test("the fixed admin password is limited to a loopback console and local API", 
   execFileSync(process.execPath, ["scripts/console-accounts.mjs", "--db", db, "set-local-admin-password"], {
     cwd: new URL("../", import.meta.url),
   });
-  const accounts = loadConfiguredConsoleAccounts({ ORIGENCE_UI_ACCOUNTS_DB: db, ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY: adminKey });
-  assert.throws(() => configureConsoleAccount(db, {
-    kind: "set-password", username: "alice", passwordHash: accounts[0].passwordHash,
-  }), /Invalid console password hash/);
+  const administrator = loadConfiguredConsoleAdmin({ ORIGENCE_UI_ACCOUNTS_DB: db, ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY: adminKey });
   let administratorChecks = 0;
   const upstream = await listen(createServer((req, res) => {
     assert.equal(req.url, "/admin/deployment/me");
@@ -107,14 +104,14 @@ test("the fixed admin password is limited to a loopback console and local API", 
     headers: { Origin: origin, "Content-Type": "application/json" },
     body: JSON.stringify({ username: "admin", password: "123" }),
   });
-  const local = await listen(createUiServer({ apiBaseUrl: upstream, accounts }), t);
+  const local = await listen(createUiServer({ apiBaseUrl: upstream, administrator }), t);
   const login = await signIn(local);
   assert.equal(login.status, 200);
   assert.equal((await login.json()).mode, "deployment");
-  const wildcard = await listen(createUiServer({ apiBaseUrl: upstream, accounts }), t, "0.0.0.0");
+  const wildcard = await listen(createUiServer({ apiBaseUrl: upstream, administrator }), t, "0.0.0.0");
   assert.equal((await signIn(wildcard)).status, 401);
   const publicOrigin = "https://console.example.test";
-  const external = await listen(createUiServer({ apiBaseUrl: upstream, publicOrigin, accounts }), t);
+  const external = await listen(createUiServer({ apiBaseUrl: upstream, publicOrigin, administrator }), t);
   const publicLogin = await new Promise((resolve, reject) => {
     const req = request(external + sessionPath, { method: "POST",
       headers: { Host: new URL(publicOrigin).host, Origin: publicOrigin, "Content-Type": "application/json" },
@@ -126,7 +123,7 @@ test("the fixed admin password is limited to a loopback console and local API", 
     req.end(JSON.stringify({ username: "admin", password: "123" }));
   });
   assert.equal(publicLogin, 401);
-  const remoteApi = await listen(createUiServer({ apiBaseUrl: "https://api.example.test", accounts }), t);
+  const remoteApi = await listen(createUiServer({ apiBaseUrl: "https://api.example.test", administrator }), t);
   assert.equal((await signIn(remoteApi)).status, 401);
   assert.equal(administratorChecks, 1);
 });
@@ -195,13 +192,14 @@ test("administrator account sessions survive reload and enforce revocation and s
     }
     res.end(JSON.stringify(req.url === "/admin/deployment/me" ? { role: "deployment_admin" } : { items: [] }));
   }), t);
-  const account = { username: "admin", passwordHash: await hashConsolePassword(alicePassword), deploymentAuthorization: `Bearer ${adminKey}` };
-  const ui = await listen(createUiServer({ apiBaseUrl: upstream, accounts: [account] }), t);
+  const administrator = { passwordHash: await hashConsolePassword(adminPassword), deploymentAuthorization: `Bearer ${adminKey}` };
+  const ui = await listen(createUiServer({ apiBaseUrl: upstream, administrator }), t);
   const signIn = (data, origin = ui) => fetch(ui + sessionPath, {
     method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(data),
   });
-  const credentials = { username: "admin", password: alicePassword };
+  const credentials = { username: "admin", password: adminPassword };
   assert.equal((await signIn({ deployment_key: adminKey })).status, 400);
+  assert.equal((await signIn({ ...credentials, username: "member" })).status, 401);
   assert.equal((await signIn({ ...credentials, password: "incorrect" })).status, 401);
   assert.equal((await signIn(credentials, "https://another.example")).status, 403);
   const login = await signIn(credentials);
@@ -228,23 +226,24 @@ test("administrator account sessions survive reload and enforce revocation and s
   assert.equal((await fetch(adminPath, { headers })).status, 401);
 });
 
-test("configuration tables retain only account credentials across reopen", async (t) => {
+test("admin password replacement and installer rollback persist across reopen", async (t) => {
   const database = await accountDatabase(t);
-  assert.throws(() => initializeConsoleAccounts(database), { code: "EEXIST" });
-  assert.deepEqual(loadConsoleAccounts(database), []);
-  const original = await hashConsolePassword(alicePassword);
-  const replacement = await hashConsolePassword(bobPassword);
-  configureConsoleAccount(database, { kind: "set-password", username: "alice", passwordHash: original });
-  configureConsoleAccount(database, { kind: "set-password", username: "alice", passwordHash: replacement });
+  const configured = () => loadConfiguredConsoleAdmin({
+    ORIGENCE_UI_ACCOUNTS_DB: database, ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY: adminKey,
+  });
+  const original = await hashConsolePassword(adminPassword);
+  const replacement = await hashConsolePassword(newAdminPassword);
+  setConsoleAdminPassword(database, original);
+  prepareConsoleAccounts(database);
+  setConsoleAdminPassword(database, replacement);
   const db = new DatabaseSync(database, { readOnly: true });
   try {
-    const account = db.prepare("SELECT username, password_hash FROM oc_console_accounts").get();
-    assert.deepEqual({ ...account }, { username: "alice", password_hash: replacement });
-    assert.equal(db.prepare("SELECT name FROM sqlite_schema WHERE name = ?").get("oc_console_workspace_grants"), undefined);
+    const rows = db.prepare("SELECT username, password_hash FROM oc_console_accounts").all();
+    assert.deepEqual(rows.map(row => ({ ...row })), [{ username: "admin", password_hash: replacement }]);
   } finally {
     db.close();
   }
-  assert.deepEqual(loadConsoleAccounts(database), [{ username: "alice", passwordHash: replacement }]);
-  configureConsoleAccount(database, { kind: "remove-account", username: "alice" });
-  assert.deepEqual(loadConsoleAccounts(database), []);
+  assert.deepEqual(configured(), { passwordHash: replacement, deploymentAuthorization: `Bearer ${adminKey}` });
+  removeConsoleAdmin(database);
+  assert.throws(configured, /requires a valid admin password/);
 });

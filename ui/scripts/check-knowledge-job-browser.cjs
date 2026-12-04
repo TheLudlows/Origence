@@ -1,5 +1,5 @@
 // Deterministic Chromium regression against a loopback HTTP fixture through the real UI relay.
-const { createFixtureUiServer, fixtureAccounts, fixtureSignIn } = require("./browser-fixture-accounts.cjs");
+const { memberKey, signInWithKey, workspaceIdentity } = require("./browser-fixture-workspaces.cjs");
 const assert = require("node:assert/strict");
 const { once } = require("node:events");
 const { createServer } = require("node:http");
@@ -13,7 +13,7 @@ const oldTitle = "已发布的旧手册";
 const oldContent = "仍可读取的 v1 正文";
 const newTitle = "待发布新手册";
 const newContent = "重试后发布的 v2 正文";
-const token = "synthetic-writer";
+const token = memberKey;
 
 async function listen(server) {
   server.listen(0, "127.0.0.1");
@@ -37,7 +37,8 @@ async function scenario(browser, initialState, run) {
       normalization_status: "confirmed", content_hash: `hash-${version}`, identity: null,
     };
     if (req.headers.authorization !== `Bearer ${token}`) return send({}, 401);
-    if (req.url === "/v1/whoami") return send({ id: jobId, workspace_id: assetId, role: "workspace" });
+    const identity = workspaceIdentity(req.url, assetId, jobId);
+    if (identity) return send(identity);
     if (req.method === "GET" && req.url === assetPath) return send(asset);
     if (req.method === "GET" && req.url === "/v1/assets?kind=knowledge&limit=25")
       return send({ items: [asset], next_after: null });
@@ -68,14 +69,14 @@ async function scenario(browser, initialState, run) {
     }
     return send({}, 404);
   });
-  const relay = createFixtureUiServer(createUiServer, { apiBaseUrl: await listen(upstream), accounts: fixtureAccounts(assetId, [token]) });
+  const relay = createUiServer({ apiBaseUrl: await listen(upstream) });
   const page = await browser.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.setDefaultTimeout(5_000);
   try {
     await page.goto(`${await listen(relay)}/#knowledge`);
-    await fixtureSignIn(page, token);
+    await signInWithKey(page, token);
     await page.getByRole("button", { name: "查看详情 →" }).click();
     await page.getByRole("heading", { name: oldTitle }).waitFor();
     const update = page.getByRole("button", { name: "更新内容" });

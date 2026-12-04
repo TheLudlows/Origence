@@ -1,5 +1,5 @@
 // Browser-only touch regression through the built UI, relay and loopback HTTP fixture.
-const { createFixtureUiServer, fixtureAccounts, fixtureSignIn } = require("./browser-fixture-accounts.cjs");
+const { memberKey, signInWithKey, workspaceIdentity } = require("./browser-fixture-workspaces.cjs");
 const assert = require("node:assert/strict");
 const { once } = require("node:events");
 const { createServer } = require("node:http");
@@ -9,7 +9,7 @@ const assetId = "11111111-1111-4111-8111-111111111111";
 const assetPath = `/v1/assets/${assetId}?version=1`;
 const assetTitle = "固定版触屏手册";
 const quote = "仅用于触屏测试的证据";
-const token = "synthetic-touch-writer";
+const token = memberKey;
 
 async function listen(server) {
   server.listen(0, "127.0.0.1");
@@ -24,8 +24,8 @@ const upstream = createServer(async (req, res) => {
     res.end(JSON.stringify(value));
   };
   if (req.headers.authorization !== `Bearer ${token}`) return send({}, 401);
-  if (req.url === "/v1/whoami")
-    return send({ id: assetId, workspace_id: assetId, role: "workspace" });
+  const identity = workspaceIdentity(req.url, assetId);
+  if (identity) return send(identity);
   if (req.url === "/v1/assets?kind=knowledge&limit=25")
     return send({ items: [], next_after: null });
   if (req.method === "POST" && req.url === "/v1/context") {
@@ -69,7 +69,7 @@ async function testWidth(browser, origin, width, colorScheme) {
   const sizes = {};
   try {
     await page.goto(origin + "/#knowledge");
-    await fixtureSignIn(page, token, "touch");
+    await signInWithKey(page, token, "touch");
     await page.getByRole("heading", { name: "没有匹配的知识" }).waitFor();
     await assertViewport(page, width);
     const logout = page.getByRole("button", { name: "退出", exact: true });
@@ -131,7 +131,7 @@ async function testWidth(browser, origin, width, colorScheme) {
     assert.equal(await focused(main), true);
     await assertViewport(page, width);
     await tapEdge(logout, { right: true, bottom: true });
-    await page.getByLabel("账号", { exact: true }).waitFor();
+    await page.getByLabel("访问 Key", { exact: true }).waitFor();
     await main.getByRole("heading", { name: "登录控制台" }).waitFor();
     assert.equal(await nav.count(), 0);
     return sizes;
@@ -144,7 +144,7 @@ async function testWidth(browser, origin, width, colorScheme) {
   const { createUiServer } = await import("../dist/server.js");
   let browser, relay;
   try {
-    relay = createFixtureUiServer(createUiServer, { apiBaseUrl: await listen(upstream), accounts: fixtureAccounts(assetId, [token]) });
+    relay = createUiServer({ apiBaseUrl: await listen(upstream) });
     const origin = await listen(relay);
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
     const failures = [];

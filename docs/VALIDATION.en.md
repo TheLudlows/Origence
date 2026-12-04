@@ -12,6 +12,8 @@ Baseline `ead454bcdffbd29b25eebd0eb1a3881cadc51598`. Two independent members coe
 
 `tools/mcp_smoke.py` and `tools/private_archive_smoke.py` passed against real embedded and standalone HTTP AnySeek. Paired same-version restore preserved old credential invalidation and separate archives for members in the same workspace. `tools/anyseek_smoke.py --embedded` passed. Data, models and client inputs were synthetic. Production migration, a live client pilot and local Windows verification were outside this run.
 
+Console cleanup was verified against main `599e46d`. After replacing the synthetic member account fixture, all 29 tests in `npm --prefix ui test` passed. The real Origence member Key browser test and all six synthetic Chromium scripts passed, covering sessions, asset tabs, context sources, knowledge jobs, touch and navigation focus. `tools/ui_smoke.py` passed against standalone HTTP AnySeek. Formatting and strict Clippy passed for default and SQLite-only features. Local tests covered password replacement, reopening and rollback of the managed admin credential. The candidate CI verifies the Windows installer.
+
 ## 2026-12-04 · Workspace knowledge libraries and default retrieval (#216 P2)
 
 Baseline `535a7a9a47adbc263c00d157fceb34eec1226257`. Separate keys for two workspaces in one tenant kept Search, Resolve and Context Bundle scoped after a shared release was approved. Catalog and explicit read checks still gate on publication state. A concurrent withdrawal fences an in-flight explicit read. An invalid shared body fails its explicit read and leaves workspace retrieval available.

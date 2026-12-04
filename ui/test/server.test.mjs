@@ -172,9 +172,7 @@ test("only administrator sessions can list, issue or revoke member keys", async 
     res.end(JSON.stringify({ items: [], next_after: null }));
   }), t);
   const passwordHash = await hashConsolePassword(password);
-  const ui = await listen(createUiServer({ apiBaseUrl: upstream, accounts: [
-    { username: "operator", passwordHash, deploymentAuthorization: "Bearer deployment-secret" },
-  ] }), t);
+  const ui = await listen(createUiServer({ apiBaseUrl: upstream, administrator: { passwordHash, deploymentAuthorization: "Bearer deployment-secret" } }), t);
   async function signIn(data) {
     const login = await fetch(ui + "/api/console/session", {
       method: "POST", headers: { Origin: ui, "Content-Type": "application/json" },
@@ -192,7 +190,7 @@ test("only administrator sessions can list, issue or revoke member keys", async 
   const keys = ui + "/api" + workspacePath + "/keys";
   assert.equal((await fetch(keys, { headers })).status, 403);
   assert.equal((await fetch(keys, { method: "POST", headers: { ...headers, Origin: ui } })).status, 403);
-  const operator = await signIn({ username: "operator", password });
+  const administrator = await signIn({ username: "admin", password });
   const threadTurns = `/sessions/${adminId}/threads/${readerWorkspace}/turns?after=1`;
   const workspaceHeaders = { Cookie: headers.Cookie, "X-Origence-Session": session.binding,
     "X-Origence-Workspace": adminWorkspace };
@@ -200,23 +198,16 @@ test("only administrator sessions can list, issue or revoke member keys", async 
     assert.equal((await fetch(ui + "/api" + path, { headers: workspaceHeaders })).status, 200);
   for (const path of [workspacePath + "/session-threads", workspacePath + threadTurns]) {
     assert.equal((await fetch(ui + "/api" + path, { headers })).status, 403);
-    assert.equal((await fetch(ui + "/api" + path, { headers: operator.headers })).status, 200);
+    assert.equal((await fetch(ui + "/api" + path, { headers: administrator.headers })).status, 200);
   }
   assert.equal((await fetch(keys, { headers: { Authorization: "Bearer deployment-secret" } })).status, 401);
-  const list = await fetch(keys + "?limit=1", { headers: operator.headers });
+  const list = await fetch(keys + "?limit=1", { headers: administrator.headers });
   assert.equal(list.status, 200);
   assert.equal(list.headers.get("Cache-Control"), "no-store");
-  assert.equal((await fetch(keys, { method: "POST", headers: operator.headers })).status, 403);
-  assert.equal((await fetch(keys, { method: "POST", headers: { ...operator.headers, Origin: ui } })).status, 200);
-  const writeHeaders = { ...operator.headers, Origin: ui };
+  assert.equal((await fetch(keys, { method: "POST", headers: administrator.headers })).status, 403);
+  assert.equal((await fetch(keys, { method: "POST", headers: { ...administrator.headers, Origin: ui } })).status, 200);
+  const writeHeaders = { ...administrator.headers, Origin: ui };
   assert.equal((await fetch(keys + "/" + adminId, { method: "DELETE", headers: writeHeaders })).status, 200);
-  for (const [method, path] of [
-    ["POST", workspacePath + "/keys/rotate"],
-    ["GET", workspacePath + "/workspace-key-grants"], ["GET", "/v1/workspaces/owned"],
-  ]) {
-    assert.equal((await fetch(ui + "/api" + path, { method, headers: { ...operator.headers, Origin: ui } })).status, 404);
-  }
-  assert.equal((await fetch(ui + "/api/admin/agents", { headers })).status, 404);
   assert.deepEqual(calls, [
     ["/v1/session-threads", "GET", `Bearer ${workspaceKey}`, undefined, undefined],
     ["/v1" + threadTurns, "GET", `Bearer ${workspaceKey}`, undefined, undefined],

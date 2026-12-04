@@ -15,6 +15,8 @@
 
 使用真实嵌入式及独立 HTTP AnySeek 的 `tools/mcp_smoke.py` 和 `tools/private_archive_smoke.py` 均通过。成对同版本恢复覆盖旧凭据失效、恢复后的同空间成员隔离和各自会话回读。`tools/anyseek_smoke.py --embedded` 通过。数据、模型和客户端输入均为合成，未执行部署数据迁移、真实客户端试点或本地 Windows 验证。
 
+控制台清理复验以主干 `599e46d` 为基线。移除模拟普通账号后，`npm --prefix ui test` 的 29 项通过。真实 Origence 的成员 Key 浏览器验收通过，合成 Chromium 的会话、文档页签、上下文来源、知识任务、触屏及导航焦点六套脚本通过。独立 HTTP AnySeek 上的 `tools/ui_smoke.py` 通过。格式及默认、仅 SQLite 的严格 Clippy 复验通过。本地验证了密码更新、账号库重开及安装器管理凭据的回滚，Windows 安装器由候选 CI 验证。
+
 ## 2026-12-04 · 知识库与普通检索按工作区隔离（#216 P2）
 
 基线为 `535a7a9a47adbc263c00d157fceb34eec1226257`。同租户两个工作区使用各自的 Key。批准共享版本后，Search、Resolve 和 Context Bundle 仍只返回当前工作区的内容。列表与发布 ID 直读继续检查审核状态，已批准副本可通过固定发布 ID 读取。并发下架阻断正在回读的共享副本。损坏的共享正文拒绝直读，本工作区检索仍可用。

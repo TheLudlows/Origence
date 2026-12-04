@@ -1,7 +1,7 @@
 import { api } from "./api.js";
 import {
   brand, button, code, cursor, el, empty, field, form, heading, input,
-  labelControl, message, paged, panel, short, submit, themeToggle, type ViewContext,
+  labelControl, message, paged, panel, revealMemberKey, short, submit, themeToggle, type ViewContext,
 } from "./components.js";
 import type { Asset, Page } from "./types.js";
 import { globalReviewPage } from "./global-knowledge.js";
@@ -14,8 +14,9 @@ import { downloadSource } from "./source.js";
 
 const prefix = "/admin/deployment/workspaces";
 type Workspace = { workspace_id: string; name: string };
-type IssuedKey = { key_id: string; token: string };
-type MemberKey = { member_id: string; key_id: string; created_at_ms: number };
+type IssuedKey = { token: string };
+type MemberKey = { member_id: string; key_id: string };
+const issuedKeyNote = "Key 明文仅显示一次，请保存到凭据管理工具。";
 
 export function deploymentConsole(root: HTMLElement, account: string, signal: AbortSignal, logout: () => Promise<void>) {
   const workspaceList = el("div", "workspace-list deployment-workspaces");
@@ -60,19 +61,6 @@ export function deploymentConsole(root: HTMLElement, account: string, signal: Ab
     activePage = control;
   }
 
-  function revealKey(target: HTMLElement, key: IssuedKey) {
-    const token = input("", key.token);
-    token.readOnly = true;
-    token.autocomplete = "off";
-    token.spellcheck = false;
-    target.replaceChildren(
-      el("p", "muted", "Key 明文仅显示一次，请保存到凭据管理工具。"),
-      field("新成员 Key", token),
-    );
-    token.focus();
-    token.select();
-  }
-
   function createWorkspace() {
     const requestSignal = openScope();
     markPage("部署管理", "新建工作区", addWorkspace);
@@ -102,7 +90,7 @@ export function deploymentConsole(root: HTMLElement, account: string, signal: Ab
           el("p", "", `已创建「${workspace.name}」。`), info,
           button("打开工作区", () => select(workspace)),
         );
-        if (key) revealKey(info, key);
+        if (key) revealMemberKey(info, key.token, issuedKeyNote);
         else info.append(el("p", "muted", "如未收到首次签发的 Key，可在工作区签发新成员 Key。"));
       } catch (error) {
         if (!requestSignal.aborted) message(result, error);
@@ -179,7 +167,7 @@ export function deploymentConsole(root: HTMLElement, account: string, signal: Ab
         try {
           const key = await api.request<IssuedKey>(`${base}/keys`, { method: "POST", signal: viewSignal });
           if (!viewSignal.aborted) {
-            revealKey(result, key);
+            revealMemberKey(result, key.token, issuedKeyNote);
             loadKeys();
           }
         } catch (error) {

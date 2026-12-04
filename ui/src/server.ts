@@ -6,7 +6,7 @@ import {
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { loadConfiguredConsoleAccounts, type ConsoleAccount } from "./console-accounts.js";
+import { loadConfiguredConsoleAdmin, type ConsoleAdmin } from "./console-accounts.js";
 import { checkedConsoleIdentity, consoleSessionPath, ConsoleSessions, loopbackHosts } from "./console-session.js";
 import { HttpError } from "./http-error.js";
 
@@ -57,7 +57,7 @@ export interface ServerOptions {
   apiBaseUrl: string;
   publicOrigin?: string;
   timeoutMs?: number;
-  accounts?: readonly ConsoleAccount[];
+  administrator?: ConsoleAdmin;
 }
 
 async function body(req: IncomingMessage): Promise<Buffer | undefined> {
@@ -100,7 +100,7 @@ export function createUiServer(options: ServerOptions) {
     ? new URL(options.publicOrigin).origin
     : undefined;
   const localAdmin = !publicOrigin && upstream.protocol === "http:" && loopbackHosts.has(upstream.hostname);
-  const sessions = new ConsoleSessions(options.accounts ?? [], async (authorization, signal) => {
+  const sessions = new ConsoleSessions(options.administrator, async (authorization, signal) => {
     const request = { headers: { authorization }, redirect: "manual" as const, signal };
     const [identity, access] = await Promise.all([
       fetch(new URL("/v1/whoami", upstream), request),
@@ -256,7 +256,7 @@ if (
   const server = createUiServer({
     apiBaseUrl: process.env.ORIGENCE_API_BASE_URL ?? "http://127.0.0.1:8080",
     publicOrigin: process.env.ORIGENCE_UI_ORIGIN,
-    accounts: loadConfiguredConsoleAccounts(process.env),
+    administrator: loadConfiguredConsoleAdmin(process.env),
   });
   server.listen(
     port,

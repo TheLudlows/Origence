@@ -1,5 +1,5 @@
 // Browser-only regression using the built UI, relay, and loopback synthetic HTTP.
-const { createFixtureUiServer, fixtureAccounts, fixtureSignIn, password } = require("./browser-fixture-accounts.cjs");
+const { memberKey, signInWithKey, workspaceIdentity } = require("./browser-fixture-workspaces.cjs");
 const assert = require('node:assert/strict');
 const { createServer } = require('node:http');
 const { once } = require('node:events');
@@ -15,7 +15,7 @@ const isFocused = (control) => control.evaluate((node) => document.activeElement
 
 async function connectOverview(page, origin) {
   await page.goto(origin + '/#overview');
-  await fixtureSignIn(page, 'synthetic-key');
+  await signInWithKey(page);
 }
 
 async function checkResponsiveNavigation(page, width) {
@@ -23,7 +23,7 @@ async function checkResponsiveNavigation(page, width) {
   const nav = page.getByRole('navigation', { name: '主导航' });
   const theme = page.getByRole('button', { name: '切换明暗主题' });
   const exit = page.getByRole('button', { name: '退出', exact: true });
-  const labels = ['工作区概览', '记忆管理', '知识管理', '全局知识', '上下文工作台', '会话'];
+  const labels = ['工作区概览', '记忆管理', '知识管理', '上下文工作台', '会话'];
   const buttons = labels.map((label) => nav.getByRole('button', { name: new RegExp(label + '$') }));
   const contextIndex = labels.indexOf('上下文工作台');
   const context = buttons[contextIndex];
@@ -92,11 +92,8 @@ async function checkResponsiveNavigation(page, width) {
   const upstream = createServer((request, response) => {
     response.setHeader('Content-Type', 'application/json');
     const url = new URL(request.url, 'http://fixture.invalid');
-    if (url.pathname === '/v1/whoami') return response.end(JSON.stringify({
-      id: '11111111-1111-4111-8111-111111111111',
-      workspace_id: '22222222-2222-4222-8222-222222222222',
-      role: 'admin',
-    }));
+    const identity = workspaceIdentity(url.pathname, '22222222-2222-4222-8222-222222222222');
+    if (identity) return response.end(JSON.stringify(identity));
     if (url.pathname === '/health/ready') return response.end('{"status":"ready"}');
     if (url.pathname === '/v1/assets') {
       const sendPage = () => response.end('{"items":[],"next_after":null}');
@@ -113,10 +110,10 @@ async function checkResponsiveNavigation(page, width) {
   });
   let ui, browser;
   try {
-    ui = createFixtureUiServer(createUiServer, { apiBaseUrl: await listen(upstream), accounts: fixtureAccounts('22222222-2222-4222-8222-222222222222', ['synthetic-key']) });
+    ui = createUiServer({ apiBaseUrl: await listen(upstream) });
     const origin = await listen(ui, manual ? Number(process.env.ORIGENCE_FIXTURE_PORT ?? 0) : 0);
     if (manual) {
-      console.log(origin + '/#overview · account fixture-synthetic-key · password ' + password + '');
+      console.log(origin + '/#overview · synthetic workspace Key ' + memberKey);
       await Promise.race([once(process, 'SIGINT'), once(process, 'SIGTERM')]);
       return;
     }
