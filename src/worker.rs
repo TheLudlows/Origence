@@ -107,6 +107,14 @@ async fn guard(tx: &mut SqliteTx, claim: &ClaimedJob, payload: &JobPayload) -> R
             return Err(AppError::Conflict("archive source changed".into()));
         }
     }
+    if let JobPayload::ArchiveCandidatePublish {
+        archive_extract_job,
+        ..
+    } = payload
+        && !tx.require_archive_job_scope(*archive_extract_job).await?
+    {
+        return Err(AppError::NotFound);
+    }
     if let JobPayload::SemanticPublish {
         parser,
         semantic_members,
@@ -149,6 +157,52 @@ async fn guard(tx: &mut SqliteTx, claim: &ClaimedJob, payload: &JobPayload) -> R
             ));
         }
     }
+    Ok(())
+}
+
+async fn extract_archive_candidates(
+    service: &Service,
+    claim: &ClaimedJob,
+    payload: &JobPayload,
+    session: Uuid,
+    turn: Uuid,
+) -> Result<()> {
+    let auth = auth(claim);
+    let record = service
+        .load_native_archive(&auth, session, turn)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if claim.source != Some(record.source) {
+        return Err(AppError::Conflict("archive source changed".into()));
+    }
+    let source = json!({"question":record.body.question,"answer":record.body.answer}).to_string();
+    let memories = service.models.extract_archive_memory(&source).await?;
+    let mut seen = std::collections::HashSet::new();
+    let candidates: Vec<_> = memories
+        .iter()
+        .enumerate()
+        .filter(|(_, memory)| first_extracted_fact(&mut seen, &memory.content, claim.job_id))
+        .map(
+            |(ordinal, memory)| crate::long_term_memory::ArchiveMemoryCandidate {
+                candidate_id: graph::entity_id(&format!(
+                    "archive-candidate:{}:{ordinal}",
+                    claim.job_id
+                )),
+                content: memory.content.clone(),
+            },
+        )
+        .collect();
+    let result = json!({"candidates":candidates});
+    if result.to_string().len() > 128 * 1024 {
+        return Err(AppError::Unavailable(
+            "archive extraction result exceeds 128 KiB".into(),
+        ));
+    }
+    let mut tx = service.write(&auth, Permission::Write).await?;
+    guard(&mut tx, claim, payload).await?;
+    tx.settle_completed(claim.job_id, "awaiting_retain", &result)
+        .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -289,6 +343,21 @@ async fn process_claim(service: &Service, claim: &mut ClaimedJob) -> Result<()> 
     if matches!(payload, JobPayload::ConsolidateMemory { .. }) {
         return Box::pin(consolidation::process(service, claim, payload, tx)).await;
     }
+    if let JobPayload::ArchiveExtract {
+        session_id,
+        archive_turn,
+    } = payload
+    {
+        tx.commit().await?;
+        return Box::pin(extract_archive_candidates(
+            service,
+            claim,
+            payload,
+            *session_id,
+            *archive_turn,
+        ))
+        .await;
+    }
     if payload.kind() == JobKind::Extract {
         // A saved plan replays without re-calling the extraction model.
         if let Some(saved) = claim
@@ -300,26 +369,11 @@ async fn process_claim(service: &Service, claim: &mut ClaimedJob) -> Result<()> 
             tx.commit().await?;
             return publish_prepared(service, claim, payload, p).await;
         }
-        let text = if let JobPayload::ArchiveExtract {
-            session_id,
-            archive_turn,
-            ..
-        } = payload
-        {
-            tx.commit().await?;
-            let record = service
-                .load_native_archive(&a, *session_id, *archive_turn)
-                .await?
-                .ok_or(AppError::NotFound)?;
-            json!({"question":record.body.question,"answer":record.body.answer}).to_string()
-        } else {
-            let text = tx
-                .event_content(claim.source.ok_or(AppError::NotFound)?, true)
-                .await?
-                .ok_or(AppError::NotFound)?;
-            tx.commit().await?;
-            text
-        };
+        let text = tx
+            .event_content(claim.source.ok_or(AppError::NotFound)?, true)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        tx.commit().await?;
         let drafts = if let JobPayload::IdentifiedExtract { identity, .. } = payload {
             let mut chunks = service.models.extract_identified(&text, identity).await?;
             let mut tx = service.read(&a, Permission::Write).await?;
@@ -348,12 +402,7 @@ async fn process_claim(service: &Service, claim: &mut ClaimedJob) -> Result<()> 
                 }]
             }
         } else {
-            let archive = matches!(payload, JobPayload::ArchiveExtract { .. });
-            let memories = if archive {
-                service.models.extract_archive_memory(&text).await?
-            } else {
-                service.models.extract(&text).await?
-            };
+            let memories = service.models.extract(&text).await?;
             let job_id = claim.job_id;
             let parsed = tokio::task::spawn_blocking(move || {
                 let mut parsed = Vec::new();
@@ -375,7 +424,7 @@ async fn process_claim(service: &Service, claim: &mut ClaimedJob) -> Result<()> 
             guard(&mut tx, claim, payload).await?;
             let mut drafts = Vec::new();
             for (fact_key, first, mut chunks) in parsed {
-                let slot = if first && !archive {
+                let slot = if first {
                     Some(tx.slot(&fact_key).await?)
                 } else {
                     None
@@ -385,12 +434,6 @@ async fn process_claim(service: &Service, claim: &mut ClaimedJob) -> Result<()> 
                     _ => {
                         for chunk in &mut chunks {
                             chunk.locator["suggested_fact_key"] = json!(fact_key);
-                            if archive {
-                                chunk.locator["extraction"] = json!({
-                                    "parser":"session-memory:v1",
-                                    "model":service.models.summary_model(),
-                                });
-                            }
                         }
                         let id = graph::entity_id(&format!(
                             "capture-evidence:{}:{}",
@@ -478,7 +521,7 @@ async fn process_claim(service: &Service, claim: &mut ClaimedJob) -> Result<()> 
                 tx.commit().await?;
                 chunks
             }
-            JobPayload::Publish { .. } => {
+            JobPayload::Publish { .. } | JobPayload::ArchiveCandidatePublish { .. } => {
                 let text = tx
                     .event_content(claim.source.ok_or(AppError::NotFound)?, true)
                     .await?
@@ -870,7 +913,10 @@ async fn publish_prepared(
         .transpose()?;
     let lexical_only = matches!(
         payload,
-        JobPayload::Publish { .. } | JobPayload::Ingest { .. } | JobPayload::Restore { .. }
+        JobPayload::Publish { .. }
+            | JobPayload::ArchiveCandidatePublish { .. }
+            | JobPayload::Ingest { .. }
+            | JobPayload::Restore { .. }
     ) && publication.profile.is_none()
         && publication.summary_model.is_none()
         && publication.graph.is_none();
@@ -971,9 +1017,6 @@ async fn publish_prepared(
     let mut tx = service.write(&a, Permission::Write).await?;
     guard(&mut tx, claim, payload).await?;
     for memory in &publication.memories {
-        if matches!(payload, JobPayload::ArchiveExtract { .. }) {
-            tx.valid_targets(Some(memory.asset), None).await?;
-        }
         let current = tx.asset_current_version(memory.asset).await?;
         if current != memory.expected_version {
             return Err(AppError::Conflict(

@@ -96,6 +96,8 @@ codex mcp add origence --url "$env:OC_SERVER_URL/mcp" --bearer-token-env-var OC_
 
 插件只上报配对后的问答，不创建 Run，也不上报工具和子 Agent 事件。
 
+归档完成后，服务端自动生成仅原逻辑 Key 可查看的记忆候选。用 `context_turn_get` 并设置 `include_memory_candidates: true` 查看，然后用 `context_memory_retain` 的 `archive_candidate` 提交你选中的 `job_id` 和 `candidate_id`。发布后，工作区可检索这条选中的正文。[Retain 契约](contracts/memory-consolidation.md#写入)
+
 使用可写 Key 首次接入时，`origence-setup install` 默认归档任意目录的新问答，包括用户主目录，并显示接收问答的工作区名称。
 重新安装时沿用保存的归档范围。可用 `--turn-sync-project <目录>` 限定到一个项目，或用 `--turn-sync-all-projects` 切换到不限目录。
 

@@ -398,6 +398,7 @@ fn improve_input(improve_id: Uuid, max_feedback: usize) -> ImproveInput {
 fn feedback_source(session_id: Uuid, improve: ImproveInput) -> LongTermRetainInput {
     LongTermRetainInput {
         content: None,
+        archive_candidate: None,
         experience: Some(ExperienceSource::Feedback {
             session_id,
             improve,

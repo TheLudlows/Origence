@@ -89,7 +89,7 @@ A content item here is a versioned memory or knowledge entry identified by `asse
 | `/admin/deployment/workspaces/{id}/assets?kind=memory\|knowledge` and `/admin/deployment/workspaces/{id}/assets/{asset}?version=N` | Published content directory and versioned body |
 | `/admin/deployment/workspaces/{id}/keys` | Active workspace key metadata in `key`, with `key_id` and `created_at_ms`. |
 
-When the source of the requested memory version resolves to an archived turn, the administrator detail response includes `source_turn` with `session_id`, `turn_id` and `sequence`. Read that session's turns in the same workspace with `after=sequence-1&limit=1`. Verify the session, turn, sequence and source event ID before displaying the original question and answer. Archive reads and source withdrawal retain their respective authorization checks.
+For a memory retained from an archive candidate, administrator details include `source_turn` with the original `session_id`, `turn_id`, `sequence`, and `source_event_id`. Read the original turn with `after=sequence-1&limit=1` and verify those fields. The top-level `source_event_id` is the independently revocable publication source. The archive owner can read the private extraction job.
 
 Use `PUT /admin/deployment/workspaces/{id}` with `{name}` to create a peer single-key workspace and issue its key in the same transaction. Only initial creation returns `key:{key_id,token}`. A retry with the same ID and name returns `created:false`. If the first credential is lost, `POST /admin/deployment/workspaces/{id}/keys/rotate` issues a replacement, revokes the previous key, and preserves logical identity and sessions.
 
@@ -153,7 +153,7 @@ The Node.js UI uses these and the HTTP endpoints below. It never opens databases
 | `POST /v1/memories` | `{fact_key,content}` (`publish_if_authorized` is deprecated and accepted without effect) → `asset_id`, `source_event_id`, and `job_id`, `state:"accepted"`. `conflict` indicates append to an existing fact. |
 | `POST /v1/memories/identified` | `{identity:{subject:{kind,stable_id},predicate,context:{}},content}` → `asset_id` / `source_event_id` / `job_id`. The same scoped identity reuses the content item. `conflict` indicates an existing version. |
 | `POST /v1/memories/lookup` | Complete `{subject,predicate,context:{}}`, readable with a Workspace Key. Returns the same current published view as `GET /v1/assets/{id}`. No Idempotency-Key or content item creation. |
-| `POST /v1/memories/retain` | Entry point for memory writes in new Agent integrations. Submit fact text, request verification of feedback from your private session, or submit an experience with human confirmation or a pinned document version. Returns a job receipt. [Long-term memory contract](contracts/memory-consolidation.md) |
+| `POST /v1/memories/retain` | Entry point for memory writes in new Agent integrations. Submit fact text, explicitly retain a selected private archive candidate, request verification of feedback from your private session, or submit an experience with human confirmation or a pinned document version. Returns a job receipt. [Long-term memory contract](contracts/memory-consolidation.md) |
 | `POST /v1/memories/long-term/recall` | Retrieve facts and experiences together by query. |
 | `POST /v1/memories/long-term/lookup` | Read fact details by exact identity. |
 | `GET /v1/memories/long-term/{id}` | Read fact details by ID. |
@@ -394,7 +394,9 @@ Reading and writing archive turns and feedback require the Workspace Key. `sessi
 
 Successful archival returns HTTP 200 and `{session_id,turn_id,source_event_id,state:"archived"}`. Under the same authorized logical key, retrying the same turn, text, and ordered evidence returns the original IDs. Changed input returns 409. AnySeek commits the body and projection atomically. Retry with the original request after a lost receipt.
 
-Single-key workspace receipts also include `memory_job_id`. Use `GET /v1/jobs/{job_id}` for asynchronous extraction status. The existing worker extracts reusable information from the archived question and answer and publishes it to the same workspace. Missing model configuration or failed extraction leaves the original turn archived. The job follows the normal retry rules. Replaying a turn returns the same job, including after an extracted memory has been deleted.
+Archive receipts include `memory_job_id`. The durable worker automatically produces private candidates. The owning logical key can read the result through `GET /v1/jobs/{job_id}` or `context_turn_get` with `include_memory_candidates: true`, which adds `memory_extraction`. Completed extraction returns `outcome:"awaiting_retain"` and `result.candidates:[{candidate_id,content}]`. The list can be empty. Extraction failure leaves the original question and answer readable, and retries use the same extraction job ID.
+
+To share a selected candidate, submit `{"archive_candidate":{"job_id":"<extraction job UUID>","candidate_id":"<selected candidate UUID>"}}` to Retain. Origence checks the current logical key and archive proof, then returns a separate `source_event_id`, `asset_id`, and publication `job_id`. After publication, workspace Search and Context Bundle can recall the selected content. Resubmitting the same candidate with another idempotency key returns the same publication. Withdrawing the retained source hides the derived memory and preserves the original archive.
 
 Read one turn with `GET /v1/sessions/{session_id}/turns/{turn_id}` or page in registration order with `GET /v1/sessions/{session_id}/turns?after=0&limit=16`. Use `next_after` to continue. Write attempts and withdrawals can leave gaps. A missing established collection, incomplete known turn, or digest mismatch returns 503.
 

@@ -112,7 +112,7 @@ running the binary directly, or in `.env` for Compose.
 | Embedding | `OC_EMBEDDING_BASE_URL` | `OC_EMBEDDING_API_KEY` | `OC_EMBEDDING_MODEL` |
 | Automatic conversation extraction, explicit extraction, summaries, graph extraction, and Improve | `OC_EXTRACTION_BASE_URL` | `OC_EXTRACTION_API_KEY` | `OC_EXTRACTION_MODEL` |
 
-Automatic extraction in single-key workspaces sends the archived question and answer to the configured extraction endpoint. The original stays in the private AnySeek archive. SQLite stores the job and source proof. A successful archive receipt means the job is durable and its recovery is independent of the client request. If the receipt is lost after the AnySeek commit, replay the original request to ensure the job is queued and recover the receipt.
+Automatic extraction sends the archived question and answer to the configured extraction endpoint. The original stays in the private AnySeek archive. SQLite stores the job, source proof, and up to 128 KiB of serialized candidates per turn. The owning logical key can read those candidates. A separate publication job indexes a candidate after explicit Retain confirmation. If the receipt is lost after the AnySeek commit, replay the archive request to ensure the extraction job is queued and recover its receipt.
 
 A model with a blank dedicated URL uses `OC_MODEL_BASE_URL` and falls back to
 `OC_MODEL_API_KEY` if its dedicated key is blank. A dedicated URL uses only its

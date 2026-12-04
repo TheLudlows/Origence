@@ -86,6 +86,10 @@ pub enum JobPayload {
         format: String,
         embedding_profile: Option<String>,
     },
+    ArchiveCandidatePublish {
+        archive_extract_job: Uuid,
+        embedding_profile: Option<String>,
+    },
     Ingest {
         format: String,
         title: String,
@@ -104,7 +108,6 @@ pub enum JobPayload {
     ArchiveExtract {
         archive_turn: Uuid,
         session_id: Uuid,
-        embedding_profile: Option<String>,
     },
     IdentifiedExtract {
         identity: MemoryIdentity,
@@ -160,6 +163,9 @@ impl JobPayload {
             return Err(AppError::Invalid("unsupported job payload schema".into()));
         }
         let discriminator = match kind {
+            JobKind::Publish if object.contains_key("archive_extract_job") => {
+                "archive_candidate_publish"
+            }
             JobKind::Extract if object.contains_key("archive_turn") => "archive_extract",
             JobKind::Extract if object.contains_key("identity") => "identified_extract",
             JobKind::Extract => "legacy_extract",
@@ -199,6 +205,10 @@ impl JobPayload {
                 session_id,
                 ..
             } if archive_turn.is_nil() || session_id.is_nil() => Err(invalid_payload()),
+            Self::ArchiveCandidatePublish {
+                archive_extract_job,
+                ..
+            } if archive_extract_job.is_nil() => Err(invalid_payload()),
             Self::MessageBatchIngest { accepted_spec, .. } => {
                 accepted_spec.validate().map_err(|_| invalid_payload())
             }
@@ -245,7 +255,7 @@ impl JobPayload {
 
     pub const fn kind(&self) -> JobKind {
         match self {
-            Self::Publish { .. } => JobKind::Publish,
+            Self::Publish { .. } | Self::ArchiveCandidatePublish { .. } => JobKind::Publish,
             Self::Ingest { .. } => JobKind::Ingest,
             Self::Restore { .. } => JobKind::Restore,
             Self::LegacyExtract { .. }
@@ -272,7 +282,7 @@ impl JobPayload {
                 embedding_profile, ..
             }
             | Self::LegacyExtract { embedding_profile }
-            | Self::ArchiveExtract {
+            | Self::ArchiveCandidatePublish {
                 embedding_profile, ..
             }
             | Self::IdentifiedExtract {
@@ -290,7 +300,9 @@ impl JobPayload {
             Self::MessageBatchIngest { accepted_spec, .. } => {
                 Some(&accepted_spec.embedding_profile)
             }
-            Self::ConsolidateMemory { .. } | Self::Cleanup { .. } => None,
+            Self::ArchiveExtract { .. } | Self::ConsolidateMemory { .. } | Self::Cleanup { .. } => {
+                None
+            }
         }
     }
 
@@ -314,7 +326,8 @@ impl JobPayload {
             Self::Restore {
                 expected_version, ..
             } => Some(*expected_version),
-            Self::LegacyExtract { .. }
+            Self::ArchiveCandidatePublish { .. }
+            | Self::LegacyExtract { .. }
             | Self::ArchiveExtract { .. }
             | Self::SemanticExtract { .. }
             | Self::Improve { .. }

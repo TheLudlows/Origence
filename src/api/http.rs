@@ -385,8 +385,12 @@ async fn delete_file(
         s.delete(&auth(&s, &h).await?, key(&h)?, id, "file").await?,
     ))
 }
-async fn job(State(s): State<Service>, h: HeaderMap, Path(id): Path<Uuid>) -> Result<Json<Value>> {
-    Ok(Json(s.job(&auth(&s, &h).await?, id).await?))
+async fn job(
+    State(s): State<Service>,
+    h: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse> {
+    Ok(uncached_json(s.job(&auth(&s, &h).await?, id).await?))
 }
 async fn job_action(
     State(s): State<Service>,

@@ -68,8 +68,11 @@ impl SqliteTx {
         }
         Ok(())
     }
-    /// Improve job details include private frozen turns and must retain their scope.
+    /// Private job details are visible only to the bound logical key.
     pub(super) async fn require_private_job(&mut self, job: Uuid) -> StorageResult<()> {
+        if self.require_archive_job_scope(job).await? {
+            return Ok(());
+        }
         let session:Option<Uuid>=sqlite_db::query_scalar("SELECT session_id FROM oc_improve_runs WHERE tenant_id=? AND workspace_id=? AND job_id=?")
             .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(job).fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?;
         if let Some(session) = session {
@@ -81,6 +84,39 @@ impl SqliteTx {
             self.require_private_session(session).await?;
         }
         Ok(())
+    }
+
+    pub(crate) async fn require_archive_job_scope(&mut self, job: Uuid) -> StorageResult<bool> {
+        let row: Option<(Uuid, Option<String>, Option<String>)> = sqlite_db::query_as(
+            "SELECT source_event_id,json_extract(payload,'$.session_id'),json_extract(payload,'$.archive_turn') \
+             FROM oc_jobs WHERE tenant_id=? AND workspace_id=? AND id=? AND operation='extract' \
+             AND json_type(payload,'$.archive_turn') IS NOT NULL",
+        )
+        .bind(self.scope.tenant_id)
+        .bind(self.scope.workspace_id)
+        .bind(job)
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(sqlite_err)?;
+        let Some((source, session, turn)) = row else {
+            return Ok(false);
+        };
+        let parse = |value: Option<String>| {
+            value
+                .and_then(|value| value.parse::<Uuid>().ok())
+                .filter(|id| !id.is_nil())
+                .ok_or_else(|| StorageError::Unavailable("invalid private archive job".into()))
+        };
+        let (session, turn) = (parse(session)?, parse(turn)?);
+        self.require_private_session(session).await?;
+        if !self
+            .native_archive_live_proof_digest(session, turn)
+            .await?
+            .is_some_and(|(actual, _)| actual == source)
+        {
+            return Err(StorageError::NotFound);
+        }
+        Ok(true)
     }
 }
 

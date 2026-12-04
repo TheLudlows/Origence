@@ -101,6 +101,8 @@ Use `context_memory_retain` to keep an explicitly selected fact or experience in
 
 The plugin submits paired questions and answers only. It does not create Runs or report tool and subagent events.
 
+The server automatically generates private memory candidates after a turn is archived. Use `context_turn_get` with `include_memory_candidates: true` to review them as the owning logical key. To share your chosen candidate, supply its `job_id` and `candidate_id` as `archive_candidate` to `context_memory_retain`. Workspace search can find the selected content after publication. [Retain contract](contracts/memory-consolidation.md#写入)
+
 With a writable key, a fresh `origence-setup install` archives new turns from any directory by default, including your home directory, and shows the destination workspace name.
 Setup reruns reuse the saved scope. Use `--turn-sync-project <directory>` to limit archiving to one project or `--turn-sync-all-projects` to switch to all directories.
 

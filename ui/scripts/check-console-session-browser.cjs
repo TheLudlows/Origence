@@ -11,6 +11,7 @@ const workspaceKey = "oc_" + "a".repeat(64);
 const deploymentKey = "oc_admin_" + "b".repeat(64);
 const publication = "66666666-6666-4666-8666-666666666666";
 const reviewCursor = "77777777-7777-4777-8777-777777777777";
+const retainedSource = "88888888-8888-4888-8888-888888888888";
 const password = "console-fixture-密码-01";
 const threadPath = `sessions/${singleWorkspace}/threads/${alpha}/turns`;
 const threads = { items: [{ session_id: singleWorkspace, thread_id: alpha, client: "codex",
@@ -72,8 +73,10 @@ async function run() {
         return send({ items: [{ asset_id: alpha, title: "Unnormalized evidence", version: 1 }], next_after: null });
       if (path === `${base}/${singleWorkspace}/assets/${alpha}`)
         return send({ asset_id: alpha, kind: "memory", title: "Unnormalized evidence", normalization_status: "unnormalized",
-          version: 1, content: "Recorded memory body", source_event_id: excluded,
-          source_turn: { session_id: singleWorkspace, turn_id: beta, sequence: 1 } });
+          version: 1, content: "Recorded memory body", source_event_id: retainedSource,
+          source_turn: { session_id: singleWorkspace, turn_id: beta, sequence: 1, source_event_id: excluded } });
+      if (path === `${base}/${singleWorkspace}/events/${retainedSource}` && req.method === "DELETE")
+        return send({ id: retainedSource, blocked: true });
       return send({}, 404);
     }
     if (req.headers.authorization === `Bearer ${workspaceKey}`) {
@@ -209,6 +212,9 @@ async function run() {
     await keyPage.getByRole("button", { name: "Recorded memory body", exact: true }).click();
     await keyPage.getByRole("tab", { name: "原始来源" }).click();
     await keyPage.getByText("管理员查看原始会话", { exact: true }).waitFor();
+    keyPage.once("dialog", dialog => dialog.accept());
+    await keyPage.getByRole("button", { name: "撤回来源", exact: true }).click();
+    await keyPage.getByRole("heading", { name: "内容已阻断", exact: true }).waitFor();
     await keyPage.getByRole("button", { name: "全局知识审核", exact: true }).click();
     await keyPage.getByText("另一条待审核知识", { exact: true }).waitFor();
     await keyPage.getByRole("button", { name: "加载更多", exact: true }).click();
@@ -242,7 +248,7 @@ async function run() {
     await keyPage.getByRole("button", { name: "下架", exact: true }).click();
     await keyPage.getByText(/v1 · 已下架/).waitFor();
     console.log("PASS global knowledge submission, deployment review, browsing, and withdrawal (synthetic HTTP, Chromium)");
-    console.log("PASS deployment administrator sign-in, workspace browsing, session reads, and memory reads (synthetic HTTP, Chromium)");
+    console.log("PASS deployment administrator sign-in, workspace browsing, archive provenance, and retained source withdrawal (synthetic HTTP, Chromium)");
     console.log("PASS console login, administrator account reload, scoped workspace Key mode, keyboard focus and sign-out (synthetic HTTP, Chromium)");
   } finally {
     await browser?.close();

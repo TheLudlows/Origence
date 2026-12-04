@@ -54,14 +54,14 @@ TOOL_FIELDS = {
     },
     "context_get": {"asset_id": "string", "version": "integer", "scope": "string"},
     "context_memory_retain": {
-        "content": "string", "experience": None, "idempotency_key": "string",
+        "content": "string", "experience": None, "archive_candidate": "object", "idempotency_key": "string",
     },
     "context_memory_recall": {
         "query": "string", "identity": "object", "version": "integer", "as_of_ms": "integer",
         "limit": "integer", "applicability_context": "array",
     },
     "context_session": {},
-    "context_turn_get": {"turn_id": "string"},
+    "context_turn_get": {"turn_id": "string", "include_memory_candidates": "boolean"},
     "context_turn_archive": {"turn": "object"},
 }
 
@@ -399,7 +399,11 @@ def check_tools(mcp):
         }.get(name, ["query"])
         properties = schema_object(root, root, TOOL_FIELDS[name], required,
                                    closed=name != "context_get")
-        if name in ("context_session", "context_turn_get"):
+        if name == "context_session":
+            continue
+        if name == "context_turn_get":
+            require(properties["include_memory_candidates"].get("default") is False,
+                    "archive candidates must be explicitly requested")
             continue
         if name == "context_turn_archive":
             fields = {"turn_id": "string", "question": "string", "answer": "string", "used_evidence": "array"}
@@ -418,9 +422,11 @@ def check_tools(mcp):
             require(nullable(root, properties["scope"]), "get scope no longer accepts null")
             continue
         if name == "context_memory_retain":
-            require(all(nullable(root, properties[field]) for field in ("content", "experience")),
+            require(all(nullable(root, properties[field]) for field in ("content", "experience", "archive_candidate")),
                     "long-term retain source alternatives no longer accept null")
             experience_schema(root, properties["experience"])
+            selection = {"job_id": "string", "candidate_id": "string"}
+            schema_object(root, properties["archive_candidate"], selection, list(selection))
             continue
         if name == "context_memory_recall":
             require(all(nullable(root, properties[field])
@@ -509,7 +515,7 @@ def exercise(mcp, asset_id, workspace_id):
     mcp.error("context_bundle", {"query": QUERY, "mode": BAD_INPUT}, -32600,
               "INVALID_ARGUMENT: mode or budget invalid")
     mcp.error("context_memory_retain", {"idempotency_key": "missing-source"}, -32600,
-              "INVALID_ARGUMENT: submit exactly one of content or experience")
+              "INVALID_ARGUMENT: submit exactly one of content, experience or archive_candidate")
     # Exercise SDK parameter decoding as well as application-domain errors.
     mcp.invalid_arguments("context_search", {}, "failed to deserialize parameters: missing field `query`")
     mcp.error("context_missing", {}, -32602, "tool not found")

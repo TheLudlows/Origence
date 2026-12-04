@@ -147,7 +147,6 @@ impl Service {
                     JobPayload::ArchiveExtract {
                         archive_turn: turn,
                         session_id: session,
-                        embedding_profile: self.models.profile.clone(),
                     },
                     None,
                     Some(record.source),
@@ -179,6 +178,20 @@ impl Service {
             None
         };
         Ok((terms, embedding))
+    }
+
+    pub(crate) async fn archive_candidate_status(
+        &self,
+        a: &AuthContext,
+        source: Uuid,
+    ) -> Result<Option<Value>> {
+        let mut tx = self.read(a, Permission::Write).await?;
+        let status = match tx.archive_extraction_job(source).await? {
+            Some(job) => Some(tx.job_view(job).await?),
+            None => None,
+        };
+        tx.commit().await?;
+        Ok(status)
     }
 
     async fn require_native_collection(

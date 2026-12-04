@@ -121,7 +121,7 @@ chunk IDs 筛选，返回前再复核权威状态。向量候选核对额外包�
 | `/admin/deployment/workspaces/{id}/assets?kind=memory\|knowledge` 和 `/admin/deployment/workspaces/{id}/assets/{asset}?version=N` | 已发布内容目录与指定版本正文 |
 | `/admin/deployment/workspaces/{id}/keys` | 当前工作区 Key 的 `key_id` 与 `created_at_ms`，放在 `key` 字段 |
 
-管理员读取记忆详情时，若该版本的来源可定位到归档问答，响应附带 `source_turn`，包含 `session_id`、`turn_id` 和 `sequence`。可在同一工作区的会话轮次接口使用 `after=sequence-1&limit=1`，核对轮次、会话、问答和来源事件 ID 后展示原文。归档来源的读取与撤回继续遵循各自接口的权限。
+管理员读取由 Retain 确认的会话记忆时，`source_turn` 含原始归档的 `session_id`、`turn_id`、`sequence` 和 `source_event_id`。用 `after=sequence-1&limit=1` 回读原轮次并核对这四项。记忆详情顶层的 `source_event_id` 是可撤回的发布来源。私有提取作业仅归档所有者可查看。
 
 部署管理员用 `PUT /admin/deployment/workspaces/{id}` 提交 `{name}` 创建平级单 Key 工作空间，同一事务签发首把 Key。回执只在首次成功时返回 `key:{key_id,token}`，同 ID 同名重试返回 `created:false`。响应禁止缓存，未收到首次 Key 时可用 `POST /admin/deployment/workspaces/{id}/keys/rotate` 补发并撤销旧 Key，保留逻辑身份与会话。
 
@@ -200,7 +200,7 @@ Node.js UI 只通过这些及下表既有 HTTP 接口访问服务；不直接打
 | `POST /v1/memories` | `{fact_key,content}`（`publish_if_authorized` 已废弃，兼容接受但无作用）→ `asset_id` / `source_event_id` / `job_id` 标识，`state:"accepted"`，`conflict` 表示追加已有事实 |
 | `POST /v1/memories/identified` | `{identity:{subject:{kind,stable_id},predicate,context:{}},content}` → `asset_id` / `source_event_id` / `job_id`；同 scope 下相同身份复用内容条目；`conflict` 表示已有版本 |
 | `POST /v1/memories/lookup` | 请求体为完整 `{subject,predicate,context:{}}`，工作区 Key 可读；返回与 `GET /v1/assets/{id}` 相同的当前已发布视图；不需要 Idempotency-Key，不创建内容条目 |
-| `POST /v1/memories/retain` | 新 Agent 接入的记忆写入入口。提交事实原文、请求核验本人会话反馈，或提交有人工确认或固定文档依据的经验，返回作业回执。[长期记忆契约](contracts/memory-consolidation.md) |
+| `POST /v1/memories/retain` | 新 Agent 接入的记忆写入入口。提交事实原文、明确选中的私有归档候选、请求核验本人会话反馈，或提交有人工确认或固定文档依据的经验，返回作业回执。[长期记忆契约](contracts/memory-consolidation.md) |
 | `POST /v1/memories/long-term/recall` | 按查询词一起召回事实和经验。 |
 | `POST /v1/memories/long-term/lookup` | 按完整身份读取事实详情。 |
 | `GET /v1/memories/long-term/{id}` | 按 ID 读取事实详情。 |
@@ -441,7 +441,9 @@ SessionTurn 由调用方显式提交。`state:"archived"` 和 `state:"recorded"`
 
 归档成功返回 HTTP 200 和 `{session_id,turn_id,source_event_id,state:"archived"}`。同一授权逻辑 key 下，重试相同轮次、正文及有序证据返回原标识，改变请求内容返回 409。AnySeek 原子提交正文和投影。回执丢失时，携原请求重试。
 
-单 Key 工作空间的回执另有 `memory_job_id`。归档成功后可用 `GET /v1/jobs/{job_id}` 查询异步提取状态。现有 Worker 从已归档问答提取可复用内容，输出写入同一空间。模型未配置或提取失败时，原始问答仍已归档，任务可按普通作业规则重试。轮次重放返回同一任务，记忆删除后重放也不会重新提取。
+归档回执包含 `memory_job_id`。持久 Worker 自动生成私有候选。原逻辑 Key 可用 `GET /v1/jobs/{job_id}` 查询结果，或用 MCP `context_turn_get` 的 `include_memory_candidates: true` 读取该轮的 `memory_extraction`。完成的作业返回 `outcome:"awaiting_retain"` 和 `result.candidates:[{candidate_id,content}]`，列表可以为空。提取失败时原始问答仍可读，按作业规则重试沿用原作业 ID。
+
+确认某条候选可共享后，向 Retain 提交 `{"archive_candidate":{"job_id":"<提取作业 UUID>","candidate_id":"<选中候选 UUID>"}}`。服务检查当前逻辑 Key 和原始归档证明，受理后返回独立的 `source_event_id`、`asset_id` 与发布 `job_id`。发布完成后可从工作区 Search 或 Context Bundle 召回选中的正文。对同一候选换幂等键重试也复用原作业。撤回 Retain 的来源可以隐藏派生记忆，归档原文仍保留。
 
 按稳定 ID 读取使用 `GET /v1/sessions/{session_id}/turns/{turn_id}`，按目录顺序分页使用
 `GET /v1/sessions/{session_id}/turns?after=0&limit=16`。以返回的 `next_after` 请求下一页。

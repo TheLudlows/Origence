@@ -1,7 +1,9 @@
 use crate::{
     consolidation::RecallInput,
     error::AppError,
-    long_term_memory::{ExperienceSource, LongTermRecallInput, LongTermRetainInput},
+    long_term_memory::{
+        ArchiveCandidateSelection, ExperienceSource, LongTermRecallInput, LongTermRetainInput,
+    },
     memory_identity::MemoryIdentity,
     service::Service,
     session::SessionTurnInput,
@@ -34,6 +36,7 @@ struct MemoryRetainInput {
     idempotency_key: String,
     content: Option<String>,
     experience: Option<ExperienceSource>,
+    archive_candidate: Option<ArchiveCandidateSelection>,
 }
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -53,6 +56,8 @@ struct SessionGetInput {}
 #[serde(deny_unknown_fields)]
 struct TurnGetInput {
     turn_id: String,
+    #[serde(default)]
+    include_memory_candidates: bool,
 }
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -80,7 +85,7 @@ impl ContextMcp {
     }
 
     #[tool(
-        description = "Submit an explicitly chosen source for workspace long-term memory. Requires writer access and exactly one of content (fact source text) or experience. For direct experience, supply statement, why, conditions and a pinned asset_version or human_confirmation basis. To request Learning from feedback, supply experience.session_id for your private archive and experience.improve with improve_id and explicit conditions. The worker verifies supporting evidence before publication. Reuse the same idempotency_key and identical inputs on retry."
+        description = "Submit an explicitly chosen source for workspace long-term memory. Requires writer access and exactly one of content (fact source text), experience, or archive_candidate. For archive_candidate, retrieve private candidates using context_turn_get with include_memory_candidates, confirm one with the user, and supply its job_id and candidate_id. For direct experience, supply statement, why, conditions and a pinned asset_version or human_confirmation basis. To request Learning from feedback, supply experience.session_id for your private archive and experience.improve with improve_id and explicit conditions. The worker verifies supporting evidence before publication. Reuse the same idempotency_key and identical inputs on retry."
     )]
     async fn context_memory_retain(
         &self,
@@ -94,6 +99,7 @@ impl ContextMcp {
                     LongTermRetainInput {
                         content: input.content,
                         experience: input.experience,
+                        archive_candidate: input.archive_candidate,
                     },
                 )
                 .await,
@@ -188,7 +194,7 @@ impl ContextMcp {
     }
 
     #[tool(
-        description = "Read a previously archived turn by ID from your own private Origence session."
+        description = "Read a turn from your private Origence session. Set include_memory_candidates to see its private extraction job and any candidates available for explicit Retain confirmation."
     )]
     async fn context_turn_get(
         &self,
@@ -203,11 +209,22 @@ impl ContextMcp {
                 .map_err(mcp_error)?,
         )
         .map_err(mcp_error)?;
-        result(
-            self.service
-                .session_turn(&self.identity, session, turn)
-                .await,
-        )
+        let mut archived = self
+            .service
+            .session_turn(&self.identity, session, turn)
+            .await
+            .map_err(mcp_error)?;
+        if input.include_memory_candidates {
+            let source =
+                crate::service::decode(archived["source_event_id"].clone()).map_err(mcp_error)?;
+            archived["memory_extraction"] = serde_json::json!(
+                self.service
+                    .archive_candidate_status(&self.identity, source)
+                    .await
+                    .map_err(mcp_error)?
+            );
+        }
+        result(Ok(archived))
     }
 
     #[tool(
