@@ -295,7 +295,7 @@ search/resolve 可选 `components:{summaries:true,graph:true}`，两个字段默
 
 ## 成员私有长期记忆
 
-成员通过独立 HTTP 或 Rust 入口保存明确事实。归属为当前工作空间和认证得到的逻辑 Key，轮换后继续归原成员。
+成员通过专用 HTTP、Rust 和 MCP 入口保存明确事实。归属为当前工作空间和认证得到的逻辑 Key，轮换后继续归原成员。
 
 | HTTP | 输入和结果 |
 | --- | --- |
@@ -306,6 +306,11 @@ search/resolve 可选 `components:{summaries:true,graph:true}`，两个字段默
 | `GET /admin/deployment/workspaces/{id}/memories/private` | 部署管理员在选定空间分页读取当前活跃条目，支持 `after`、`limit`。追加 `/{memory_id}?version=N` 核对固定版本。 |
 
 Rust 入口见 `Service::{save_member_memory,recall_member_memories,member_memory,withdraw_member_memory}`。同空间其他成员无权读取或撤回，版本冲突返回 409。此入口交付成员明确保存的版本。公开 Retain、工作区 Identified 和普通 Search / Bundle 继续使用各自既有范围。私有记忆版本标识独立于发布来源事件。
+
+MCP 显式调用 `context_private_memory_save`，输入为 `{identity,content,expected_version,idempotency_key}`，返回 `{memory_id,version}`。
+版本 0 新建，使用当前版本号更正。完全相同的重试沿用原回执，过期版本或同键改内容返回 `VERSION_OR_IDEMPOTENCY_CONFLICT`。
+`context_private_memory_recall` 输入 `{query,limit?}`，返回该成员当前有效的 `{memories,scan_exhausted}`，使用上表的检索限额。
+身份和工作空间由认证决定。普通 Search、Resolve、Bundle 和 `context_memory_recall` 继续使用原有范围。
 
 召回的成员范围、有效状态、当前版本和正文在同一个 SQLite 授权读取快照中核对。Key 轮换或撤销后的新请求按当时的授权处理。
 

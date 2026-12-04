@@ -4,6 +4,7 @@ use crate::{
     long_term_memory::{
         ArchiveCandidateSelection, ExperienceSource, LongTermRecallInput, LongTermRetainInput,
     },
+    member_memory::{MemberMemoryInput, MemberMemoryQuery},
     memory_identity::MemoryIdentity,
     service::Service,
     session::SessionTurnInput,
@@ -48,6 +49,14 @@ struct MemoryRecallInput {
     limit: Option<usize>,
     #[serde(default)]
     applicability_context: Vec<String>,
+}
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PrivateMemorySaveInput {
+    identity: MemoryIdentity,
+    content: String,
+    expected_version: i32,
+    idempotency_key: String,
 }
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -158,6 +167,43 @@ impl ContextMcp {
             .await
             .map_err(mcp_error)?;
         result(Ok(serde_json::json!(memory)))
+    }
+
+    #[tool(
+        description = "Explicitly save or correct a long-term memory private to your workspace member. Use expected_version 0 to create and the current version to correct. Reuse the same idempotency_key with identical input on retry. Returns the memory ID and version."
+    )]
+    async fn context_private_memory_save(
+        &self,
+        Parameters(input): Parameters<PrivateMemorySaveInput>,
+    ) -> std::result::Result<CallToolResult, ErrorData> {
+        result(
+            self.service
+                .save_member_memory(
+                    &self.identity,
+                    &input.idempotency_key,
+                    MemberMemoryInput {
+                        identity: input.identity,
+                        content: input.content,
+                        expected_version: input.expected_version,
+                    },
+                )
+                .await,
+        )
+    }
+
+    #[tool(
+        description = "Find current private long-term memories for your authenticated workspace member by question. Call this tool explicitly when you need private memories."
+    )]
+    async fn context_private_memory_recall(
+        &self,
+        Parameters(input): Parameters<MemberMemoryQuery>,
+    ) -> std::result::Result<CallToolResult, ErrorData> {
+        let memories = self
+            .service
+            .recall_member_memories(&self.identity, input)
+            .await
+            .map_err(mcp_error)?;
+        result(Ok(serde_json::json!(memories)))
     }
 
     #[tool(

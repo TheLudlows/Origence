@@ -89,6 +89,10 @@ to find a known published item. Pass the hit's `asset_id` and `version` to
 
 Use `context_resolve` to prepare context for an Agent. Hybrid retrieval can rerank hits using one-hop graph relationships. Use `context_search` for a hit list and `context_bundle` for an evidence bundle with pinned sources and versions.
 
+Use `context_private_memory_save` to explicitly save or correct a long-term memory for your member account. Use
+`context_private_memory_recall` to ask a question about your current private memories. Ordinary context tools retain their
+existing scope. [Private memory tool contract](API.en.md#private-member-long-term-memory)
+
 Use `context_memory_retain` to keep an explicitly selected fact or experience in the workspace. To derive Learning from feedback, supply your own private session ID, a stable `improve_id`, and explicit applicability conditions. Reuse the same `idempotency_key` and payload on retry. Submit Retain separately after recording feedback. [Long-term memory contract](contracts/memory-consolidation.md)
 
 | Symptom | Check |

@@ -24,7 +24,7 @@ pub struct MemberMemoryInput {
     pub expected_version: i32,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MemberMemoryQuery {
     pub query: String,
