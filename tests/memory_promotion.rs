@@ -4,6 +4,7 @@ use origence::{
 };
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use std::path::Path;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -17,8 +18,25 @@ const PRIVATE_ANSWER: &str =
     "Two approvals are required. Private details about the team stay in this turn.";
 const GENERATED_MARKER: &str = "C1draftmarker";
 
+#[cfg(feature = "embedded-anyseek")]
 #[tokio::test]
 async fn selected_memory_draft_is_private_editable_and_retries_without_publishing() {
+    check_promotion(async |dir, models| Service::open_embedded(dir, models).await).await;
+}
+
+#[cfg(not(feature = "embedded-anyseek"))]
+#[tokio::test]
+#[ignore = "requires an isolated real AnySeek server; run tools/anyseek_smoke.py"]
+async fn real_anyseek_memory_promotion() {
+    check_promotion(async |dir, models| {
+        Service::open_with_anyseek(dir, models, crate::config()).await
+    })
+    .await;
+}
+
+async fn check_promotion(
+    open_service: impl AsyncFnOnce(&Path, Models) -> origence::error::Result<Service>,
+) {
     let model_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let attempt = Arc::new(AtomicUsize::new(0));
     let requests = Arc::clone(&attempt);
@@ -64,7 +82,7 @@ async fn selected_memory_draft_is_private_editable_and_retries_without_publishin
     });
 
     let dir = tempfile::tempdir().unwrap();
-    let service = Service::open_embedded(dir.path(), models).await.unwrap();
+    let service = open_service(dir.path(), models).await.unwrap();
     let store = service.engine.relational();
     let scope = Scope {
         tenant_id: Uuid::new_v4(),
@@ -167,11 +185,30 @@ async fn selected_memory_draft_is_private_editable_and_retries_without_publishin
             .await,
         Err(AppError::NotFound)
     ));
+    assert!(matches!(
+        foreign_client
+            .call(Method::POST, path, Some(&invalid), Some("foreign source"))
+            .await,
+        Err(AppError::NotFound)
+    ));
     let mut invalid = input.clone();
     invalid["sources"][0]["version"] = json!(2);
     assert!(matches!(
         client
             .call(Method::POST, path, Some(&invalid), Some("version"))
+            .await,
+        Err(AppError::NotFound)
+    ));
+    let mut invalid = input.clone();
+    invalid["sources"][0]["content_sha256"] = json!("0".repeat(64));
+    assert!(matches!(
+        client
+            .call(
+                Method::POST,
+                path,
+                Some(&invalid),
+                Some("wrong fingerprint")
+            )
             .await,
         Err(AppError::NotFound)
     ));
@@ -370,6 +407,25 @@ async fn selected_memory_draft_is_private_editable_and_retries_without_publishin
         client.call(Method::GET, &draft, None, None).await,
         Err(AppError::NotFound)
     ));
+    assert!(matches!(
+        client
+            .call(Method::POST, path, Some(&input), Some("after withdrawal"))
+            .await,
+        Err(AppError::NotFound)
+    ));
+    let edit = json!({"expected_revision":2,"title":"Updated draft","markdown":"still private"});
+    assert!(matches!(
+        client
+            .call(
+                Method::PUT,
+                &draft,
+                Some(&edit),
+                Some("edit after withdrawal")
+            )
+            .await,
+        Err(AppError::NotFound)
+    ));
+    assert_eq!(attempt.load(Ordering::SeqCst), 3);
     assert_eq!(
         client
             .call(Method::GET, &archived_path, None, None)

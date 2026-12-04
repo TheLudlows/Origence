@@ -1,6 +1,8 @@
 //! Local HTTP protocol tests plus opt-in separately provisioned real AnySeek contracts.
 #[cfg(all(feature = "sqlite", feature = "host"))]
 use crate::fixture_keys::FixtureKeys;
+#[cfg(all(feature = "host", not(feature = "embedded-anyseek")))]
+mod memory_promotion;
 #[cfg(feature = "host")]
 mod support;
 use origence::storage::{
