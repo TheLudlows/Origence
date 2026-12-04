@@ -6,11 +6,12 @@ import {
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { loadConfiguredConsoleAdmin, type ConsoleAdmin } from "./console-accounts.js";
+import { loadConfiguredConsoleAdmin, loadLocalConsoleAdmin, type ConsoleAdmin } from "./console-accounts.js";
 import { checkedConsoleIdentity, consoleSessionPath, ConsoleSessions, loopbackHosts } from "./console-session.js";
 import { HttpError } from "./http-error.js";
 
 const MAX_BODY = 10 * 1024 * 1024;
+const defaultApiBaseUrl = "http://127.0.0.1:8080";
 const loopbackAddresses = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const uuid = "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
 const deploymentWorkspacePath = new RegExp(`^/admin/deployment/workspaces/${uuid}$`);
@@ -82,6 +83,10 @@ function json(res: ServerResponse, status: number, message: string) {
   res.end(JSON.stringify({ error: { code: status, message } }));
 }
 
+function isLocalAdminUpstream(upstream: URL, publicOrigin?: string) {
+  return !publicOrigin && upstream.protocol === "http:" && loopbackHosts.has(upstream.hostname);
+}
+
 export function createUiServer(options: ServerOptions) {
   const upstream = new URL(options.apiBaseUrl);
   if (
@@ -99,7 +104,7 @@ export function createUiServer(options: ServerOptions) {
   const publicOrigin = options.publicOrigin
     ? new URL(options.publicOrigin).origin
     : undefined;
-  const localAdmin = !publicOrigin && upstream.protocol === "http:" && loopbackHosts.has(upstream.hostname);
+  const localAdmin = isLocalAdminUpstream(upstream, publicOrigin);
   const sessions = new ConsoleSessions(options.administrator, async (authorization, signal) => {
     const request = { headers: { authorization }, redirect: "manual" as const, signal };
     const [identity, access] = await Promise.all([
@@ -253,16 +258,23 @@ if (
   );
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error("Invalid ORIGENCE_UI_PORT");
-  const server = createUiServer({
-    apiBaseUrl: process.env.ORIGENCE_API_BASE_URL ?? "http://127.0.0.1:8080",
-    publicOrigin: process.env.ORIGENCE_UI_ORIGIN,
-    administrator: loadConfiguredConsoleAdmin(process.env),
-  });
-  server.listen(
-    port,
-    values.host ?? process.env.ORIGENCE_UI_HOST ?? "127.0.0.1",
-    () => console.log(`Origence UI: http://127.0.0.1:${port}`),
-  );
+  const env = process.env;
+  const apiBaseUrl = env.ORIGENCE_API_BASE_URL ?? defaultApiBaseUrl;
+  const upstream = new URL(apiBaseUrl);
+  const publicOrigin = env.ORIGENCE_UI_ORIGIN;
+  const host = values.host ?? env.ORIGENCE_UI_HOST ?? "127.0.0.1";
+  let administrator = loadConfiguredConsoleAdmin(env);
+  if (
+    env.ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY === undefined &&
+    !env.ORIGENCE_UI_ACCOUNTS_DB &&
+    isLocalAdminUpstream(upstream, publicOrigin) &&
+    (loopbackAddresses.has(host) || host === "localhost") &&
+    (upstream.origin === defaultApiBaseUrl || env.OC_DATA_DIR)
+  ) {
+    administrator = await loadLocalConsoleAdmin(env.OC_DATA_DIR);
+  }
+  const server = createUiServer({ apiBaseUrl, publicOrigin, administrator });
+  server.listen(port, host, () => console.log(`Origence UI: http://127.0.0.1:${port}`));
   for (const signal of ["SIGTERM", "SIGINT"] as const)
     process.on(signal, () => server.close());
 }

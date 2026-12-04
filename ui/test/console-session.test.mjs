@@ -1,6 +1,6 @@
 import { createServer, request } from "node:http";
 import { once } from "node:events";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createUiServer } from "../dist/server.js";
@@ -12,7 +12,7 @@ import {
   loadConfiguredConsoleAdmin,
 } from "../dist/console-accounts.js";
 import { DatabaseSync } from "node:sqlite";
-import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -42,7 +42,7 @@ async function accountDatabase(t) {
   return db;
 }
 
-test("default console account login needs no database path or initialization command", async (t) => {
+test("explicit administrator credentials use the default account database", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "origence-console-default-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   for (const folder of ["dist", "scripts"]) await mkdir(join(dir, "ui", folder), { recursive: true });
@@ -83,6 +83,57 @@ test("default console account login needs no database path or initialization com
   const login = await signIn(configured, credentials);
   assert.equal(login.status, 200);
   assert.equal((await login.json()).session.account, credentials.username);
+});
+
+test("direct UI startup uses the local instance key unless administrator sign-in is disabled", { timeout: 10000 }, async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "origence-console-startup-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  await writeFile(join(dataDir, "deployment-admin.key"), adminKey + "\n", { mode: 0o600 });
+  const upstream = await listen(createServer((req, res) => {
+    assert.equal(req.url, "/admin/deployment/me");
+    assert.equal(req.headers.authorization, `Bearer ${adminKey}`);
+    res.end(JSON.stringify({ role: "deployment_admin" }));
+  }), t);
+  const env = { ...process.env, OC_DATA_DIR: dataDir, ORIGENCE_API_BASE_URL: upstream };
+  delete env.ORIGENCE_UI_ACCOUNTS_DB;
+  delete env.ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY;
+  delete env.ORIGENCE_UI_ORIGIN;
+
+  async function startUi(uiEnv) {
+    const reservation = createServer();
+    reservation.listen(0, "127.0.0.1");
+    await once(reservation, "listening");
+    const { port } = reservation.address();
+    await new Promise((resolve) => reservation.close(resolve));
+    const child = spawn(process.execPath, ["dist/server.js", "--host", "127.0.0.1", "--port", String(port)], {
+      cwd: new URL("../", import.meta.url), env: uiEnv, stdio: ["ignore", "pipe", "inherit"],
+    });
+    const closed = once(child, "close");
+    t.after(async () => {
+      child.kill();
+      await closed;
+    });
+    await Promise.race([
+      once(child.stdout, "data"),
+      closed.then(([code]) => { throw new Error(`UI exited before listening (${code})`); }),
+    ]);
+    return `http://127.0.0.1:${port}`;
+  }
+
+  const origin = await startUi(env);
+  const login = await fetch(origin + sessionPath, {
+    method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ username: "admin", password: "123" }),
+  });
+  assert.equal(login.status, 200);
+  assert.equal((await login.json()).mode, "deployment");
+  assert.deepEqual(await readdir(dataDir), ["deployment-admin.key"]);
+
+  const disabled = await startUi({ ...env, ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY: "" });
+  assert.deepEqual(await (await fetch(disabled + sessionPath)).json(), {
+    mode: "account", session: null, setupRequired: true,
+  });
 });
 
 test("the fixed admin password is limited to a loopback console and local API", async (t) => {

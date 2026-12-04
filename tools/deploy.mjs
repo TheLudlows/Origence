@@ -207,10 +207,10 @@ async function install(state, args, terminalOutput) {
   }
   const uiEnv = { ...env, ORIGENCE_API_BASE_URL: endpoint.origin };
   delete uiEnv.OC_DEPLOYMENT_ADMIN_KEY;
-  delete uiEnv.ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY;
-  if (mode !== "workspace") {
+  // In workspace mode, an empty administrator key disables local discovery.
+  uiEnv.ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY = deploymentKey ?? "";
+  if (deploymentKey) {
     uiEnv.ORIGENCE_UI_ACCOUNTS_DB = db;
-    uiEnv.ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY = deploymentKey;
   }
   delete uiEnv.ORIGENCE_UI_ORIGIN;
   progress("Starting or checking the console and verifying sign-in.");

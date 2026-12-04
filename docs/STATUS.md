@@ -59,7 +59,7 @@ SQLite 保存不可变经验候选。私有会话正文从 AnySeek 读取。
 
 `origence` 公开 `serve`。首次启动登记部署管理员。管理员通过控制台或 HTTP 创建工作空间。`origence-deploy` 管理本地 API 和控制台，`origence-setup` 使用工作区 Key 接入 Agent。交互安装可沿用或更换已有 Key，并在收到 401 时提示重新输入。两者独立卸载并保留数据。[安装说明](INSTALLER.md)
 
-本机 HTTP API 的回环管理员控制台使用固定密码，远程 API 的安装生成随机密码。[管理员登录](INSTALLER.md#本地部署-api-和控制台)
+回环控制台可在直接启动时读取本机 API 数据目录的管理员 Key，以 `admin` / `123` 登录。远程 API 的安装生成随机密码。[直接启动](../ui/README.md#部署管理员) · [安装说明](INSTALLER.md#本地部署-api-和控制台)
 
 ## Streamable HTTP MCP
 

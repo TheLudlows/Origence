@@ -1,6 +1,7 @@
 import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { closeSync, mkdirSync, openSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
@@ -77,6 +78,22 @@ export function loadConfiguredConsoleAdmin(env: NodeJS.ProcessEnv): ConsoleAdmin
   if (typeof passwordHash !== "string" || !hashPattern.test(passwordHash))
     throw new Error("Deployment administrator login requires a valid admin password");
   return { passwordHash, deploymentAuthorization: `Bearer ${key}` };
+}
+
+export async function loadLocalConsoleAdmin(dataDir = ".data"): Promise<ConsoleAdmin | undefined> {
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  let key: string;
+  try {
+    key = (await readFile(resolve(root, dataDir, "deployment-admin.key"), "utf8")).trimEnd();
+  } catch (error) {
+    if (hasErrorCode(error, "ENOENT")) return;
+    throw new Error("Cannot read the local deployment administrator key file");
+  }
+  if (!deploymentKeyPattern.test(key)) throw new Error("Invalid deployment administrator key");
+  return {
+    passwordHash: await hashLocalAdminPassword(),
+    deploymentAuthorization: `Bearer ${key}`,
+  };
 }
 
 export function prepareConsoleAccounts(path: string) {

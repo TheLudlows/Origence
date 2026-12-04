@@ -47,7 +47,7 @@ npm run build
 npm start
 ```
 
-打开 `http://127.0.0.1:3000`，使用[工作空间 Key](ui/README.md#工作空间-key-登录)或[admin 账号](ui/README.md#部署管理员)登录。Origence 地址与 `http://127.0.0.1:8080` 不同时，设置 `ORIGENCE_API_BASE_URL`。
+打开 `http://127.0.0.1:3000`，默认本机部署使用用户名 `admin`、密码 `123` 登录。成员使用[工作空间 Key](ui/README.md#工作空间-key-登录)登录。自定义 API 数据目录或地址的配置见[控制台说明](ui/README.md#部署管理员)。
 
 ## Rust 库与存储
 

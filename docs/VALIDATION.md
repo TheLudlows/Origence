@@ -3,6 +3,16 @@
 本页收录 2026-12-01 起的验证。各节所列提交为对应的验证基线。
 较早的结果见[历史验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md)。当前能力与后续工作见 [STATUS](STATUS.md)。
 
+## 2026-12-04 · 本机控制台默认管理员登录
+
+基线为 `ead454b`。Windows 上用 Node.js 24.15.0 执行 `npm --prefix ui run check` 和 `npm --prefix ui test`，全部 30 项测试通过。新增的进程测试覆盖直接启动时读取指定实例的 Key、用固定密码登录并保留无账号库的启动方式，以及显式关闭自动配置。既有测试覆盖通配监听、公开 origin 和远程 API 拒绝固定密码。
+
+在 Windows 上直接启动重建的 UI，连接真实嵌入式 Origence，验证管理员登录、会话恢复和经 UI 转发的就绪检查。另在独立合成数据目录和隔离的安装器状态下，通过 `origence-deploy` 验证管理员与仅工作空间 Key 两种模式，随后卸载测试部署。Rust 1.98.0 MSVC 的 `cargo fmt --all -- --check` 和 `cargo clippy --locked --offline --all-targets -j 4 -- -D warnings` 均通过。本节验证未覆盖 Linux 或安装器的 Agent 流程。
+
+在基线 `599e46d` 上重放后，Windows 上的 Rust 格式检查、全目标严格 Clippy、`npm run check` 和 30 项 UI 测试均再次通过。UI 检查在临时副本中执行。
+
+将主干 `ebed0f5` 合并到 PR #227 的分支后，Linux 上的 `npm --prefix ui run check`、30 项 UI 测试和 Rust 格式检查通过。用重新构建的 UI、已有的本地 Origence 二进制及独立合成数据目录验证了 Chromium 管理员登录、刷新后回读会话、经 UI 转发的就绪检查，以及显式关闭后的仅工作空间 Key 模式。
+
 ## 2026-12-04 · 工作空间成员 Key 与部署管理员查看（#225）
 
 基线 `ead454bcdffbd29b25eebd0eb1a3881cadc51598`。同一工作区的两个逻辑成员可并存。成员自己的 Key 轮换保留原档案和幂等身份，单独撤销不影响其他成员。共享知识和经 Retain 确认的记忆可由同空间成员读取，其他成员不能读取原始会话、反馈、私有候选或未发布附件。部署管理员可跨工作区查看原始会话、反馈、提取候选、附件和 Skill 草稿。已审批的固定知识发布也验证了普通 Key 无法跨工作空间直读。确定性模型暂停夹具验证撤销后无迟到交付或发布。
