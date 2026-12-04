@@ -56,6 +56,16 @@ GitHub runner 的耗时待该分支触发工作流后测量。
 
 将主干 `ebed0f5` 合并到 PR #227 的分支后，Linux 上的 `npm --prefix ui run check`、30 项 UI 测试和 Rust 格式检查通过。用重新构建的 UI、已有的本地 Origence 二进制及独立合成数据目录验证了 Chromium 管理员登录、刷新后回读会话、经 UI 转发的就绪检查，以及显式关闭后的仅工作空间 Key 模式。
 
+## 2026-12-04 · 多知识库 MCP 合同复验（#218 B1）
+
+基线为合入 #229 后的主干 `57cc76d78096c3de2ef3865dce97bffd44723bb1`。Linux、Rust 1.98.0、独立合成数据目录。基线脚本在实际宿主上复现 `MCP input schema fields changed`，原因是 Search、Resolve 和 Context Bundle 都新增了可空的 `knowledge_base_id`，冒烟测试仍精确匹配旧字段集合。
+
+- 嵌入式使用 `cargo build --locked --offline --bin origence --example native_fixture -j 2`，然后执行 `python3 tools/mcp_smoke.py --binary <Origence> --local`，通过。
+- 独立服务使用 `cargo build --locked --offline --no-default-features --features host --bin origence -j 2`，然后执行 `python3 tools/anyseek_smoke.py --anyseek-binary <AnySeek> --run python3 tools/mcp_smoke.py --binary <Origence>`，通过。独立 AnySeek 对应固定提交 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。
+- 工作流 Python 工具测试 `python3 -m unittest discover -s tools -p 'test_*.py' -v` 通过 6 项。`cargo fmt --all -- --check` 和 `cargo clippy --locked --offline --bin origence --example native_fixture -j 2 -- -D warnings` 通过。
+
+两种模式均在真实 Streamable HTTP MCP 上验证三项工具的精确 schema、两个同空间知识库的同名文档定向召回、Bundle 保留记忆路由、跨工作空间拒绝，以及现有历史版本、撤权与重开回归。
+
 ## 2026-12-04 · 工作空间命名知识库（#218 B1）
 
 本地基线 `599e46d11a9df8045a151de0c5c85ac35845e99b`，测试实际工作树和新建合成数据库。沿用固定的 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。复核了当前 schema、建库和列库、文档归属、排名候选以及最终归属核验的执行 SQL。每条查询只读取一个关系，按工作空间绑定参数，候选关联与来源复核留在原授权事务内。
