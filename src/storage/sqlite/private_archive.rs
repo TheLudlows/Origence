@@ -30,7 +30,6 @@ impl SqliteTx {
             .fetch_optional(&mut *self.tx).await.map_err(sqlite_err)
     }
 
-    #[cfg(feature = "host")]
     pub(super) async fn archive_source_active(&mut self, source: Uuid) -> StorageResult<bool> {
         sqlite_db::query_scalar(
             "SELECT state='active' FROM oc_events WHERE tenant_id=? AND workspace_id=? AND id=?",
@@ -42,6 +41,39 @@ impl SqliteTx {
         .await
         .map_err(sqlite_err)?
         .ok_or(StorageError::NotFound)
+    }
+
+    pub(crate) async fn native_archive_proof_digest(
+        &mut self,
+        session: Uuid,
+        turn: Uuid,
+    ) -> StorageResult<Option<(Uuid, String)>> {
+        if self
+            .native_archive_proof_metadata(session, turn)
+            .await?
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let proof = sqlite_db::query_as("SELECT source_event_id,request_hash FROM oc_session_turns WHERE tenant_id=? AND workspace_id=? AND session_id=? AND turn_id=?")
+            .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(session).bind(turn)
+            .fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?
+            .ok_or_else(|| StorageError::Unavailable("invalid private archive metadata".into()))?;
+        Ok(Some(proof))
+    }
+
+    pub(crate) async fn native_archive_live_proof_digest(
+        &mut self,
+        session: Uuid,
+        turn: Uuid,
+    ) -> StorageResult<Option<(Uuid, String)>> {
+        let Some((source, digest)) = self.native_archive_proof_digest(session, turn).await? else {
+            return Ok(None);
+        };
+        Ok(self
+            .archive_source_active(source)
+            .await?
+            .then_some((source, digest)))
     }
 
     #[cfg(feature = "host")]
@@ -74,6 +106,46 @@ impl SqliteTx {
             return Ok(Some((session, turn)));
         }
         Ok(None)
+    }
+
+    /// Follow an explicitly retained source for deployment provenance inspection.
+    #[cfg(feature = "host")]
+    pub(crate) async fn retained_archive_turn(
+        &mut self,
+        source: Uuid,
+    ) -> StorageResult<Option<(Uuid, Uuid, Uuid)>> {
+        let extraction: Option<String> = sqlite_db::query_scalar(
+            "SELECT json_extract(payload,'$.archive_extract_job') FROM oc_jobs \
+             WHERE tenant_id=? AND workspace_id=? AND source_event_id=? AND operation='publish' \
+             AND json_type(payload,'$.archive_extract_job')='text'",
+        )
+        .bind(self.scope.tenant_id)
+        .bind(self.scope.workspace_id)
+        .bind(source)
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(sqlite_err)?;
+        let Some(extraction) = extraction else {
+            return Ok(None);
+        };
+        let extraction = extraction
+            .parse::<Uuid>()
+            .map_err(|_| StorageError::Unavailable("invalid retained archive provenance".into()))?;
+        let archive_source: Uuid = sqlite_db::query_scalar(
+            "SELECT source_event_id FROM oc_jobs WHERE tenant_id=? AND workspace_id=? AND id=? \
+             AND operation='extract' AND outcome='awaiting_retain'",
+        )
+        .bind(self.scope.tenant_id)
+        .bind(self.scope.workspace_id)
+        .bind(extraction)
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(sqlite_err)?
+        .ok_or(StorageError::NotFound)?;
+        Ok(self
+            .native_archive_turn_for_source_local(archive_source)
+            .await?
+            .map(|(session, turn)| (session, turn, archive_source)))
     }
 }
 
@@ -196,40 +268,6 @@ mod host {
             sqlite_db::query_scalar("SELECT EXISTS(SELECT 1 FROM oc_native_archive_sessions WHERE tenant_id=? AND workspace_id=? AND session_id=?)")
                 .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(session)
                 .fetch_one(&mut *self.tx).await.map_err(sqlite_err)
-        }
-
-        pub(crate) async fn native_archive_proof_digest(
-            &mut self,
-            session: Uuid,
-            turn: Uuid,
-        ) -> StorageResult<Option<(Uuid, String)>> {
-            if self
-                .native_archive_proof_metadata(session, turn)
-                .await?
-                .is_none()
-            {
-                return Ok(None);
-            }
-            let proof = sqlite_db::query_as("SELECT source_event_id,request_hash FROM oc_session_turns WHERE tenant_id=? AND workspace_id=? AND session_id=? AND turn_id=?")
-                .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(session).bind(turn)
-                .fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?
-                .ok_or_else(corrupt)?;
-            Ok(Some(proof))
-        }
-
-        pub(crate) async fn native_archive_live_proof_digest(
-            &mut self,
-            session: Uuid,
-            turn: Uuid,
-        ) -> StorageResult<Option<(Uuid, String)>> {
-            let Some((source, digest)) = self.native_archive_proof_digest(session, turn).await?
-            else {
-                return Ok(None);
-            };
-            Ok(self
-                .archive_source_active(source)
-                .await?
-                .then_some((source, digest)))
         }
 
         pub(crate) async fn archive_turn_sequence(

@@ -730,9 +730,10 @@ async fn workspace_archive_extracts_once_across_restart_and_rotation() {
                 assert_eq!(source["question"], "Atlas is deployed in Zürich.");
                 assert_eq!(source["answer"], "Deployment completed.");
                 came_from_archive.fetch_add(1, Ordering::SeqCst);
-                let content = json!({"memories":[{
-                    "fact_key":"atlas/location","content":"Atlas is deployed in Zürich."
-                }]})
+                let content = json!({"memories":[
+                    {"fact_key":"atlas/location","content":"Atlas is deployed in Zürich."},
+                    {"fact_key":"atlas/private","content":"Sentinel private estimate remains unselected."}
+                ]})
                 .to_string();
                 Json(json!({"choices":[{"message":{"content":content}}]}))
             }
@@ -785,22 +786,75 @@ async fn workspace_archive_extracts_once_across_restart_and_rotation() {
     assert!(origence::worker::process_next(&service).await.unwrap());
     let result = service.job(&auth, job).await.unwrap();
     assert_eq!(result["state"], "completed");
-    let asset =
-        serde_json::from_value(result["result"]["memories"][0]["asset_id"].clone()).unwrap();
+    assert_eq!(result["outcome"], "awaiting_retain");
+    let candidates = result["result"]["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(candidates[0]["content"], "Atlas is deployed in Zürich.");
+    let query: origence::types::SearchInput =
+        serde_json::from_value(json!({"query":"Zürich"})).unwrap();
+    assert_eq!(
+        service.search(&auth, query.clone()).await.unwrap()["hits"],
+        json!([])
+    );
+    let selection =
+        json!({"archive_candidate":{"job_id":job,"candidate_id":candidates[0]["candidate_id"]}});
+    let admin = store.rotate_deployment_admin().await.unwrap();
+    let admin_auth = service
+        .authorize_deployment_workspace(&admin, scope.workspace_id)
+        .await
+        .unwrap();
+    assert!(matches!(
+        service.job(&admin_auth, job).await,
+        Err(AppError::Forbidden)
+    ));
+    assert!(matches!(
+        service
+            .retain_long_term_memory(
+                &admin_auth,
+                "admin-private",
+                serde_json::from_value(selection.clone()).unwrap()
+            )
+            .await,
+        Err(AppError::Forbidden)
+    ));
+    let published = service
+        .retain_long_term_memory(
+            &auth,
+            "retain-confirmed",
+            serde_json::from_value(selection.clone()).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        service
+            .retain_long_term_memory(
+                &auth,
+                "retain-independent-retry",
+                serde_json::from_value(selection.clone()).unwrap()
+            )
+            .await
+            .unwrap(),
+        published
+    );
+    assert!(origence::worker::process_next(&service).await.unwrap());
+    let asset = serde_json::from_value(published["asset_id"].clone()).unwrap();
     let memory = service.get(&auth, asset, None).await.unwrap();
     assert_eq!(memory["content"], "Atlas is deployed in Zürich.");
-    assert_eq!(memory["source_event_id"], receipt["source_event_id"]);
-    let admin = store.rotate_deployment_admin().await.unwrap();
+    assert_eq!(memory["source_event_id"], published["source_event_id"]);
+    assert_ne!(memory["source_event_id"], receipt["source_event_id"]);
+    let private_query = serde_json::from_value(json!({"query":"Sentinel"})).unwrap();
+    assert_eq!(
+        service.search(&auth, private_query).await.unwrap()["hits"],
+        json!([])
+    );
     let inspected = service
         .inspect_asset(&admin, scope.workspace_id, asset, Some(1))
         .await
         .unwrap();
     assert_eq!(
         inspected["source_turn"],
-        json!({"session_id":session, "turn_id":turn, "sequence":1})
+        json!({"session_id":session, "turn_id":turn, "sequence":1,"source_event_id":receipt["source_event_id"]})
     );
-    let query: origence::types::SearchInput =
-        serde_json::from_value(json!({"query":"Zürich"})).unwrap();
     assert!(
         service.search(&auth, query.clone()).await.unwrap()["hits"]
             .as_array()
@@ -820,13 +874,40 @@ async fn workspace_archive_extracts_once_across_restart_and_rotation() {
         .unwrap();
     let other_auth = service.auth(&other.token).await.unwrap();
     assert!(matches!(
+        service.job(&other_auth, job).await,
+        Err(AppError::NotFound)
+    ));
+    assert!(matches!(
+        service
+            .retain_long_term_memory(
+                &other_auth,
+                "other-private",
+                serde_json::from_value(selection.clone()).unwrap()
+            )
+            .await,
+        Err(AppError::NotFound)
+    ));
+    assert!(matches!(
         service.get(&other_auth, asset, None).await,
         Err(AppError::NotFound)
     ));
+    let retained_source = serde_json::from_value(published["source_event_id"].clone()).unwrap();
     service
-        .delete(&auth, "delete-extracted-memory", asset, "asset")
+        .delete(&auth, "withdraw-retained-source", retained_source, "event")
         .await
         .unwrap();
+    for key in ["retain-confirmed", "retain-after-withdrawal"] {
+        assert!(matches!(
+            service
+                .retain_long_term_memory(
+                    &auth,
+                    key,
+                    serde_json::from_value(selection.clone()).unwrap()
+                )
+                .await,
+            Err(AppError::Conflict(_))
+        ));
+    }
     assert_eq!(
         service
             .archive_turn(&auth, "after-delete", session, input)

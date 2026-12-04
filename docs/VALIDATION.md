@@ -7,6 +7,14 @@
 最新本地检查见首节；后续历史结果只适用于各自注明的提交，不代表本次 CI 状态。
 当前能力和后续工作见 [STATUS](STATUS.md)，本文只登记证据与限制。
 
+## 2026-12-04 · 私有会话候选与显式 Retain（#216 P1）
+
+基线为 `9e3fa57e5f6634e24ff76988f0303d5d2141876d`。固定合成模型在真实嵌入式与独立 HTTP AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` 上给同一轮生成 2 条候选。完成提取后，工作区命中 0 条。通过 MCP 确认一条后，另一会话的 Search 与 Context Bundle 找到 1 条，未选中的候选命中 0 条。并发 HTTP 重放沿用原确认回执，两轮归档始终有 2 个提取作业，显式发布只有 1 个作业。撤回发布来源后命中为 0，原始问答仍可读。
+
+模拟提取服务失败时，原始问答可继续读取，第二次模型调用完成同一提取作业。另一工作区、不同逻辑 Key 及部署管理员均无法读候选。生产轮换沿用原逻辑 Key，所以成功回执不变。不同逻辑 Key 的核对使用离线合成库替换活动凭据，保持工作区唯一活动 Key 约束。所有数据和模型响应均为合成，真实模型质量与生产负载未测。
+
+`cargo fmt --all -- --check`、默认及仅 SQLite 的全目标严格 Clippy、`cargo test --locked --offline --test local -- --test-threads=4`（198 项）、独立 AnySeek 的 `tools/mcp_smoke.py` 以及 `npm --prefix ui test`（29 项）通过。另用 `CHROMIUM=/usr/bin/chromium node ui/scripts/check-console-session-browser.cjs` 验证管理员回读原归档和撤回独立发布来源。
+
 ## 2026-12-04 · Run 后端退役与会话归档（#216 P0）
 
 基线为合入盘点的 `377a02663b9306f1198a06cb9a332d7ec4dedcee`，项目所有者确认无实际部署、外部 Run 调用或必须保留的 Run 证据。验证使用新建合成库及其副本。旧 Run schema 启动时会被拒绝，回归核对文件字节不变。

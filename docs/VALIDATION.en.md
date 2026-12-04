@@ -4,6 +4,14 @@
 
 The latest local verification was 2026-12-04. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
 
+## 2026-12-04 · Private archive candidates and explicit Retain (#216 P1)
+
+Baseline `9e3fa57e5f6634e24ff76988f0303d5d2141876d`. The fixed synthetic model produced two candidates for one turn with the embedded SDK and standalone HTTP AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`. Completed extraction returned zero workspace hits. After explicit MCP confirmation, Search and Context Bundle in a fresh session found one hit, and the unselected candidate remained absent. Concurrent HTTP retries returned the same receipt. Two archived turns produced two extraction jobs, and confirmation created one publication job. Source withdrawal reduced hits to zero and preserved the original turn.
+
+After an injected model failure, the original turn remained readable and the second model call completed the same job. A different workspace, a different logical key, and the deployment administrator were denied candidate access. Supported credential rotation kept the original logical key and receipt. For the distinct-logical-key check, an offline synthetic database replaced the active key while preserving the one-active-key constraint. Verification used synthetic data and fixed model responses. Live model quality and production load remain unmeasured.
+
+`cargo fmt --all -- --check`, strict all-target Clippy with default and SQLite-only features, `cargo test --locked --offline --test local -- --test-threads=4` (198 tests), `tools/mcp_smoke.py` against standalone AnySeek, and `npm --prefix ui test` (29 tests) passed. `CHROMIUM=/usr/bin/chromium node ui/scripts/check-console-session-browser.cjs` also exercised deployment inspection of the original archive and withdrawal of the separate retained source.
+
 ## 2026-12-04 · Run backend retirement and session archiving (#216 P0)
 
 The baseline is `377a02663b9306f1198a06cb9a332d7ec4dedcee`, which includes the retirement inventory. The owner confirmed that there was no live deployment, external Run caller, or Run evidence requiring retention. Verification used fresh synthetic databases and their copies. Startup rejects the retired Run schema, and the regression checks that the file bytes are identical after rejection.

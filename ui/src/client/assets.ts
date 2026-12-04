@@ -298,7 +298,7 @@ function assetContent(asset: Asset, ctx: ViewContext, base: string) {
           `${base}/sessions/${encodeURIComponent(ref.session_id)}/turns?after=${ref.sequence - 1}&limit=1`, signal);
         const turn = page.turns[0];
         if (!turn || turn.session_id !== ref.session_id || turn.turn_id !== ref.turn_id ||
-            turn.source_event_id !== asset.source_event_id || turn.sequence !== ref.sequence)
+            turn.source_event_id !== ref.source_event_id || turn.sequence !== ref.sequence)
           throw new Error("该轮会话来源已不可读取。");
         if (!signal.aborted) source.replaceChildren(el("h3", "", `来源会话 · 第 ${turn.sequence} 轮`),
           ...questionAnswer(turn.question, turn.answer));
@@ -584,7 +584,7 @@ export async function assetDetail(
         !evidence && !asset.semantic_status
           ? button("恢复此版本", restore)
           : null,
-        !asset.source_turn ? button("撤回来源", () => remove(`${base}/events/${asset.source_event_id}`), "danger") : null,
+        button("撤回来源", () => remove(`${base}/events/${asset.source_event_id}`), "danger"),
         button(`删除${kindLabel}`, () => remove(path), "danger"),
       ),
     ),
