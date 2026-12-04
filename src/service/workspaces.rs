@@ -47,4 +47,12 @@ impl Service {
             .await
             .map_err(authentication_error)
     }
+
+    pub async fn rotate_member_key(&self, auth: &AuthContext) -> Result<crate::storage::IssuedKey> {
+        self.engine
+            .relational()
+            .rotate_workspace_key(scope(auth), auth.id)
+            .await
+            .map_err(Into::into)
+    }
 }

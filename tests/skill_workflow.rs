@@ -531,7 +531,7 @@ async fn single_workspace_key_submits_and_only_administrator_decides() {
     let actors: Vec<Uuid> = sqlite_db::query_scalar("SELECT actor FROM oc_audit WHERE tenant_id=? AND workspace_id=? AND target=? AND action='skill.review.approved'")
         .bind(scope.tenant_id).bind(scope.workspace_id).bind(Uuid::parse_str(&review).unwrap()).fetch_all(store.pool()).await.unwrap();
     assert_eq!(actors, vec![admin_auth.id]);
-    let next_key = store.rotate_workspace_key(scope).await.unwrap();
+    let next_key = store.rotate_workspace_key(scope, key.key_id).await.unwrap();
     cli(&base, &key.token, &["candidate", &candidate], false).await;
     assert_eq!(
         cli(&base, &next_key.token, &["candidate", &candidate], true).await["revision"],

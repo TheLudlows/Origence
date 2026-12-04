@@ -29,6 +29,7 @@ pub fn router_with_mcp(service: Service, config: super::McpHttpConfig) -> Router
         .route("/health/ready", get(ready))
         .route("/v1/whoami", get(whoami))
         .route("/v1/workspaces", get(workspaces))
+        .route("/v1/key/rotate", post(rotate_member_key))
         .route("/v1/session", get(private_session))
         .route("/v1/session-threads", get(session_threads))
         .route(
@@ -131,6 +132,16 @@ pub(super) async fn auth(s: &Service, h: &HeaderMap) -> Result<AuthContext> {
         ));
     }
     s.auth_workspace(token, workspace).await
+}
+
+async fn rotate_member_key(
+    State(service): State<Service>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse> {
+    let auth = auth(&service, &headers).await?;
+    Ok(uncached_json(json!(
+        service.rotate_member_key(&auth).await?
+    )))
 }
 async fn ready(State(s): State<Service>) -> impl IntoResponse {
     if s.ready().await {
@@ -396,14 +407,19 @@ async fn file(
     h: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse> {
-    Ok((
+    Ok(file_download(s.file(&auth(&s, &h).await?, id).await?))
+}
+
+pub(super) fn file_download(content: Vec<u8>) -> impl IntoResponse {
+    (
         [
             (axum::http::header::CONTENT_TYPE, "application/octet-stream"),
             (axum::http::header::CONTENT_DISPOSITION, "attachment"),
             (axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (axum::http::header::CACHE_CONTROL, "no-store"),
         ],
-        s.file(&auth(&s, &h).await?, id).await?,
-    ))
+        content,
+    )
 }
 
 async fn whoami(State(s): State<Service>, h: HeaderMap) -> Result<Json<Value>> {

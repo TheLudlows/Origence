@@ -41,14 +41,13 @@ async fn workspace_key_roundtrip_and_rotation() {
         workspace_id: Uuid::new_v4(),
     };
     let key = store.create_key_workspace(scope, "acme").await.unwrap();
-    // The database fences a second live key in the same workspace.
-    assert!(store.seed_workspace_key(scope).await.is_err());
+    let peer = store.seed_workspace_key(scope).await.unwrap();
     let auth = store.authenticate(&key.token).await.unwrap();
     assert_eq!(auth.scope, scope);
     assert_eq!(auth.role, "workspace");
     assert_eq!(auth.principal_id, key.key_id);
 
-    let replacement = store.rotate_workspace_key(scope).await.unwrap();
+    let replacement = store.rotate_workspace_key(scope, key.key_id).await.unwrap();
     assert!(matches!(
         store.authenticate(&key.token).await,
         Err(StorageError::Forbidden)
@@ -56,6 +55,10 @@ async fn workspace_key_roundtrip_and_rotation() {
     let next = store.authenticate(&replacement.token).await.unwrap();
     assert_eq!(next.scope, scope);
     assert_eq!(next.principal_id, replacement.key_id);
+    assert_eq!(
+        store.authenticate(&peer.token).await.unwrap().principal_id,
+        peer.key_id
+    );
 }
 
 #[tokio::test]

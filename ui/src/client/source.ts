@@ -66,6 +66,15 @@ export function sourcePreviewTarget() {
   };
 }
 
+export function downloadSource(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const link = el("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 export async function sourcePreview(
   target: ReturnType<typeof sourcePreviewTarget>,
   sourceId: string,
@@ -143,12 +152,7 @@ export async function sourcePreview(
           try {
             const blob = await readFile(source.file_id!);
             if (!current()) return;
-            const url = URL.createObjectURL(blob),
-              link = el("a");
-            link.href = url;
-            link.download = source.file_id!;
-            link.click();
-            setTimeout(() => URL.revokeObjectURL(url), 10_000);
+            downloadSource(blob, source.file_id!);
           } catch (e) {
             if (current()) {
               // A newly denied read must not leave the earlier raw source visible.

@@ -554,10 +554,13 @@ async fn evidence_session_scope_permissions_live_keys_and_http_match_service() {
     assert_eq!(counts(&s).await, before);
     s.engine
         .relational()
-        .rotate_workspace_key(Scope {
-            tenant_id: a.tenant_id,
-            workspace_id: a.workspace_id,
-        })
+        .rotate_workspace_key(
+            Scope {
+                tenant_id: a.tenant_id,
+                workspace_id: a.workspace_id,
+            },
+            a.id,
+        )
         .await
         .unwrap();
     assert!(matches!(
@@ -1193,10 +1196,13 @@ async fn evidence_embeds_once_and_rechecks_visibility_and_keys_after_external_io
         .expect("second query did not reach the embedding barrier");
     s.engine
         .relational()
-        .rotate_workspace_key(Scope {
-            tenant_id: a.tenant_id,
-            workspace_id: a.workspace_id,
-        })
+        .rotate_workspace_key(
+            Scope {
+                tenant_id: a.tenant_id,
+                workspace_id: a.workspace_id,
+            },
+            a.id,
+        )
         .await
         .unwrap();
     gate.release.notify_one();

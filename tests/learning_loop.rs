@@ -1265,7 +1265,7 @@ async fn learning_http_end_to_end_uses_ingest_and_reuses_published_citations() {
 }
 
 #[tokio::test]
-async fn learning_bounded_feedback_uses_sequence_not_time_or_bare_feedback_id() {
+async fn learning_bounded_feedback_uses_sequence_and_survives_member_key_rotation() {
     let (models, fixture, _model) = models().await;
     let dir = tempfile::tempdir().unwrap();
     let s = crate::support::open_service(dir.path(), models)
@@ -1282,10 +1282,13 @@ async fn learning_bounded_feedback_uses_sequence_not_time_or_bare_feedback_id() 
     let rotated = s
         .engine
         .relational()
-        .rotate_workspace_key(Scope {
-            tenant_id: original.tenant_id,
-            workspace_id: original.workspace_id,
-        })
+        .rotate_workspace_key(
+            Scope {
+                tenant_id: original.tenant_id,
+                workspace_id: original.workspace_id,
+            },
+            original.id,
+        )
         .await
         .unwrap();
     let writer = s.auth(&rotated.token).await.unwrap();
@@ -1293,7 +1296,10 @@ async fn learning_bounded_feedback_uses_sequence_not_time_or_bare_feedback_id() 
         id(&s.private_session(&writer).await.unwrap(), "session_id"),
         session
     );
-    feedback(&s, &writer, &second, shared_id).await;
+    // Replaying the same feedback through the replacement credential is idempotent.
+    feedback(&s, &writer, &first, shared_id).await;
+    let second_feedback = Uuid::new_v4();
+    feedback(&s, &writer, &second, second_feedback).await;
     db::query("UPDATE oc_feedback SET created_at=42")
         .execute(s.engine.relational().pool())
         .await
@@ -1337,10 +1343,13 @@ async fn learning_bounded_feedback_uses_sequence_not_time_or_bare_feedback_id() 
     assert_eq!(next["watermark_before"], 1);
     assert_eq!(next["watermark_target"], 3);
     let next_snapshot = snapshot(&s, id(&next, "improve_id")).await;
-    assert_eq!(next_snapshot["items"][0]["principal_id"], json!(writer.id));
+    assert_eq!(
+        next_snapshot["items"][0]["principal_id"],
+        json!(original.id)
+    );
     assert_eq!(
         next_snapshot["items"][0]["feedback"]["feedback_id"],
-        json!(shared_id)
+        json!(second_feedback)
     );
     assert_eq!(next_snapshot["items"][1]["sequence"], 3);
     drain(&s).await;
@@ -2034,10 +2043,13 @@ async fn learning_request_scope_validation_and_live_permissions_are_enforced() {
     }
     s.engine
         .relational()
-        .rotate_workspace_key(Scope {
-            tenant_id: a.tenant_id,
-            workspace_id: a.workspace_id,
-        })
+        .rotate_workspace_key(
+            Scope {
+                tenant_id: a.tenant_id,
+                workspace_id: a.workspace_id,
+            },
+            a.id,
+        )
         .await
         .unwrap();
     assert!(matches!(

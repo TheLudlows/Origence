@@ -15,16 +15,18 @@ const loopbackAddresses = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const uuid = "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
 const deploymentWorkspacePath = new RegExp(`^/admin/deployment/workspaces/${uuid}$`);
 const deploymentKeys = new RegExp(`^/admin/deployment/workspaces/${uuid}/keys$`);
-const deploymentRotate = new RegExp(`^/admin/deployment/workspaces/${uuid}/keys/rotate$`);
+const deploymentKey = new RegExp(`^/admin/deployment/workspaces/${uuid}/keys/${uuid}$`);
 const deploymentPath = new RegExp(`^/admin/deployment/workspaces(?:/${uuid}/(?:session-threads|sessions(?:/${uuid}/(?:threads/${uuid}/)?turns)?|assets|skill-reviews(?:/${uuid})?))?$`);
 const deploymentContentPost = new RegExp(`^/admin/deployment/workspaces/${uuid}/(?:knowledge|files|memories/(?:identified|semantic)|assets/${uuid}/restore|jobs/${uuid}/(?:retry|cancel)|skill-reviews/${uuid}/(?:decision|publish))$`);
 const deploymentContentItem = new RegExp(`^/admin/deployment/workspaces/${uuid}/(?:assets|events)/${uuid}$`);
+const deploymentInspection = new RegExp(`^/admin/deployment/workspaces/${uuid}/(?:(?:files|skill-candidates)/${uuid}|content/(?:sources|files|skills))$`);
 const deploymentJob = new RegExp(`^/admin/deployment/workspaces/${uuid}/jobs/${uuid}$`);
 const globalReviewRead = new RegExp(`^/admin/deployment/global-knowledge(?:/${uuid})?$`);
 const globalReviewWrite = new RegExp(`^/admin/deployment/global-knowledge/${uuid}/review$`);
 const rules: [string, RegExp][] = [
   ["GET", /^\/health\/(live|ready)$/],
   ["GET", /^\/v1\/(whoami|session|session-threads|assets)$/],
+  ["POST", /^\/v1\/key\/rotate$/],
   ["GET", new RegExp(`^/v1/global-knowledge(?:/${uuid})?$`)],
   ["POST", /^\/v1\/global-knowledge$/],
   ["GET", new RegExp(`^/v1/sessions/${uuid}/(?:threads/${uuid}/)?turns$`)],
@@ -151,10 +153,10 @@ export function createUiServer(options: ServerOptions) {
           return;
         }
         const path = target.pathname.slice(4);
-        const deploymentOperation = req.method === "GET" && (deploymentPath.test(path) || deploymentContentItem.test(path) || deploymentKeys.test(path) || deploymentJob.test(path) || globalReviewRead.test(path))
+        const deploymentOperation = req.method === "GET" && (deploymentPath.test(path) || deploymentContentItem.test(path) || deploymentInspection.test(path) || deploymentKeys.test(path) || deploymentJob.test(path) || globalReviewRead.test(path))
           || req.method === "PUT" && deploymentWorkspacePath.test(path)
-          || req.method === "POST" && (deploymentContentPost.test(path) || globalReviewWrite.test(path) || deploymentRotate.test(path))
-          || req.method === "DELETE" && deploymentContentItem.test(path);
+          || req.method === "POST" && (deploymentContentPost.test(path) || globalReviewWrite.test(path) || deploymentKeys.test(path))
+          || req.method === "DELETE" && (deploymentContentItem.test(path) || deploymentKey.test(path));
         if (
           !deploymentOperation &&
           !rules.some(

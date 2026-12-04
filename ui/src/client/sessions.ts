@@ -1,8 +1,8 @@
 import { api } from "./api.js";
-import { button, cursor, date, el, empty, heading, message, paged, short } from "./components.js";
+import { button, code, cursor, date, el, empty, heading, message, paged, short } from "./components.js";
 
 interface SessionTurnsPage {
-  turns: { sequence: number; created_at: number; question: string; answer: string }[];
+  turns: { sequence: number; created_at: number; question: string; answer: string; feedback?: unknown[]; memory_extraction?: unknown }[];
   next_after: number | null;
 }
 
@@ -83,6 +83,8 @@ async function sessionHistory(root: HTMLElement, path: string, signal: AbortSign
         turns.append(el("article", "session-turn",
           el("header", "turn-header", el("h2", "", `第 ${turn.sequence} 轮`), timestamp),
           ...questionAnswer(turn.question, turn.answer),
+          turn.feedback?.length ? el("details", "", el("summary", "", "反馈"), code(turn.feedback)) : null,
+          turn.memory_extraction ? el("details", "", el("summary", "", "记忆提取候选"), code(turn.memory_extraction)) : null,
         ));
       }
       more.hidden = after === null;

@@ -194,8 +194,8 @@ def verify_controls(host, admin, writer, outsider, first_turn, session, checks):
     checks["retired_run_route"] = denied(host, "/v1/runs", (404,))
     host.token = outsider
     checks["other_workspace_denied"] = denied(host, archived, (403, 404))
-    host.token = admin
-    rotation = f"/admin/deployment/workspaces/{writer['workspace_id']}/keys/rotate"
+    host.token = writer["token"]
+    rotation = "/v1/key/rotate"
     rotated = host.request(rotation, {})
     host.forbidden.append(rotated["token"])
     host.token = writer["token"]
@@ -206,8 +206,8 @@ def verify_controls(host, admin, writer, outsider, first_turn, session, checks):
             "rotation lost the original archive or receipt")
     checks["rotation_preserved_ownership"] = True
     host.token = admin
-    next_key = host.request(rotation, {})
-    host.forbidden.append(next_key["token"])
+    revoke = f"/admin/deployment/workspaces/{writer['workspace_id']}/keys/{writer['key_id']}"
+    require(host.request(revoke, method="DELETE")["revoked"], "member Key was not revoked")
     host.token = rotated["token"]
     checks["revoked_read_and_replay"] = [denied(host, archived, (401,)), denied(host, route, (401,), payload)]
 

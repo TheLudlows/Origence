@@ -223,7 +223,7 @@ impl SqliteStore {
             tenant_id: workspace,
             workspace_id: workspace,
         };
-        let key = super::workspace_key::create_single_key_workspace(&mut tx, scope, name).await?;
+        let key = super::workspace_key::create_workspace_with_key(&mut tx, scope, name).await?;
         let mut scoped = SqliteTx {
             tx,
             scope,
@@ -243,44 +243,125 @@ impl SqliteStore {
     }
 
     #[cfg(feature = "host")]
-    pub(crate) async fn deployment_workspace_key(
+    pub(crate) async fn deployment_workspace_keys(
         &self,
         token: &str,
         workspace: Uuid,
+        after: Uuid,
+        limit: usize,
     ) -> StorageResult<Value> {
+        if !(1..=100).contains(&limit) {
+            return Err(StorageError::InvalidArgument("invalid member key page"));
+        }
         let mut tx = self.begin_deployment_inspection(token, workspace).await?;
-        let row: Option<(Uuid, i64)> = sqlite_db::query_as(
-            "SELECT id,created_at FROM oc_api_keys
-             WHERE tenant_id=? AND workspace_id=? AND NOT revoked",
+        let mut rows: Vec<(Uuid, Uuid, i64)> = sqlite_db::query_as(
+            "SELECT logical_key_id,id,created_at FROM oc_api_keys
+             WHERE tenant_id=? AND workspace_id=? AND logical_key_id>? AND NOT revoked
+             ORDER BY logical_key_id LIMIT ?",
         )
         .bind(tx.scope.tenant_id)
         .bind(tx.scope.workspace_id)
-        .fetch_optional(&mut *tx.tx)
+        .bind(after)
+        .bind((limit + 1) as i64)
+        .fetch_all(&mut *tx.tx)
         .await
         .map_err(sqlite_err)?;
         tx.commit().await?;
-        let key = row
-            .map(|(key_id, created_at_ms)| json!({"key_id":key_id,"created_at_ms":created_at_ms}));
-        Ok(json!({"key":key}))
+        let more = rows.len() > limit;
+        rows.truncate(limit);
+        let next_after = more.then(|| rows[limit - 1].0);
+        let items: Vec<_> = rows
+            .into_iter()
+            .map(|(member_id, key_id, created_at_ms)| {
+                json!({"member_id":member_id,"key_id":key_id,"created_at_ms":created_at_ms})
+            })
+            .collect();
+        Ok(json!({"items":items,"next_after":next_after}))
     }
 
     #[cfg(feature = "host")]
-    pub(crate) async fn rotate_deployment_workspace_key(
+    pub(crate) async fn issue_deployment_workspace_key(
         &self,
         token: &str,
         workspace: Uuid,
     ) -> StorageResult<IssuedKey> {
         let mut tx = self.deployment_workspace_tx(token, workspace, true).await?;
-        let key = super::workspace_key::rotate_single_workspace_key(&mut tx.tx, tx.scope).await?;
-        tx.audit("deployment.workspace.key.rotate", key.key_id, json!({}))
+        let key = super::workspace_key::issue_member_key(&mut tx.tx, tx.scope).await?;
+        tx.audit("deployment.workspace.key.issue", key.key_id, json!({}))
             .await?;
         tx.commit().await?;
         Ok(key)
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) async fn revoke_deployment_workspace_key(
+        &self,
+        token: &str,
+        workspace: Uuid,
+        member: Uuid,
+    ) -> StorageResult<Value> {
+        let mut tx = self.deployment_workspace_tx(token, workspace, true).await?;
+        let result = sqlite_db::query(
+            "UPDATE oc_api_keys SET revoked=1
+             WHERE tenant_id=? AND workspace_id=? AND logical_key_id=? AND NOT revoked",
+        )
+        .bind(tx.scope.tenant_id)
+        .bind(tx.scope.workspace_id)
+        .bind(member)
+        .execute(&mut *tx.tx)
+        .await
+        .map_err(sqlite_err)?;
+        let revoked = result.rows_affected() != 0;
+        if revoked {
+            tx.audit("deployment.workspace.key.revoke", member, json!({}))
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(json!({"member_id":member,"revoked":revoked}))
     }
 }
 
 #[cfg(feature = "host")]
 impl SqliteTx {
+    pub(crate) async fn inspection_content(
+        &mut self,
+        kind: &str,
+        after: Uuid,
+        limit: usize,
+    ) -> StorageResult<Value> {
+        if !(1..=100).contains(&limit) {
+            return Err(StorageError::InvalidArgument("invalid content page"));
+        }
+        let sql = match kind {
+            "sources" => {
+                "SELECT id,kind FROM oc_events WHERE tenant_id=? AND workspace_id=? AND id>? AND state='active' AND kind<>'session_turn' ORDER BY id LIMIT ?"
+            }
+            "files" => {
+                "SELECT id,name FROM oc_files WHERE tenant_id=? AND workspace_id=? AND id>? AND NOT deleted ORDER BY id LIMIT ?"
+            }
+            "skills" => {
+                "SELECT id,'Skill' FROM oc_skill_candidates WHERE tenant_id=? AND workspace_id=? AND id>? ORDER BY id LIMIT ?"
+            }
+            _ => return Err(StorageError::InvalidArgument("invalid content kind")),
+        };
+        let mut rows: Vec<(Uuid, String)> = sqlite_db::query_as(sql)
+            .bind(self.scope.tenant_id)
+            .bind(self.scope.workspace_id)
+            .bind(after)
+            .bind((limit + 1) as i64)
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(sqlite_err)?;
+        let more = rows.len() > limit;
+        rows.truncate(limit);
+        let next_after = more.then(|| rows[limit - 1].0);
+        let items: Vec<_> = rows
+            .into_iter()
+            .map(|(id, label)| json!({"id":id,"label":label}))
+            .collect();
+        Ok(json!({"items":items,"next_after":next_after}))
+    }
+
     pub(crate) async fn inspection_sessions(
         &mut self,
         after: Uuid,

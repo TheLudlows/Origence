@@ -149,7 +149,7 @@ test("upstream timeouts are bounded", async (t) => {
   assert.equal((await fetch(ui + "/api/health/ready")).status, 504);
 });
 
-test("only administrator sessions can list or rotate the selected workspace key", async (t) => {
+test("only administrator sessions can list, issue or revoke member keys", async (t) => {
   const adminWorkspace = "11111111-1111-4111-8111-111111111111";
   const readerWorkspace = "22222222-2222-4222-8222-222222222222";
   const adminId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -191,7 +191,7 @@ test("only administrator sessions can list or rotate the selected workspace key"
   const workspacePath = `/admin/deployment/workspaces/${readerWorkspace}`;
   const keys = ui + "/api" + workspacePath + "/keys";
   assert.equal((await fetch(keys, { headers })).status, 403);
-  assert.equal((await fetch(keys + "/rotate", { method: "POST", headers: { ...headers, Origin: ui } })).status, 403);
+  assert.equal((await fetch(keys, { method: "POST", headers: { ...headers, Origin: ui } })).status, 403);
   const operator = await signIn({ username: "operator", password });
   const threadTurns = `/sessions/${adminId}/threads/${readerWorkspace}/turns?after=1`;
   const workspaceHeaders = { Cookie: headers.Cookie, "X-Origence-Session": session.binding,
@@ -206,10 +206,12 @@ test("only administrator sessions can list or rotate the selected workspace key"
   const list = await fetch(keys + "?limit=1", { headers: operator.headers });
   assert.equal(list.status, 200);
   assert.equal(list.headers.get("Cache-Control"), "no-store");
-  assert.equal((await fetch(keys + "/rotate", { method: "POST", headers: operator.headers })).status, 403);
-  assert.equal((await fetch(keys + "/rotate", { method: "POST", headers: { ...operator.headers, Origin: ui } })).status, 200);
+  assert.equal((await fetch(keys, { method: "POST", headers: operator.headers })).status, 403);
+  assert.equal((await fetch(keys, { method: "POST", headers: { ...operator.headers, Origin: ui } })).status, 200);
+  const writeHeaders = { ...operator.headers, Origin: ui };
+  assert.equal((await fetch(keys + "/" + adminId, { method: "DELETE", headers: writeHeaders })).status, 200);
   for (const [method, path] of [
-    ["POST", workspacePath + "/keys"], ["DELETE", workspacePath + "/keys/" + adminId],
+    ["POST", workspacePath + "/keys/rotate"],
     ["GET", workspacePath + "/workspace-key-grants"], ["GET", "/v1/workspaces/owned"],
   ]) {
     assert.equal((await fetch(ui + "/api" + path, { method, headers: { ...operator.headers, Origin: ui } })).status, 404);
@@ -221,7 +223,8 @@ test("only administrator sessions can list or rotate the selected workspace key"
     [workspacePath + "/session-threads", "GET", "Bearer deployment-secret", undefined, undefined],
     [workspacePath + threadTurns, "GET", "Bearer deployment-secret", undefined, undefined],
     [workspacePath + "/keys?limit=1", "GET", "Bearer deployment-secret", undefined, undefined],
-    [workspacePath + "/keys/rotate", "POST", "Bearer deployment-secret", undefined, undefined],
+    [workspacePath + "/keys", "POST", "Bearer deployment-secret", undefined, undefined],
+    [workspacePath + "/keys/" + adminId, "DELETE", "Bearer deployment-secret", undefined, undefined],
   ]);
 });
 

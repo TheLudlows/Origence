@@ -14,8 +14,8 @@
 
 `GET /v1/session` 返回 `{tenant_id,workspace_id,key_id,session_id}`，均从认证推导，首次可创建会话绑定。
 轮次、反馈和 Improve 接口使用当前工作区和逻辑 Key 的归档。发布后的 Learning 正文和条件可被同一工作区召回，归档、
-Improve 和支持记录的私有指针仅返回给所属逻辑 Key。管理员通过
-`POST /admin/deployment/workspaces/{id}/keys/rotate` 轮换凭据。新凭据延续原逻辑 Key 和工作区归属，同时撤销旧凭据。客户端通过
+Improve 和支持记录的私有指针仅返回给所属逻辑 Key。成员通过
+`POST /v1/key/rotate` 轮换自己的凭据。新凭据延续原逻辑 Key 和工作区归属，同时撤销旧凭据。客户端通过
 [`context_session` / `context_turn_archive` / `context_turn_get`](CLIENTS.md) 使用同一边界。
 
 | Skill 接口 | 输入与结果 |
@@ -96,9 +96,7 @@ chunk IDs 筛选，返回前再复核权威状态。向量候选核对额外包�
 
 ## 角色
 
-每个工作区使用一把有效 Key。认证响应的 `role` 为 `workspace`，用于标识这一凭据类型。Key 能在所属工作区读取和管理业务内容，包括删除记忆。原始会话可读取和追加归档。服务保留归档原文。通过内容来源接口撤回归档原文会被拒绝。
-
-管理员可创建工作区、轮换 Key，以及在明确选定的工作区内管理业务内容。发布任务提交时重新核验权限与来源。
+每个工作区可以签发多个成员 Key。每个逻辑成员仅有一把有效凭据。认证的 `role` 为 `workspace`。Key 可读本空间已发布内容，可创建内容及更正自己创建的知识和记忆。私有归档、反馈和未确认候选按逻辑成员隔离。唯一部署管理员可选择本部署的任一工作区查看全部内容。通过来源接口撤回原始会话仍会被拒绝。
 
 ## 接口
 
@@ -119,13 +117,14 @@ chunk IDs 筛选，返回前再复核权威状态。向量候选核对额外包�
 | `/admin/deployment/workspaces/{id}/skill-reviews` | 提交给管理员的 Skill 审核列表，按 ID 分页 |
 | `/admin/deployment/workspaces/{id}/skill-reviews/{review}` | 选定审阅包、决定和发布状态 |
 | `/admin/deployment/workspaces/{id}/assets?kind=memory\|knowledge` 和 `/admin/deployment/workspaces/{id}/assets/{asset}?version=N` | 已发布内容目录与指定版本正文 |
-| `/admin/deployment/workspaces/{id}/keys` | 当前工作区 Key 的 `key_id` 与 `created_at_ms`，放在 `key` 字段 |
+| `/admin/deployment/workspaces/{id}/keys` | 生效的成员 Key，分页返回 `items` 和 `next_after`。条目包含稳定的 `member_id`、当前 `key_id` 和签发时间 |
+| `/admin/deployment/workspaces/{id}/content/{kind}` | 按 `sources`、`files` 或 `skills` 分页浏览内容来源、附件和 Skill 草稿 |
+| `/admin/deployment/workspaces/{id}/files/{file}`、`/admin/deployment/workspaces/{id}/skill-candidates/{id}` | 下载附件，或查看 Skill 草稿。Skill 草稿可提供 `revision` |
+| `/admin/deployment/workspaces/{id}/jobs/{job}` | 管理员可查看所选工作区内的任务和私有候选结果 |
 
-管理员读取由 Retain 确认的会话记忆时，`source_turn` 含原始归档的 `session_id`、`turn_id`、`sequence` 和 `source_event_id`。用 `after=sequence-1&limit=1` 回读原轮次并核对这四项。记忆详情顶层的 `source_event_id` 是可撤回的发布来源。私有提取作业仅归档所有者可查看。
+管理员读取归档时可查看问答、反馈和 `memory_extraction`。经 Retain 确认的记忆在管理端返回精确的 `source_turn`，普通成员仍只持有获准的发布引用。
 
-部署管理员用 `PUT /admin/deployment/workspaces/{id}` 提交 `{name}` 创建平级单 Key 工作空间，同一事务签发首把 Key。回执只在首次成功时返回 `key:{key_id,token}`，同 ID 同名重试返回 `created:false`。响应禁止缓存，未收到首次 Key 时可用 `POST /admin/deployment/workspaces/{id}/keys/rotate` 补发并撤销旧 Key，保留逻辑身份与会话。
-
-管理员控制台在选定工作区后提供单 Key 轮换。
+部署管理员用 `PUT /admin/deployment/workspaces/{id}` 提交 `{name}` 创建工作区，首次同时签发 `key:{key_id,token}`。同 ID 同名重试返回 `created:false`。用 `POST /admin/deployment/workspaces/{id}/keys` 签发独立成员 Key。用 `DELETE /admin/deployment/workspaces/{id}/keys/{member}` 按稳定成员 ID 撤销当前凭据，其他成员不受影响。重复撤销返回 `revoked:false`。成员通过 `POST /v1/key/rotate` 轮换自己的有效 Key，保留稳定身份与归档。密钥明文只随签发或轮换响应返回。
 
 以下路径相对于 `/admin/deployment/workspaces/{id}`。目标工作区由路径中的 `{id}` 决定。内容和任务写入使用 `Idempotency-Key`，Skill 使用审核 ID 和包摘要重试。审计记录管理员凭据对应的内部标识，该标识在管理员凭据轮换时更新。
 
@@ -150,15 +149,15 @@ chunk IDs 筛选，返回前再复核权威状态。向量候选核对额外包�
 | 方法与路径 | 作用 |
 | --- | --- |
 | `POST /v1/global-knowledge` | 提交本空间的 `asset_id` 和整数 `version`，返回 `publication_id` 和状态 |
-| `GET /v1/global-knowledge` | 已批准目录，支持 `after` 和 `limit` |
-| `GET /v1/global-knowledge/{publication_id}` | 读取生效的固定版本正文 |
+| `GET /v1/global-knowledge` | 本工作空间的已批准目录，支持 `after` 和 `limit` |
+| `GET /v1/global-knowledge/{publication_id}` | 读取本工作空间生效的固定版本正文 |
 | `GET /admin/deployment/global-knowledge` | 审核目录，`state` 默认为 `pending`，也可查询 `approved`、`rejected`、`withdrawn` |
 | `GET /admin/deployment/global-knowledge/{publication_id}` | 查看待审正文、来源工作空间和固定版本 |
 | `POST /admin/deployment/global-knowledge/{publication_id}/review` | 通过 `decision` 执行 `approve`、`reject` 或 `withdraw` |
 
 批准前核对原版本仍有效。批准后的共享副本有独立发布 ID，正文存放在独立的 AnySeek 集合。原知识更新或删除后，批准的固定版本仍可通过发布 ID 读取。下架后停止共享读取。原始附件、会话及私有来源 ID 仍由原工作空间授权。
 
-控制台侧栏的「知识管理」、`search`、`resolve` 和 `context` 的知识检索均使用当前工作空间。通过上表的显式共享发布接口或 MCP `context_get` 的 `scope: "global"` 与发布 ID 可读取已批准的固定版本。
+控制台侧栏的「知识管理」、`search`、`resolve` 和 `context` 的知识检索均使用当前工作空间。通过上表的显式共享发布接口或 MCP `context_get` 的 `scope: "global"` 与发布 ID 仅可读取本工作空间已批准的固定版本。
 
 ### 管理界面只读目录
 
@@ -241,7 +240,7 @@ Node.js UI 只通过这些及下表既有 HTTP 接口访问服务；不直接打
 
 ## 任务与读取可见性
 
-单 Key 工作区轮换凭据后，已受理的任务使用该工作区当前有效的 Key 执行或重试，保留任务原提交者。处理中遇到轮换导致的授权失败时，Worker 按任务重试规则重新领取。
+成员轮换凭据后，已受理的任务使用原逻辑成员当前有效的 Key 执行或重试，保留任务原提交者。撤销该成员后，待发布任务无法从其他成员取得授权。处理中遇到轮换导致的授权失败时，Worker 按任务重试规则重新领取。
 
 `pending → processing → completed/failed/superseded`；短暂存储故障为 `processing → retry_wait → processing`；取消为 `cancelled`。只有 completed + outcome=published 表示该次版本及索引已原子提交；语义提取的 result.memories 列出每条事实的 `asset_id` 和 `version`。之后仍可能被更新、删除或来源撤回。
 
@@ -327,7 +326,7 @@ memories/identified 和 captures/identified 可选 expected_version（非负整�
 - MessageBatch 的 batch_id/session_id 为 1–4096 UTF-8 字节、无 NUL；每批 1–256 条消息，正文合计不超过 1,000,000 UTF-8 字节，正文遵守通用文本校验。role 是 1–64 UTF-8 字节、非空白且无控制字符的原样标签，例如 system/tool；它不代表权限。timestamp 是可选有符号 i64 Unix 毫秒，缺省/null 不补当前时间，不据此重排消息。
 - `AcceptedMessageSpec::raw_only(profile)` 固定 `message-batch-ranges-v1`、parser_version=1、chunking_version=1、raw_only=true 及 embedding profile；接受事务把完整规格写入原 job payload。完整批次和规格参与请求 hash，重复键的内容/session/顺序/角色/时间/parser/profile/mode 变化返回冲突，不另建任务。恢复和显式 retry 使用原规格；运行模型 profile 不匹配时拒绝处理。
 - `IngestReceipt` 保存原 asset/source/job/目标版本和规格，不保存永久 success。`message_batch_status` / `wait_message_batch` 重新授权并观察这一批次，区分 Pending、Retrievable、Failed、CancelledOrSuperseded、Invisible。只有确切目标版本、有效来源、全部目标 profile 的原分块索引和账本 generation 一致，才是 Retrievable。
-- 同一 workspace 的合法新 key 可命中同一回执，`job.created_by` 保留原提交者。单 Key 轮换后的执行授权见[任务与读取可见性](#任务与读取可见性)。Worker、重试、最终发布及 I/O 后读取都重新验证实时权限。cleanup 是特权回收任务，当前 admin 可在原提交者撤销后显式重试清理。
+- 消息批次按工作空间访问同一回执，`job.created_by` 保留原提交者。成员 Key 轮换后的执行授权见[任务与读取可见性](#任务与读取可见性)。Worker、重试、最终发布及 I/O 后读取都重新验证实时权限。cleanup 是特权回收任务，当前 admin 可在原提交者撤销后显式重试清理。
 - 原文来源 JSON 保留完整 batch/session/role/timestamp 和输入顺序；分块定位包含 source_event_id、external_batch_id、message_index、source_path、消息内 UTF-8 byte_start/end 及 parser 规格。同 session 的多批次不会仅由局部 message_index 区分。原始批次不伪造 SessionTurn/Feedback。
 
 ## 显式记忆语义

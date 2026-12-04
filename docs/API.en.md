@@ -12,7 +12,7 @@ Existing command-style mutations need a 1–200 ASCII character `Idempotency-Key
 
 ## Private sessions and Skills
 
-`GET /v1/session` returns `{tenant_id,workspace_id,key_id,session_id}` and resolves a private session for the workspace and logical Key. The turn, feedback, and Improve endpoints use the archive of the current logical Key. Published Learning text and conditions are available for retrieval in the same workspace. Private archive, Improve, and support record pointers are returned only to their logical Key. The administrator rotates the credential through `POST /admin/deployment/workspaces/{id}/keys/rotate`. The replacement retains the original logical Key and workspace and revokes the old credential. Clients use the same private boundary through [`context_session` / `context_turn_archive` / `context_turn_get`](CLIENTS.en.md).
+`GET /v1/session` returns `{tenant_id,workspace_id,key_id,session_id}` and resolves a private session for the workspace and logical Key. The turn, feedback, and Improve endpoints use the archive of the current logical Key. Published Learning text and conditions are available for retrieval in the same workspace. Private archive, Improve, and support record pointers are returned only to their logical Key. The member rotates their own active credential using `POST /v1/key/rotate`. The replacement retains the original logical Key and workspace and revokes the old credential. Clients use the same private boundary through [`context_session` / `context_turn_archive` / `context_turn_get`](CLIENTS.en.md).
 
 | Skill endpoint | Input and result |
 | --- | --- |
@@ -64,9 +64,7 @@ The old standalone graph storage API and graph traversal were removed. `StorageE
 
 ## Roles
 
-Each workspace has one active Key. Authentication returns `role: "workspace"` for this credential. The Key permits content operations in that workspace, including memory deletion. Original turns support append and read. The source endpoint rejects attempts to withdraw an original archived turn.
-
-The administrator creates workspaces, rotates Keys, and can manage content in an explicitly selected workspace. Publication rechecks permissions and sources before commit.
+A workspace can issue multiple member Keys. Each logical member has one active credential. Authentication returns `role: "workspace"`. Members read published content in their workspace and maintain content they created. Private archives, feedback and unconfirmed candidates are scoped to the member. The sole deployment administrator can select and inspect any workspace in the deployment. The source endpoint rejects withdrawal of original archived turns.
 
 ## Endpoints
 
@@ -87,13 +85,14 @@ A content item here is a versioned memory or knowledge entry identified by `asse
 | `/admin/deployment/workspaces/{id}/skill-reviews` | Skill reviews submitted to the administrator, paginated by ID |
 | `/admin/deployment/workspaces/{id}/skill-reviews/{review}` | Selected review packet, decision, and publication state |
 | `/admin/deployment/workspaces/{id}/assets?kind=memory\|knowledge` and `/admin/deployment/workspaces/{id}/assets/{asset}?version=N` | Published content directory and versioned body |
-| `/admin/deployment/workspaces/{id}/keys` | Active workspace key metadata in `key`, with `key_id` and `created_at_ms`. |
+| `/admin/deployment/workspaces/{id}/keys` | Paginated active credentials in `items` with `next_after`, stable `member_id`, current `key_id` and issuance time |
+| `/admin/deployment/workspaces/{id}/content/{kind}` | Paginated inspection of `sources`, `files` or `skills` |
+| `/admin/deployment/workspaces/{id}/files/{file}`, `/admin/deployment/workspaces/{id}/skill-candidates/{id}` | Download an attachment or inspect a Skill draft, optionally at a specified `revision` |
+| `/admin/deployment/workspaces/{id}/jobs/{job}` | Inspect a job, including private candidate results |
 
-For a memory retained from an archive candidate, administrator details include `source_turn` with the original `session_id`, `turn_id`, `sequence`, and `source_event_id`. Read the original turn with `after=sequence-1&limit=1` and verify those fields. The top-level `source_event_id` is the independently revocable publication source. The archive owner can read the private extraction job.
+Administrative archive reads include full turns, feedback and `memory_extraction`. The administrator can verify a Retain publication's exact `source_turn` without exposing private material through ordinary workspace references.
 
-Use `PUT /admin/deployment/workspaces/{id}` with `{name}` to create a peer single-key workspace and issue its key in the same transaction. Only initial creation returns `key:{key_id,token}`. A retry with the same ID and name returns `created:false`. If the first credential is lost, `POST /admin/deployment/workspaces/{id}/keys/rotate` issues a replacement, revokes the previous key, and preserves logical identity and sessions.
-
-The administrator console rotates the single key of the selected workspace.
+Use `PUT /admin/deployment/workspaces/{id}` with `{name}` to create a workspace and issue its first Key. Only initial creation returns `key:{key_id,token}`. A retry with the same ID and name returns `created:false`. Issue an independent member credential with `POST /admin/deployment/workspaces/{id}/keys`. Revoke it by stable member ID with `DELETE /admin/deployment/workspaces/{id}/keys/{member}`. Repeated revocation returns `revoked:false`. Members rotate their active Key using `POST /v1/key/rotate`, preserving the stable identity and its archives. The plaintext is returned only on issuance or rotation.
 
 The following paths are relative to `/admin/deployment/workspaces/{id}`. The `{id}` in the path selects the workspace. Content and job writes use `Idempotency-Key`. Skill retries use the review ID and packet digest. Audit entries record the administrator credential's internal identity, which changes on administrator credential rotation.
 
@@ -118,7 +117,7 @@ Each knowledge library belongs to its workspace. A caller with a workspace Key c
 | Method and path | Behavior |
 | --- | --- |
 | `POST /v1/global-knowledge` | Submit a local `asset_id` and integer `version`. Returns `publication_id` and state |
-| `GET /v1/global-knowledge` | Approved catalog with `after` and `limit` |
+| `GET /v1/global-knowledge` | Approved catalog in the current workspace with `after` and `limit` |
 | `GET /v1/global-knowledge/{publication_id}` | Read the active version's body |
 | `GET /admin/deployment/global-knowledge` | Review catalog. The default `state` is `pending`. Also accepts `approved`, `rejected`, and `withdrawn` |
 | `GET /admin/deployment/global-knowledge/{publication_id}` | Inspect submitted text, source workspace, and exact version |
@@ -126,7 +125,7 @@ Each knowledge library belongs to its workspace. A caller with a workspace Key c
 
 Approval revalidates the original version. The approved copy has its own publication ID and lives in a dedicated AnySeek collection. It remains readable by publication ID after the workspace original changes or is deleted. Withdrawal blocks shared reads. Private files, turns, and source IDs retain their workspace authorization.
 
-The console knowledge library, Search, Resolve, and the knowledge route of Context Bundle use the current workspace. Read an approved shared copy through its explicit release endpoint above or call MCP `context_get` with `scope: "global"` and the publication ID.
+The console knowledge library, Search, Resolve, and the knowledge route of Context Bundle use the current workspace. Read an approved copy belonging to the current workspace through its explicit release endpoint above or call MCP `context_get` with `scope: "global"` and the publication ID.
 
 ### Read-only management catalogs
 
@@ -194,7 +193,7 @@ Admission records the current content item version, which the Worker rechecks be
 
 ## Jobs and read visibility
 
-After single-workspace key rotation, accepted jobs use the current valid credential in that workspace for execution and retries. The job retains its original submitter. If rotation invalidates the credential during processing, the worker reclaims the job under the normal retry policy.
+After member key rotation, accepted jobs use the current credential of their original logical member and retain the original submitter. Revoking that member prevents pending publication from proceeding under another member. If rotation invalidates the credential during processing, the worker reclaims the job under the normal retry policy.
 
 `pending → processing → completed/failed/superseded`. Transient storage failure follows `processing → retry_wait → processing`. Cancellation is `cancelled`. Only completed + outcome=published indicates atomic commit of that version and index. capture result.memories lists each extracted fact's content item and version. Later updates, deletions, or source withdrawals can still occur.
 
@@ -280,7 +279,7 @@ The following capabilities are available through the public Rust Service API.
 - MessageBatch batch_id/session_id are 1–4096 UTF-8 bytes without NUL. Each batch has 1–256 messages and a total body limit of 1,000,000 UTF-8 bytes under general text validation. role is a verbatim 1–64 UTF-8 byte label, not blank and containing no controls, for example system/tool, and grants no privilege. timestamp is optional signed i64 Unix milliseconds. Omitted/null values do not use current time, and timestamps do not reorder messages.
 - `AcceptedMessageSpec::raw_only(profile)` pins `message-batch-ranges-v1`, parser_version=1, chunking_version=1, raw_only=true, and embedding profile. Admission writes the full specification into the original job payload. The full batch and spec enter the request hash. Reusing a key with changed content/session/order/role/time/parser/profile/mode conflicts without a new job. Recovery and explicit retry retain the original specification. Processing refuses model profile mismatch.
 - `IngestReceipt` holds original `asset_id` / `source_event_id` / `job_id`, target version, and specification, not a permanent success. `message_batch_status` / `wait_message_batch` reauthorize and observe that batch, distinguishing Pending, Retrievable, Failed, CancelledOrSuperseded, and Invisible. Retrievable requires the exact target version, a valid source, original chunks indexed for all target profiles, and matching ledger generation.
-- A valid new key in the same workspace can find the same receipt. `job.created_by` records the original submitter. See [jobs and read visibility](#jobs-and-read-visibility) for single-key rotation. Worker, retry, final publication, and post-I/O reads revalidate live permissions. Cleanup is privileged reclamation. A current admin may explicitly retry cleanup after the creator is revoked.
+- Message-batch receipts are scoped to the workspace. `job.created_by` records the original submitter. See [jobs and read visibility](#jobs-and-read-visibility) for member credential rotation. Worker, retry, final publication, and post-I/O reads revalidate live permissions. Cleanup is privileged reclamation. A current admin may explicitly retry cleanup after the creator is revoked.
 - Original source JSON keeps complete batch/session/role/timestamp and input order. Chunk locators include source_event_id, external_batch_id, message_index, source_path, UTF-8 byte_start/end within the message, and parser spec. Batches in the same session are not differentiated solely by local message_index. Raw batches do not fabricate SessionTurn or Feedback.
 
 ## Explicit memory semantics

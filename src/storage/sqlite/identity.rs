@@ -150,7 +150,7 @@ impl SqliteTx {
         let encoded = serde_json::to_string(identity)
             .map_err(|_| StorageError::Unavailable("memory identity encoding failed".into()))?;
         sqlite_db::query(
-            "INSERT INTO oc_assets(tenant_id,workspace_id,id,kind,title,fact_key,created_at,identity_key,identity_json) VALUES (?,?,?,'memory',?,?,?,?,?)",
+            "INSERT INTO oc_assets(tenant_id,workspace_id,id,kind,title,fact_key,created_at,identity_key,identity_json,created_by) VALUES (?,?,?,'memory',?,?,?,?,?,?)",
         )
         .bind(self.scope.tenant_id)
         .bind(self.scope.workspace_id)
@@ -160,6 +160,7 @@ impl SqliteTx {
         .bind(now_ms())
         .bind(&key)
         .bind(encoded)
+        .bind(self.principal_id)
         .execute(&mut *self.tx)
         .await
         .map_err(sqlite_err)?;

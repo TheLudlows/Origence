@@ -32,7 +32,7 @@ CREATE TABLE oc_api_keys (
 );
 
 CREATE INDEX oc_api_keys_logical ON oc_api_keys(tenant_id, logical_key_id);
-CREATE UNIQUE INDEX oc_one_active_workspace_key ON oc_api_keys(tenant_id, workspace_id)
+CREATE UNIQUE INDEX oc_one_active_member_key ON oc_api_keys(tenant_id, workspace_id, logical_key_id)
 WHERE NOT revoked;
 
 CREATE TABLE oc_deployment_admin (
@@ -65,7 +65,7 @@ CREATE TABLE oc_assets (
     kind TEXT NOT NULL CHECK (kind IN ('memory','knowledge')),
     title TEXT NOT NULL, fact_key TEXT, current_version INTEGER,
     deleted INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
-    identity_key TEXT, identity_json TEXT,
+    identity_key TEXT, identity_json TEXT, created_by BLOB,
     CHECK ((identity_key IS NULL AND identity_json IS NULL) OR
            (identity_key IS NOT NULL AND identity_json IS NOT NULL AND kind = 'memory')),
     PRIMARY KEY (tenant_id, workspace_id, id),
@@ -101,6 +101,7 @@ CREATE TABLE oc_global_knowledge (
         REFERENCES oc_versions(tenant_id, workspace_id, asset_id, version)
 );
 CREATE INDEX oc_global_knowledge_state ON oc_global_knowledge(state,id);
+CREATE INDEX oc_global_knowledge_workspace_state ON oc_global_knowledge(tenant_id,workspace_id,state,id);
 
 CREATE TABLE oc_jobs (
     tenant_id BLOB NOT NULL, workspace_id BLOB NOT NULL, id BLOB NOT NULL,

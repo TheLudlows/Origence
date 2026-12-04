@@ -92,7 +92,7 @@ impl SqliteTx {
             .execute(&mut *self.tx).await.map_err(sqlite_err)?;
         Ok(next)
     }
-    /// Candidate content and private notes are owner-only, including for admins.
+    /// The member interface exposes only the member's own candidate.
     pub async fn skill_candidate(&mut self, id: Uuid) -> StorageResult<Value> {
         self.check_permission(Permission::Write).await?;
         let owner = self.private_key_id().await?;
@@ -103,6 +103,18 @@ impl SqliteTx {
         let input = self.skill_revision(id, revision).await?;
         self.check_skill_sources(&input.sources).await?;
         Ok(json!({"candidate_id":id,"revision":revision,"input":input}))
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) async fn inspect_skill_candidate(
+        &mut self,
+        id: Uuid,
+        revision: Option<u32>,
+    ) -> StorageResult<Value> {
+        let (_, current) = self.skill_head(id).await?;
+        let revision = revision.unwrap_or(current);
+        let input = self.skill_revision(id, revision).await?;
+        Ok(json!({"candidate_id":id,"revision":revision,"current_revision":current,"input":input}))
     }
     /// Owner explicitly discloses only the package and selected basis.
     pub async fn submit_skill_review(

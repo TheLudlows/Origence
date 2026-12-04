@@ -4,6 +4,14 @@
 
 The latest local verification was 2026-12-04. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
 
+## 2026-12-04 · Workspace member Keys and deployment administration (#225)
+
+Baseline `ead454bcdffbd29b25eebd0eb1a3881cadc51598`. Two independent members coexist in one workspace. Rotation retains the member archive and idempotency identity. Revoking one member leaves other members active. They share published knowledge and explicitly retained memory, with private archives, feedback, candidates and unpublished attachments separated. The deployment administrator can inspect archives, feedback, extraction candidates, attachments and Skill drafts. Ordinary Keys cannot fetch an approved release from a different workspace by ID. A deterministic model pause verifies that a revocation blocks in-flight delivery and publication.
+
+`cargo test --locked --offline --lib --test local -- --test-threads=4` passed 211 unit and 197 integration tests. Formatting and strict all-target Clippy passed for default and SQLite-only features. `npm --prefix ui test` passed 29 tests. The real-host Chromium script `ui/scripts/check-key-management-browser.cjs` passed, including issuance, selective revocation, member self-rotation and administrative Skill draft inspection. The synthetic console browser suite passed all five flows.
+
+`tools/mcp_smoke.py` and `tools/private_archive_smoke.py` passed against real embedded and standalone HTTP AnySeek. Paired same-version restore preserved old credential invalidation and separate archives for members in the same workspace. `tools/anyseek_smoke.py --embedded` passed. Data, models and client inputs were synthetic. Production migration, a live client pilot and local Windows verification were outside this run.
+
 ## 2026-12-04 · Workspace knowledge libraries and default retrieval (#216 P2)
 
 Baseline `535a7a9a47adbc263c00d157fceb34eec1226257`. Separate keys for two workspaces in one tenant kept Search, Resolve and Context Bundle scoped after a shared release was approved. Catalog and explicit read checks still gate on publication state. A concurrent withdrawal fences an in-flight explicit read. An invalid shared body fails its explicit read and leaves workspace retrieval available.

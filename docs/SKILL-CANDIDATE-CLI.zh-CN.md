@@ -52,7 +52,7 @@ origence-skill save CANDIDATE_UUID --expected-revision 1 --input selection.json
 
 ## 审阅、批准和显式发布
 
-在单 Key 工作区，将精确的已保存修订和发布目标提交给管理员审核。
+将精确的已保存修订和发布目标提交给部署管理员审核。
 
 ```sh
 origence-skill submit CANDIDATE_UUID REVIEW_UUID --revision 2 \

@@ -1,6 +1,6 @@
 // Real Chromium and Origence, with disposable loopback workspaces and tokens.
 const assert = require("node:assert/strict");
-const { randomBytes } = require("node:crypto");
+const { randomBytes, randomUUID } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
 const { mkdtemp, rm } = require("node:fs/promises");
@@ -49,7 +49,9 @@ async function run(binary) {
     });
     const call = (path, token, body) => fetch(`${upstream}${path}`, {
       method: body ? "POST" : "GET",
-      headers: { Authorization: `Bearer ${token}`, ...(body && { "Content-Type": "application/json" }) },
+      headers: { Authorization: `Bearer ${token}`, ...(body && {
+        "Content-Type": "application/json", "Idempotency-Key": randomUUID(),
+      }) },
       body: body && JSON.stringify(body),
     });
     const passwordHash = await hashConsolePassword(password);
@@ -71,7 +73,7 @@ async function run(binary) {
     assert.equal(await nav.getByRole("button", { name: "API Key" }).count(), 0);
     const denied = await page.evaluate(async (workspace) => {
       const { session } = await (await fetch("/api/console/session")).json();
-      const response = await fetch(`/api/admin/deployment/workspaces/${workspace}/keys/rotate`, {
+      const response = await fetch(`/api/admin/deployment/workspaces/${workspace}/keys`, {
         method: "POST", headers: { "X-Origence-Session": session.binding },
       });
       return response.status;
@@ -123,10 +125,14 @@ async function run(binary) {
     await page.getByText("已发布", { exact: true }).waitFor();
     assert.equal((await call(packagePath, a.token)).status, 200);
     assert.equal((await call(packagePath, b.token)).status, 404);
+    await page.getByRole("button", { name: "来源、附件和草稿", exact: true }).click();
+    await page.getByRole("button", { name: "Skill 草稿", exact: true }).click();
+    await page.getByRole("button", { name: /^Skill · / }).click();
+    await page.getByText(/Browser fixture private notes/).waitFor();
     await page.getByRole("button", { name: "新建工作区", exact: true }).click();
     await page.getByLabel("工作区名称", { exact: true }).fill("独立试点");
     await page.getByRole("button", { name: "创建工作区", exact: true }).click();
-    const workspaceSecret = page.getByLabel("新工作区 Key", { exact: true });
+    const workspaceSecret = page.getByLabel("新成员 Key", { exact: true });
     await workspaceSecret.waitFor();
     const firstKey = await workspaceSecret.inputValue();
     secrets.push(firstKey);
@@ -134,13 +140,18 @@ async function run(binary) {
     assert.equal(firstIdentity.role, "workspace");
     await page.getByRole("button", { name: "打开工作区", exact: true }).click();
     await page.getByRole("button", { name: "API Key", exact: true }).click();
-    page.once("dialog", (dialog) => dialog.accept());
-    await page.getByRole("button", { name: "轮换工作区 Key", exact: true }).click();
+    await page.getByRole("button", { name: "签发成员 Key", exact: true }).click();
     await workspaceSecret.waitFor();
     const nextKey = await workspaceSecret.inputValue();
     secrets.push(nextKey);
     assert.equal((await (await whoami(nextKey)).json()).workspace_id, firstIdentity.workspace_id);
+    assert.equal((await whoami(firstKey)).status, 200);
+    const firstRow = page.locator("div.actions").filter({ has: page.getByText(firstIdentity.id, { exact: true }) });
+    page.once("dialog", (dialog) => dialog.accept());
+    await firstRow.getByRole("button", { name: "撤销", exact: true }).click();
+    await firstRow.waitFor({ state: "detached" });
     assert.equal((await whoami(firstKey)).status, 401);
+    assert.equal((await whoami(nextKey)).status, 200);
     assert.equal((await whoami(a.token)).status, 200);
     assert.equal((await whoami(b.token)).status, 200);
     await page.getByRole("button", { name: "知识", exact: true }).click();
@@ -181,11 +192,23 @@ async function run(binary) {
     await page.getByRole("button", { name: "撤回来源", exact: true }).click();
     await page.getByRole("heading", { name: "内容已阻断", exact: true }).waitFor();
     await page.getByRole("button", { name: "返回列表", exact: true }).click();
-    await page.getByText("暂无记录", { exact: true }).waitFor();
+    await page.getByText("暂无已发布知识", { exact: true }).waitFor();
     await page.getByRole("button", { name: "全局知识审核", exact: true }).click();
     await page.getByRole("heading", { name: "全局知识审核", exact: true }).waitFor();
+    await page.getByRole("button", { name: "退出", exact: true }).click();
+    await page.getByRole("button", { name: "用 Key 登录", exact: true }).click();
+    await page.getByLabel("访问 Key", { exact: true }).fill(nextKey);
+    await page.getByRole("button", { name: "使用 Key 登录", exact: true }).click();
+    await page.getByRole("button", { name: "工作区概览", exact: true }).click();
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "轮换我的 Key", exact: true }).click();
+    await workspaceSecret.waitFor();
+    const rotated = await workspaceSecret.inputValue();
+    secrets.push(rotated);
+    assert.equal((await whoami(nextKey)).status, 401);
+    assert.equal((await (await whoami(rotated)).json()).workspace_id, firstIdentity.workspace_id);
     assert.ok(secrets.every((value) => !stderr.includes(value)));
-    console.log("PASS Chromium and Origence: workspace creation and key rotation, scoped Skill review and publication, knowledge create/update/restore and source withdrawal, global review");
+    console.log("PASS Chromium and Origence: independent member keys, selective revocation, self-rotation, admin Skill draft inspection, review and publication, knowledge create/update/restore and source withdrawal, global review");
   } finally {
     await browser?.close();
     if (ui) { ui.closeAllConnections(); ui.close(); }

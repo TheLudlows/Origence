@@ -605,6 +605,7 @@ impl SqliteTx {
             ));
         }
         self.require_turn_visible(session, turn).await?;
+        let member = self.private_key_id().await?;
         if let FeedbackTarget::Evidence { evidence_ref_id } = &input.target {
             let found: bool = sqlite_db::query_scalar("SELECT EXISTS(SELECT 1 FROM oc_session_turn_evidence WHERE tenant_id=? AND workspace_id=? AND session_id=? AND turn_id=? AND evidence_ref_id=?)")
                 .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(session).bind(turn).bind(evidence_ref_id)
@@ -614,7 +615,7 @@ impl SqliteTx {
             }
         }
         let existing: Option<(String, Uuid, Uuid, i64)> = sqlite_db::query_as("SELECT request_hash,session_id,turn_id,feedback_sequence FROM oc_feedback WHERE tenant_id=? AND workspace_id=? AND principal_id=? AND feedback_id=?")
-            .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(self.principal_id).bind(input.feedback_id)
+            .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(member).bind(input.feedback_id)
             .fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?;
         let sequence = if let Some((hash, stored_session, stored_turn, sequence)) = existing {
             if hash != request_hash || stored_session != session || stored_turn != turn {
@@ -632,7 +633,7 @@ impl SqliteTx {
                 .bind(self.scope.tenant_id).bind(self.scope.workspace_id)
                 .fetch_one(&mut *self.tx).await.map_err(sqlite_err)?;
             sqlite_db::query("INSERT INTO oc_feedback(tenant_id,workspace_id,principal_id,feedback_id,session_id,turn_id,request_hash,feedback,created_at,feedback_sequence) VALUES(?,?,?,?,?,?,?,?,?,?)")
-                .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(self.principal_id).bind(input.feedback_id)
+                .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(member).bind(input.feedback_id)
                 .bind(session).bind(turn).bind(request_hash).bind(encode(input)?).bind(now_ms()).bind(sequence).execute(&mut *self.tx).await.map_err(sqlite_err)?;
             self.audit(
                 "session.feedback_recorded",
@@ -643,7 +644,7 @@ impl SqliteTx {
             sequence
         };
         Ok(
-            json!({"session_id":session,"turn_id":turn,"feedback_id":input.feedback_id,"principal_id":self.principal_id,"feedback_sequence":sequence,"state":"recorded"}),
+            json!({"session_id":session,"turn_id":turn,"feedback_id":input.feedback_id,"principal_id":member,"feedback_sequence":sequence,"state":"recorded"}),
         )
     }
 }

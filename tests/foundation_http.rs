@@ -235,7 +235,7 @@ pub(crate) async fn session_from_mcp(base: &str, key: &str, workspace: Option<Uu
 }
 
 #[tokio::test]
-async fn deployment_admin_provisions_and_rotates_only_single_workspace_keys() {
+async fn deployment_admin_issues_and_revokes_independent_member_keys() {
     let dir = tempfile::tempdir().unwrap();
     let service = open_service(dir.path(), Models::disabled()).await.unwrap();
     let store = service.engine.relational();
@@ -326,101 +326,146 @@ async fn deployment_admin_provisions_and_rotates_only_single_workspace_keys() {
         .json()
         .await
         .unwrap();
-    assert_eq!(list["key"]["key_id"], first["key"]["key_id"]);
+    assert_eq!(list["items"][0]["key_id"], first["key"]["key_id"]);
     assert!(!list.to_string().contains(key));
-    let rotate = format!("{destination}/keys/rotate");
+    let keys = format!("{destination}/keys");
+    for (method, target, ordinary) in [
+        (Method::POST, keys.clone(), key),
+        (Method::DELETE, format!("{keys}/{}", before.id), key),
+        (Method::POST, "/v1/key/rotate".into(), &admin),
+    ] {
+        assert_eq!(
+            call(method, &target, ordinary)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let second: Value = call(Method::POST, &keys, &admin)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let second_token = second["token"].as_str().unwrap();
+    let second_auth = service.auth(second_token).await.unwrap();
+    assert_eq!(second_auth.workspace_id, workspace);
+    assert_ne!(
+        service.private_session(&second_auth).await.unwrap()["session_id"],
+        session["session_id"]
+    );
+    let raw = b"Workspace member attachment.";
+    let uploaded = service
+        .upload(&before, "upload", "owner.txt", "text", raw)
+        .await
+        .unwrap();
+    let file: Uuid = serde_json::from_value(uploaded["file_id"].clone()).unwrap();
+    let proposed = service
+        .knowledge(
+            &before,
+            "draft",
+            serde_json::from_value(json!({"title":"Member knowledge","file_id":file})).unwrap(),
+        )
+        .await
+        .unwrap();
+    let file_path = format!("{destination}/files/{file}");
+    let source = proposed["source_event_id"].as_str().unwrap();
+    let response = call(Method::GET, &file_path, &admin).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.bytes().await.unwrap().as_ref(), raw);
     assert_eq!(
-        call(Method::POST, &rotate, key)
+        call(Method::GET, &file_path, second_token)
             .send()
             .await
             .unwrap()
             .status(),
         StatusCode::UNAUTHORIZED
     );
-    let replacement: Value = call(Method::POST, &rotate, &admin)
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert!(service.auth(key).await.is_err());
-    let after = service
-        .auth(replacement["token"].as_str().unwrap())
-        .await
-        .unwrap();
-    assert_eq!(service.private_session(&after).await.unwrap(), session);
-
-    let other = format!("{path}/{}", member.workspace_id);
-    let other_key: Value = call(Method::GET, &format!("{other}/keys"), &admin)
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(other_key["key"]["key_id"], json!(member_key.key_id));
-    for (method, target, expected) in [
-        (
-            Method::POST,
-            format!("{other}/keys"),
-            StatusCode::METHOD_NOT_ALLOWED,
-        ),
-        (
-            Method::POST,
-            format!("{destination}/keys"),
-            StatusCode::METHOD_NOT_ALLOWED,
-        ),
-        (
-            Method::POST,
-            format!("{other}/keys/{}/rotate", member_key.key_id),
-            StatusCode::NOT_FOUND,
-        ),
-        (
-            Method::DELETE,
-            format!("{other}/keys/{}", member_key.key_id),
-            StatusCode::NOT_FOUND,
-        ),
-        (
-            Method::GET,
-            format!("{other}/workspace-key-grants"),
-            StatusCode::NOT_FOUND,
-        ),
-        (
-            Method::PUT,
-            format!("{other}/workspace-key-grants/{}", member_key.key_id),
-            StatusCode::NOT_FOUND,
-        ),
-        (
-            Method::DELETE,
-            format!("{other}/workspace-key-grants/{}", member_key.key_id),
-            StatusCode::NOT_FOUND,
-        ),
-        (
-            Method::GET,
-            "/v1/workspaces/owned".into(),
-            StatusCode::NOT_FOUND,
-        ),
-    ] {
-        let status = call(method, &target, &admin)
-            .json(&json!({"workspace_id":member.workspace_id,"role":"writer"}))
+    let draft: Value = call(
+        Method::GET,
+        &format!("{destination}/events/{source}"),
+        &admin,
+    )
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(draft["file_id"], json!(file));
+    assert_eq!(
+        call(Method::GET, &format!("/v1/events/{source}"), second_token)
             .send()
             .await
             .unwrap()
-            .status();
-        assert_eq!(status, expected, "{target}");
-    }
-    assert_eq!(
-        service.auth(&member_key.token).await.unwrap().id,
-        member_key.key_id
+            .status(),
+        StatusCode::NOT_FOUND
     );
+    assert!(matches!(
+        service.file(&second_auth, file).await,
+        Err(origence::error::AppError::NotFound)
+    ));
+    while origence::worker::process_next(&service).await.unwrap() {}
+    assert_eq!(service.file(&second_auth, file).await.unwrap(), raw);
+    let replacement: Value = call(Method::POST, "/v1/key/rotate", key)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let replacement_token = replacement["token"].as_str().unwrap();
+    assert!(service.auth(key).await.is_err());
+    let after = service.auth(replacement_token).await.unwrap();
+    assert_eq!(
+        service.private_session(&after).await.unwrap()["session_id"],
+        session["session_id"]
+    );
+    assert!(service.auth(second_token).await.is_ok());
+
+    let foreign: Value = call(
+        Method::DELETE,
+        &format!("{path}/{}/keys/{}", member.workspace_id, before.id),
+        &admin,
+    )
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(foreign["revoked"], false);
+    assert!(service.auth(replacement_token).await.is_ok());
+    let revoke = format!("{keys}/{}", before.id);
+    for expected in [true, false] {
+        let result: Value = call(Method::DELETE, &revoke, &admin)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(result["revoked"], expected);
+    }
+    assert!(service.auth(replacement_token).await.is_err());
+    assert!(service.auth(second_token).await.is_ok());
+    assert!(service.auth(&member_key.token).await.is_ok());
     store.rotate_deployment_admin().await.unwrap();
     assert_eq!(
-        call(Method::POST, &rotate, &admin)
+        call(Method::POST, &keys, &admin)
             .send()
             .await
             .unwrap()

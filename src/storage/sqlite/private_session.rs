@@ -195,7 +195,10 @@ mod tests {
             Err(StorageError::Forbidden)
         ));
         tx.rollback().await.unwrap();
-        let replacement = store.rotate_workspace_key(scope).await.unwrap();
+        let replacement = store
+            .rotate_workspace_key(scope, first.key_id)
+            .await
+            .unwrap();
         assert!(store.authenticate(&first.token).await.is_err());
         assert!(matches!(
             store.begin(auth.clone()).await,

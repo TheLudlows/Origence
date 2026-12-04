@@ -1008,16 +1008,7 @@ async fn local_host_http_mcp_models_and_recovery() {
             .unwrap()
             .contains("Release approval required")
     );
-    let administrator = std::fs::read_to_string(dir.path().join("deployment-admin.key")).unwrap();
-    let workspace = scope.workspace_id;
-    let replacement = post(
-        &http,
-        &base,
-        administrator.trim_end(),
-        &format!("/admin/deployment/workspaces/{workspace}/keys/rotate"),
-        json!({}),
-    )
-    .await;
+    let replacement = post(&http, &base, token, "/v1/key/rotate", json!({})).await;
     let replacement = replacement["token"].as_str().unwrap();
     assert_eq!(
         peer.call(replacement, None, "context_get", get.clone())

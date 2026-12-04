@@ -295,6 +295,10 @@ impl SqliteTx {
 
     pub(super) async fn job_view_inner(&mut self, id: Uuid) -> StorageResult<Value> {
         self.require_private_job(id).await?;
+        self.scoped_job_view(id).await
+    }
+
+    pub(crate) async fn scoped_job_view(&mut self, id: Uuid) -> StorageResult<Value> {
         let row: Option<(Uuid, String, String, i64, Option<String>, Option<String>, Option<String>, bool, i64)> = sqlite_db::query_as(
             "SELECT id, operation, state, generation, outcome, result, error_code, cancel_requested, updated_at \
              FROM oc_jobs WHERE tenant_id = ? AND workspace_id = ? AND id = ?",
