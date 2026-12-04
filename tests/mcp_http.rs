@@ -425,7 +425,7 @@ async fn streamable_http_reuses_scoped_tools_and_rechecks_live_credentials() {
         .await
         .is_err()
     );
-    store.rotate_workspace_key(a).await.unwrap();
+    store.rotate_workspace_key(a, writer.key_id).await.unwrap();
     assert_eq!(
         peer.post(rpc("tools/list", json!({})))
             .bearer_auth(token)

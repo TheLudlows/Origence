@@ -94,8 +94,10 @@ impl DomainTx for SqliteTx {
         self.check_permission(Permission::Write).await?;
         let dedup_scope = if operation == "message_batch.ingest" {
             "workspace".to_string()
-        } else {
+        } else if super::deployment::is_admin_actor(self.principal_id) {
             format!("principal:{}", self.principal_id)
+        } else {
+            format!("principal:{}", self.private_key_id().await?)
         };
         let row: Option<(String, String)> = sqlite_db::query_as(
             "SELECT request_hash, response FROM oc_commands \

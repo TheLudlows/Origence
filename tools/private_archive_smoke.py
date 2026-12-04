@@ -253,7 +253,7 @@ def run_contract(binary, root, model, anyseek):
         owner = seed_workspace(env, "private fixture")
         administrator = admin_env(env)
         foreign = seed_workspace(env, "second workspace", owner["workspace_id"])
-        token = owner["token"]
+        original_key = token = owner["token"]
         forbidden.extend([token, administrator, foreign["token"]])
         turn = new_turn(MARKER + " Café question")
         control = new_turn("Unrelated fixture orchard")
@@ -276,6 +276,17 @@ def run_contract(binary, root, model, anyseek):
                     "SELECT 1 FROM sqlite_schema WHERE name IN ('oc_private_archives','oc_private_archive_migration')"
                 ).fetchall()
             context = {"query": MARKER, "routes": [{"route": "session"}]}
+            keys = f"/admin/deployment/workspaces/{owner['workspace_id']}/keys"
+            peer_key = expect(request(host.base, keys, "POST", administrator, {}), 200)["token"]
+            forbidden.append(peer_key)
+            peer_session = expect(request(host.base, "/v1/session", token=peer_key), 200)["session_id"]
+            assert peer_session != session
+            peer_route = f"/v1/sessions/{peer_session}/turns"
+            peer_turn = new_turn("Independent member in the same workspace")
+            expect(request(host.base, peer_route, "POST", peer_key, peer_turn), 200)
+            expect(request(host.base, route + "/" + turn["turn_id"], token=peer_key), 404)
+            expect(request(host.base, peer_route + "/" + peer_turn["turn_id"], token=token), 404)
+
         with start() as host:
             listed = host.request(route + "?limit=2")
             assert [item["turn_id"] for item in listed["turns"]] == [turn["turn_id"], control["turn_id"]]
@@ -393,8 +404,8 @@ def run_contract(binary, root, model, anyseek):
                 recovered = host.request(route + "/" + lost["turn_id"])
                 assert recovered["question"] == lost["question"]
                 assert host.request(route, lost)["source_event_id"] == recovered["source_event_id"]
-            rotate_path = f"/admin/deployment/workspaces/{owner['workspace_id']}/keys/rotate"
-            host.token = administrator
+            rotate_path = "/v1/key/rotate"
+            host.token = token
             if anyseek:
                 proxy.entered.clear()
                 proxy.release.clear()
@@ -453,6 +464,10 @@ def run_contract(binary, root, model, anyseek):
         assert restored_manifest == manifest
         with start(env=restore_env) as host:
             assert host.request(route + "/" + turn["turn_id"])["answer"] == ANSWER
+            expect(request(host.base, route + "/" + turn["turn_id"], token=original_key), 401)
+            expect(request(host.base, route + "/" + turn["turn_id"], token=peer_key), 404)
+            restored_peer = expect(request(host.base, peer_route + "/" + peer_turn["turn_id"], token=peer_key), 200)
+            assert restored_peer["question"] == peer_turn["question"]
             assert host.request(route + "?limit=1")["turns"][0]["sequence"] == 1
             assert host.request("/v1/context", context)["items"][0]["provenance"]["turn_id"] == turn["turn_id"]
             assert host.request("/v1/context", dict(context, query="semantic paraphrase", mode="vector"))["items"][0]["provenance"]["turn_id"] == turn["turn_id"]

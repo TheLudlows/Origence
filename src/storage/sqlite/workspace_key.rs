@@ -1,4 +1,4 @@
-//! Provisioning for workspaces with one credential and one stable identity.
+//! Workspace member credentials and their stable identities.
 use super::*;
 
 /// Resolve execution authority from a job's persisted creator or the worker's
@@ -88,26 +88,42 @@ impl SqliteStore {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(sqlite_err)?;
-        let key = create_single_key_workspace(&mut tx, scope, name).await?;
+        let key = create_workspace_with_key(&mut tx, scope, name).await?;
         tx.commit().await.map_err(sqlite_err)?;
         Ok(key)
     }
 
-    /// Rotate an existing workspace credential, including recovery after revocation.
-    pub async fn rotate_workspace_key(&self, scope: Scope) -> StorageResult<IssuedKey> {
+    /// Replace this exact active credential without changing its member identity.
+    pub async fn rotate_workspace_key(
+        &self,
+        scope: Scope,
+        key_id: Uuid,
+    ) -> StorageResult<IssuedKey> {
         let mut tx = self
             .pool
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(sqlite_err)?;
-        let key = rotate_single_workspace_key(&mut tx, scope).await?;
+        let logical_id: Uuid = sqlite_db::query_scalar(
+            "UPDATE oc_api_keys SET revoked=1
+             WHERE tenant_id=? AND workspace_id=? AND id=? AND NOT revoked
+             RETURNING logical_key_id",
+        )
+        .bind(scope.tenant_id)
+        .bind(scope.workspace_id)
+        .bind(key_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(sqlite_err)?
+        .ok_or(StorageError::Unauthorized)?;
+        let key = insert_workspace_key(&mut tx, scope, logical_id, Uuid::new_v4()).await?;
         tx.commit().await.map_err(sqlite_err)?;
         Ok(key)
     }
 }
 
 /// Create the workspace and credential within the caller's write transaction.
-pub(super) async fn create_single_key_workspace(
+pub(super) async fn create_workspace_with_key(
     conn: &mut Connection,
     scope: Scope,
     name: &str,
@@ -131,32 +147,71 @@ pub(super) async fn create_single_key_workspace(
         .execute(&mut *conn)
         .await
         .map_err(sqlite_err)?;
-    let key_id = Uuid::new_v4();
-    insert_workspace_key(conn, scope, key_id, key_id).await
+    issue_member_key(conn, scope).await
 }
 
-pub(super) async fn rotate_single_workspace_key(
+pub(super) async fn issue_member_key(
     conn: &mut Connection,
     scope: Scope,
 ) -> StorageResult<IssuedKey> {
-    let logical_id: Uuid = sqlite_db::query_scalar(
-        "SELECT logical_key_id FROM oc_api_keys WHERE tenant_id=? AND workspace_id=?
-             ORDER BY created_at DESC,id DESC LIMIT 1",
-    )
-    .bind(scope.tenant_id)
-    .bind(scope.workspace_id)
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(sqlite_err)?
-    .ok_or(StorageError::NotFound)?;
-    sqlite_db::query(
-        "UPDATE oc_api_keys SET revoked=1 WHERE tenant_id=? AND workspace_id=? AND NOT revoked",
-    )
-    .bind(scope.tenant_id)
-    .bind(scope.workspace_id)
-    .execute(&mut *conn)
-    .await
-    .map_err(sqlite_err)?;
-    let key = insert_workspace_key(conn, scope, logical_id, Uuid::new_v4()).await?;
-    Ok(key)
+    let id = Uuid::new_v4();
+    insert_workspace_key(conn, scope, id, id).await
+}
+
+#[cfg(feature = "host")]
+impl SqliteTx {
+    pub(crate) async fn require_member_owner(&mut self, owner: Uuid) -> StorageResult<()> {
+        self.check_permission(Permission::Write).await?;
+        if super::deployment::is_admin_actor(self.principal_id) || owner == self.principal_id {
+            return Ok(());
+        }
+        let member = self.private_key_id().await?;
+        let owns: bool = sqlite_db::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM oc_api_keys
+             WHERE tenant_id=? AND workspace_id=? AND id=? AND logical_key_id=?)",
+        )
+        .bind(self.scope.tenant_id)
+        .bind(self.scope.workspace_id)
+        .bind(owner)
+        .bind(member)
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(sqlite_err)?;
+        if !owns {
+            return Err(StorageError::Forbidden);
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn require_content_owner(
+        &mut self,
+        kind: &str,
+        id: Uuid,
+    ) -> StorageResult<()> {
+        if super::deployment::is_admin_actor(self.principal_id) {
+            return self.check_permission(Permission::Write).await;
+        }
+        let statement = match kind {
+            "asset" => {
+                "SELECT created_by FROM oc_assets WHERE tenant_id=? AND workspace_id=? AND id=?"
+            }
+            "event" => {
+                "SELECT created_by FROM oc_events WHERE tenant_id=? AND workspace_id=? AND id=?"
+            }
+            "file" => {
+                "SELECT created_by FROM oc_files WHERE tenant_id=? AND workspace_id=? AND id=?"
+            }
+            _ => return Err(StorageError::InvalidArgument("invalid content kind")),
+        };
+        let owner: Option<Uuid> = sqlite_db::query_scalar(statement)
+            .bind(self.scope.tenant_id)
+            .bind(self.scope.workspace_id)
+            .bind(id)
+            .fetch_optional(&mut *self.tx)
+            .await
+            .map_err(sqlite_err)?
+            .ok_or(StorageError::NotFound)?;
+        self.require_member_owner(owner.ok_or(StorageError::Forbidden)?)
+            .await
+    }
 }

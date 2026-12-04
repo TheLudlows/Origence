@@ -17,62 +17,17 @@ npm start
 
 `npm start` uses built-in defaults. To override them, use the `.env` in this directory or deployment environment variables. For external access, set the exact HTTPS `ORIGENCE_UI_ORIGIN` and have the reverse proxy preserve that Host. Only loopback Hosts are allowed by default. The proxy takes an HTTP(S) origin for the upstream and does not follow redirects.
 
-### Workspace Key sign-in
+### Sign-in and workspace access
 
-After starting the API, create a workspace from the deployment console. Use the workspace key to sign into that space or configure an Agent. If console accounts are configured, use the sign-in page to switch to access-key sign-in.
+Members use their workspace Key in the console and the Agent. The console shows the workspace bound to that Key. Members share published workspace content and keep their private archives separate. Rotate your Key from Workspace Overview, save the new credential, then use it to sign in again and update the Agent.
 
-### Deployment administrator
+### Deployment administration
 
-Sign in with the `deployment-admin.key` created in the data directory on first startup. A local console installed with `origence-deploy install` also accepts its managed administrator account. The deployment administrator can create workspaces, manage credentials, and inspect archives and Runs.
+Sign in with the existing `admin` account. The administrator can select any workspace, inspect its full content, and issue or revoke member credentials from **API Key**. Administrative views include original turns, feedback, private candidates, sources, attachments and Skill drafts. A plaintext credential is returned once on issuance or rotation.
 
-Choose a workspace and a page from the sidebar. When there is a single workspace, sign-in opens its Sessions page. The sidebar shows the workspace name and provides access to Sessions, Memory, Knowledge, Skill Review, and API Key.
-To create a workspace, select **+ 新建** next to the workspace list heading. Global Knowledge Review is in the upper-right toolbar.
+The deployment administrator can review or withdraw pinned knowledge publications. Ordinary members can read an approved copy by publication ID within their workspace. Search, Resolve and Context Bundle also use the current workspace.
 
-### Global knowledge
-
-Open an exact knowledge version in your workspace and select the submission action. The deployment administrator reviews the submitted text and can approve, reject, or withdraw a release. Approved releases appear in Global Knowledge, search, and context. To share an updated document, submit its new version for review.
-
-### Existing account sign-in
-
-The account database is `.data/console-accounts.db` at the repository root. `ORIGENCE_UI_ACCOUNTS_DB` can override that location. The console shows account and password sign-in when accounts are configured.
-
-After building, run these commands from `ui` to set the first account's password and grant workspace access. `set-password` creates the private account database if needed. It reads the password from standard input. Use at least 15 characters.
-
-For a manually started loopback console, run `node scripts/console-accounts.mjs set-local-admin-password` to set `admin` to `123`. This password works on a loopback listener connected to a local HTTP API.
-
-```bash
-read -rsp 'Password: ' console_password
-printf '%s\n' "$console_password" | node scripts/console-accounts.mjs set-password alice
-unset console_password
-node scripts/console-accounts.mjs grant alice 11111111-1111-4111-8111-111111111111 "Engineering" ORIGENCE_ALICE_ENGINEERING_KEY
-```
-
-In PowerShell, pipe `Read-Host -MaskInput` into the same `set-password` command.
-
-Use the [Origence key management API](../docs/API.en.md#endpoints) to issue a separate key with the appropriate role for each account and workspace grant. Inject each key into the console server environment, for example as `ORIGENCE_ALICE_ENGINEERING_KEY`. The account database stores scrypt password hashes and workspace grants. Run `set-password` again to change a password, `grant` to update a grant, `revoke USERNAME WORKSPACE_ID` to remove a grant, or `remove-account USERNAME` to remove an account and all its grants. If the console is running, restart it to load account changes or rotated keys.
-
-After sign-in, the sidebar lists every workspace the account can access and highlights the current one. Select a workspace to switch to it. The list includes direct account grants and child workspaces accessible through a granted root. The upstream checks each key's workspace and role and denies revoked keys. Agents continue to use their own API tokens. Private sessions require the owning logical key. To preserve access to an account holder's existing private records, grant their own original logical key.
-
-An eight-hour in-memory console session survives page reloads. The browser receives a random HttpOnly, SameSite=Strict cookie. HTTPS also enables Secure. The tab stores only the selected workspace ID in sessionStorage. Sign-out, expiry, or Node restart requires login again.
-
-### Create a workspace
-
-Sign in as the deployment administrator, select **新建工作区**, and enter a name. Save the workspace key issued on creation. The deployment view lists each workspace as a peer. Open **API Key** in a workspace to rotate its single key or manage credentials and grants in a membership-based workspace. The same administrator can open Global Knowledge Review.
-
-After making development changes, run `npm run build`. `npm run dev` watches build output and restarts the service. The server also accepts `--host` and `--port` to work with existing preview tools.
-
-### API key management
-
-In an existing membership-based workspace, sign in as an administrator, select the workspace, and open **API Key** in the sidebar. The page lists
-credentials issued there and lets administrators create them, change roles, rotate, or revoke them.
-To grant access using a key issued in another workspace in the same tenant, enter its logical key ID
-in the target workspace. Removing an additional grant removes access to that workspace. Rotation
-immediately invalidates the old token and keeps the logical key ID and its grants.
-
-Copy the new token from the creation or rotation dialog. To obtain another token after leaving the
-dialog, rotate the credential again. Maintain the current console session's backing credential through
-the existing administrator workflow. Rotating another key requires the caller's credential to have
-administrator rights in that key's additional workspaces.
+The account database defaults to `.data/console-accounts.db`. Use `ORIGENCE_UI_ACCOUNTS_DB` to override its path. Set the administrator password with `node scripts/console-accounts.mjs set-password admin`, which reads the password from standard input. The browser uses an HttpOnly session cookie and must sign in again after a restart or credential revocation.
 
 ## Pages
 
@@ -83,7 +38,7 @@ administrator rights in that key's additional workspaces.
 - **Context workbench** displays new query previews, source details, budgets, and omission counts. Budgets are always in UTF-8 bytes.
 - **Sessions** lists archived Codex and Claude Code threads. Select a thread to page through its questions, answers, and archive times. Turns without a client thread are grouped by logical key.
 
-The catalog shows only currently published assets visible to normal reads. It does not list withdrawn or unpublished material. Search preview displays the relevant asset type from the workspace hybrid hits. It does not perform in-document search or represent the complete catalog. Historical views request an explicit version. After source withdrawal the server blocks access, and frontend caches cannot restore the content. Update semantic memory with a new semantic write. Generic restore does not apply. Reading original sources, files, and jobs requires writer or above. Asset deletion and source withdrawal also require admin.
+The catalog shows only currently published assets visible to normal reads. It does not list withdrawn or unpublished material. Search preview displays the relevant asset type from the workspace hybrid hits. It does not perform in-document search or represent the complete catalog. Historical views request an explicit version. After source withdrawal the server blocks access, and frontend caches cannot restore the content. Update semantic memory with a new semantic write. Generic restore does not apply. Members may read the authorized sources and attachments of published workspace content and manage their own contributions. The deployment administrator can inspect and manage content in the selected workspace.
 
 ## Code layout
 

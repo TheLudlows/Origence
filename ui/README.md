@@ -21,57 +21,15 @@ npm start
 
 ### 工作空间 Key 登录
 
-启动 API 后，用部署管理员在控制台创建工作空间。使用工作空间 Key 登录该空间或配置 Agent。已配置控制台账号时，可以在登录页切换到「用 Key 登录」。
+成员用工作空间 Key 登录控制台或配置 Agent，侧栏只显示 Key 所属工作区。普通成员共享已发布的工作区内容，私有归档仍按成员区分。成员可在工作区概览轮换自己的 Key，保存新 Key 后重新登录并更新 Agent 配置。
 
 ### 部署管理员
 
-使用首次启动写入数据目录的 `deployment-admin.key` 登录。通过 `origence-deploy install` 启动的本地控制台也可使用安装器设置的管理员账号。部署管理员可以创建工作空间、管理凭据并查看各空间归档和 Run。
+通过现有 `admin` 账号登录。部署管理员可以创建工作区、签发或撤销成员 Key，并查看部署内各工作区的完整内容，包括问答归档、反馈、私有候选、来源、附件和 Skill 草稿。侧栏选择工作区，打开 **API Key** 管理成员凭据。签发和轮换响应只显示一次明文。
 
-管理员通过侧栏选择工作区和功能。如果只有一个工作区，登录后直接打开该工作区的「会话」。侧栏显示工作区名称，并提供「会话」「记忆」「知识」「Skill 审核」和「API Key」入口。
-点击侧栏「工作区」标题旁的「+ 新建」可以创建工作区。全局知识审核入口位于顶部右侧。
+知识发布的审核、驳回和撤回仍从顶部的「全局知识审核」进入。普通成员可按发布 ID 访问自己工作区保留的固定版本。Search、Resolve 和 Context Bundle 默认使用当前工作区。
 
-### 全局知识
-
-打开自己工作空间的知识详情，在指定版本点击「提交到全局知识审核」。部署管理员通过「全局知识审核」查看待审正文，批准、驳回或下架。已批准版本可从「全局知识」打开，也会出现在知识检索和上下文中。共享副本保留提交时的版本。后续修改原知识时，可提交新的版本审核。
-
-### 现有账号授权入口
-
-账号库默认位于仓库根目录的 `.data/console-accounts.db`，可用 `ORIGENCE_UI_ACCOUNTS_DB` 指定其他位置。配置账号后，控制台显示账号密码入口。
-
-构建后在 `ui` 目录设置第一个账号的密码和工作区授权。`set-password` 会按需创建私有账号库。密码从标准输入读取，至少 15 个字符。
-
-手动启动本机回环控制台时，可运行 `node scripts/console-accounts.mjs set-local-admin-password`，把 `admin` 设为 `123`。该密码仅用于连接本机 HTTP API 的回环监听。
-
-```bash
-read -rsp 'Password: ' console_password
-printf '%s\n' "$console_password" | node scripts/console-accounts.mjs set-password alice
-unset console_password
-node scripts/console-accounts.mjs grant alice 11111111-1111-4111-8111-111111111111 "研发" ORIGENCE_ALICE_ENGINEERING_KEY
-```
-
-PowerShell 可以把 `Read-Host -MaskInput` 的输出传给同一个 `set-password` 命令。
-
-使用已有的 [Origence 凭据管理接口](../docs/API.md#接口)，为每个账号及工作区授权签发一把独立且权限适当的 key，并由服务端环境注入，如 `ORIGENCE_ALICE_ENGINEERING_KEY`。账号库保存 scrypt 密码哈希和工作区授权，后端 key 仅由服务端读取。再次运行 `set-password` 可改密，`grant` 可更新已有授权，`revoke USERNAME WORKSPACE_ID` 可撤销一项授权，`remove-account USERNAME` 可删除账号及其授权。若控制台已启动，重启后加载账号改动或轮换后的 key。
-
-用户用账号登录后，侧栏直接列出该账号可以访问的全部工作区，标出当前项，点击即可切换。列表包含账号直接获授权的工作区及通过根工作区授权可访问的子工作区。后台核验每把 key 的工作区和权限，上游会拒绝已撤销的 key。Agent 继续用自己的 API token 接入。私有会话按逻辑 Key 授权。要接续该账号已有的私有记录，应绑定原有逻辑 Key。
-
-控制台通过 8 小时有效的服务端内存会话恢复普通页面刷新。浏览器使用 HttpOnly、SameSite=Strict 的随机 Cookie，HTTPS 入口额外启用 Secure。同一标签页只在 sessionStorage 保存所选工作区 ID。主动退出、会话到期或 Node 服务重启后需重新登录。
-
-### API Key 管理
-
-在现有成员授权工作区中，用管理员账号登录并选择工作区后，在侧栏进入 **API Key**。可查看本区签发的凭据、创建与调整权限、
-轮换或撤销。为同租户的其他工作区签发的 Key 添加权限时，在目标工作区输入其逻辑 Key ID。
-移除额外授权只撤销当前工作区的访问。轮换会立即使旧 token 失效，保留逻辑 Key ID 和原授权。
-
-创建和轮换后请在结果弹窗复制 token。关闭弹窗或离开页面后需要再次轮换才能取得新的 token。
-当前控制台会话所用凭据通过原有管理员流程维护。轮换其他 Key 时，当前凭据还须在该 Key 的额外授权工作区有管理员权限。
-
-### 新建工作区
-
-部署管理员登录后可点击 **新建工作区**，填写名称并保存首次签发的工作空间 Key。工作区在同一列表中平级显示。打开工作区的 **API Key** 可以轮换单 Key 工作空间的凭据，或管理成员授权工作区中的 Key 与授权。部署管理员还可从同一界面进入「全局知识审核」。
-
-开发时修改源代码后运行 `npm run build`；`npm run dev` 会监听编译产物并重启服务。
-服务也支持 `--host`、`--port` 参数，便于接入已有预览工具。
+账号库默认位于 `.data/console-accounts.db`，可通过 `ORIGENCE_UI_ACCOUNTS_DB` 指定。使用 `node scripts/console-accounts.mjs set-password admin` 从标准输入更新管理员密码。浏览器会话使用 HttpOnly Cookie，部署重启或凭据失效后需重新登录。
 
 ## 页面
 
@@ -86,7 +44,7 @@ PowerShell 可以把 `Read-Host -MaskInput` 的输出传给同一个 `set-passwo
 检索预览展示 工作区检索命中中与当前页面对应的记忆或知识结果，不冒充文档内检索或完整目录。
 历史查看使用显式版本；来源撤回后由服务端阻断，不用前端缓存复活历史内容。
 语义记忆通过新的语义写入修订，不能使用通用 restore。
-原始来源/文件与任务读取按 writer 以上权限提供；删除记忆或知识、来源撤回还需要 admin。
+成员可读取本工作区中已发布内容的可见来源和已发布附件，并管理自己创建的内容。部署管理员可以查看和管理选定工作空间的内容。
 
 ## 代码结构
 

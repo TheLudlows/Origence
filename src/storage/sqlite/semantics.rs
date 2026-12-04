@@ -105,8 +105,8 @@ impl SqliteTx {
         self.insert_unnormalized_memory_slot(Uuid::new_v4()).await
     }
     async fn insert_unnormalized_memory_slot(&mut self, id: Uuid) -> StorageResult<Uuid> {
-        sqlite_db::query("INSERT INTO oc_assets(tenant_id,workspace_id,id,kind,title,created_at) VALUES(?,?,?,'memory','Unnormalized evidence',?)")
-            .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(id).bind(now_ms()).execute(&mut *self.tx).await.map_err(sqlite_err)?;
+        sqlite_db::query("INSERT INTO oc_assets(tenant_id,workspace_id,id,kind,title,created_at,created_by) VALUES(?,?,?,'memory','Unnormalized evidence',?,?)")
+            .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(id).bind(now_ms()).bind(self.principal_id).execute(&mut *self.tx).await.map_err(sqlite_err)?;
         Ok(id)
     }
     pub async fn is_semantic_asset(&mut self, asset: Uuid) -> StorageResult<bool> {

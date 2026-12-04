@@ -1372,7 +1372,10 @@ async fn workspace_rotation_rechecks_authority_after_model_io() {
     tokio::time::timeout(Duration::from_secs(5), models.entered.notified())
         .await
         .unwrap();
-    let replacement = store.rotate_workspace_key(scope).await.unwrap();
+    let replacement = store
+        .rotate_workspace_key(scope, original.id)
+        .await
+        .unwrap();
     let current = service.auth(&replacement.token).await.unwrap();
     models.hold.store(false, Ordering::SeqCst);
     models.release.notify_one();
@@ -1405,13 +1408,51 @@ async fn workspace_rotation_rechecks_authority_after_model_io() {
     tokio::time::timeout(Duration::from_secs(5), models.entered.notified())
         .await
         .unwrap();
-    let latest = store.rotate_workspace_key(scope).await.unwrap();
+    let latest = store
+        .rotate_workspace_key(scope, replacement.key_id)
+        .await
+        .unwrap();
     let latest = service.auth(&latest.token).await.unwrap();
     models.hold.store(false, Ordering::SeqCst);
     models.release.notify_one();
     assert!(matches!(task.await.unwrap(), Err(AppError::Forbidden)));
     assert_eq!(
         status(&service, &latest, &receipt).await,
+        PublicationStatus::Retrievable
+    );
+
+    let admin = store.rotate_deployment_admin().await.unwrap();
+    let peer = service
+        .issue_deployment_workspace_key(&admin, scope.workspace_id)
+        .await
+        .unwrap();
+    let peer = service.auth(peer["token"].as_str().unwrap()).await.unwrap();
+    let existing_versions = count(&service, "oc_versions").await;
+    service
+        .submit_message_batch(&latest, "revoked", batch("revoked"), models.spec())
+        .await
+        .unwrap();
+    models.hold.store(true, Ordering::SeqCst);
+    let running = service.clone();
+    let task = tokio::spawn(async move { worker::process_next(&running).await });
+    tokio::time::timeout(Duration::from_secs(5), models.entered.notified())
+        .await
+        .unwrap();
+    let revoke = service
+        .revoke_deployment_workspace_key(&admin, scope.workspace_id, key.key_id)
+        .await
+        .unwrap();
+    assert_eq!(revoke["revoked"], true);
+    models.hold.store(false, Ordering::SeqCst);
+    models.release.notify_one();
+    assert!(task.await.unwrap().unwrap());
+    assert_eq!(count(&service, "oc_versions").await, existing_versions);
+    assert!(matches!(
+        service.search(&latest, query("keyword")).await,
+        Err(AppError::Forbidden)
+    ));
+    assert_eq!(
+        status(&service, &peer, &receipt).await,
         PublicationStatus::Retrievable
     );
     service.engine.shutdown().await.unwrap();

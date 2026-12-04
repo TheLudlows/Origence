@@ -94,7 +94,7 @@ async fn catalog_pages_preserve_visibility_ownership_and_rotation() {
         cursor = next;
     }
     assert_eq!(visible_count, 2);
-    let rotated = store.rotate_workspace_key(scope).await.unwrap();
+    let rotated = store.rotate_workspace_key(scope, key.key_id).await.unwrap();
     let rotated_auth = s.auth(&rotated.token).await.unwrap();
     assert!(
         s.list_assets(&admin, "memory", Uuid::nil(), 25)

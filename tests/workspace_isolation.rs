@@ -144,7 +144,7 @@ async fn upload_worker_and_search_stay_scoped_across_workspace_key_rotation() {
     let replacement = service
         .engine
         .relational()
-        .rotate_workspace_key(alice_scope)
+        .rotate_workspace_key(alice_scope, alice.id)
         .await
         .unwrap();
     let rotated = service.auth(&replacement.token).await.unwrap();
@@ -337,11 +337,11 @@ async fn workspaces_isolate_summary_graph_and_repeated_queries() {
             assert!(scores[1] > scores[0]);
         }
     }
-    for scope in [alice_scope, bob_scope] {
+    for (scope, key_id) in [(alice_scope, alice.id), (bob_scope, bob.id)] {
         service
             .engine
             .relational()
-            .rotate_workspace_key(scope)
+            .rotate_workspace_key(scope, key_id)
             .await
             .unwrap();
     }

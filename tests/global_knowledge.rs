@@ -133,7 +133,7 @@ async fn direct_global_release_and_workspace_retrieval_have_separate_scope() {
         submission
     );
     assert!(matches!(
-        service.global_knowledge(&reader, publication).await,
+        service.global_knowledge(&author, publication).await,
         Err(AppError::NotFound)
     ));
     assert_eq!(
@@ -192,7 +192,7 @@ async fn direct_global_release_and_workspace_retrieval_have_separate_scope() {
     let approval = json!({"decision":"approve"});
     assert_eq!(
         http.post(&review_path)
-            .bearer_auth(owner.token)
+            .bearer_auth(&owner.token)
             .json(&approval)
             .send()
             .await
@@ -211,7 +211,7 @@ async fn direct_global_release_and_workspace_retrieval_have_separate_scope() {
         StatusCode::OK
     );
     let snapshot = service
-        .global_knowledge(&reader, publication)
+        .global_knowledge(&author, publication)
         .await
         .unwrap();
     assert_eq!(snapshot["content"], text);
@@ -224,21 +224,31 @@ async fn direct_global_release_and_workspace_retrieval_have_separate_scope() {
         .send()
         .await
         .unwrap();
-    assert_eq!(shared.status(), StatusCode::OK);
-    assert_eq!(shared.json::<Value>().await.unwrap(), snapshot);
+    assert_eq!(shared.status(), StatusCode::NOT_FOUND);
+    assert!(matches!(
+        service.global_knowledge(&reader, publication).await,
+        Err(AppError::NotFound)
+    ));
     assert!(matches!(
         service.get(&reader, asset, Some(1)).await,
         Err(AppError::NotFound)
     ));
     assert_eq!(
         service
-            .global_knowledge_catalog(&reader, Uuid::nil(), 10)
+            .global_knowledge_catalog(&author, Uuid::nil(), 10)
             .await
             .unwrap()["items"]
             .as_array()
             .unwrap()
             .len(),
         1
+    );
+    assert_eq!(
+        service
+            .global_knowledge_catalog(&reader, Uuid::nil(), 10)
+            .await
+            .unwrap()["items"],
+        json!([])
     );
     let hits = service.search(&reader, search.clone()).await.unwrap();
     let mut hit_ids = Vec::new();
@@ -320,7 +330,7 @@ async fn direct_global_release_and_workspace_retrieval_have_separate_scope() {
         .unwrap();
     assert_eq!(
         service
-            .global_knowledge(&reader, publication)
+            .global_knowledge(&author, publication)
             .await
             .unwrap()["content"],
         text
@@ -335,7 +345,7 @@ async fn direct_global_release_and_workspace_retrieval_have_separate_scope() {
         payload["content"] = json!("unverified text")
     });
     assert!(matches!(
-        service.global_knowledge(&reader, publication).await,
+        service.global_knowledge(&author, publication).await,
         Err(AppError::Unavailable(_))
     ));
     assert_eq!(
@@ -351,8 +361,8 @@ async fn direct_global_release_and_workspace_retrieval_have_separate_scope() {
     let gate = backend.pause_next_content_read();
     let concurrent = tokio::spawn({
         let service = service.clone();
-        let reader = reader.clone();
-        async move { service.global_knowledge(&reader, publication).await }
+        let author = author.clone();
+        async move { service.global_knowledge(&author, publication).await }
     });
     tokio::time::timeout(std::time::Duration::from_secs(10), gate.entered.notified())
         .await
@@ -364,12 +374,12 @@ async fn direct_global_release_and_workspace_retrieval_have_separate_scope() {
     gate.resume.notify_one();
     assert!(matches!(concurrent.await.unwrap(), Err(AppError::NotFound)));
     assert!(matches!(
-        service.global_knowledge(&reader, publication).await,
+        service.global_knowledge(&author, publication).await,
         Err(AppError::NotFound)
     ));
     assert_eq!(
         http.get(&release_path)
-            .bearer_auth(&other_tenant_key.token)
+            .bearer_auth(&owner.token)
             .send()
             .await
             .unwrap()

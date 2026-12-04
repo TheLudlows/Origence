@@ -35,15 +35,21 @@ impl Service {
             .map_err(Into::into)
     }
 
-    pub async fn deployment_workspace_key(&self, token: &str, workspace: Uuid) -> Result<Value> {
+    pub async fn deployment_workspace_keys(
+        &self,
+        token: &str,
+        workspace: Uuid,
+        after: Uuid,
+        limit: usize,
+    ) -> Result<Value> {
         self.engine
             .relational()
-            .deployment_workspace_key(token, workspace)
+            .deployment_workspace_keys(token, workspace, after, limit)
             .await
             .map_err(Into::into)
     }
 
-    pub async fn rotate_deployment_workspace_key(
+    pub async fn issue_deployment_workspace_key(
         &self,
         token: &str,
         workspace: Uuid,
@@ -51,9 +57,22 @@ impl Service {
         let key = self
             .engine
             .relational()
-            .rotate_deployment_workspace_key(token, workspace)
+            .issue_deployment_workspace_key(token, workspace)
             .await?;
         Ok(json!(key))
+    }
+
+    pub async fn revoke_deployment_workspace_key(
+        &self,
+        token: &str,
+        workspace: Uuid,
+        member: Uuid,
+    ) -> Result<Value> {
+        self.engine
+            .relational()
+            .revoke_deployment_workspace_key(token, workspace, member)
+            .await
+            .map_err(Into::into)
     }
 
     pub async fn authenticate_deployment_admin(&self, token: &str) -> Result<()> {
@@ -146,16 +165,47 @@ impl Service {
         workspace: Uuid,
         source: Uuid,
     ) -> Result<Value> {
-        let auth = self
-            .authorize_deployment_workspace(token, workspace)
-            .await?;
-        let mut tx = self.read(&auth, Permission::Write).await?;
-        let event = tx.event_view(source).await?;
+        let mut tx = self.inspect_workspace(token, workspace).await?;
+        let event = tx.scoped_event_view(source).await?;
         if event["kind"] == "session_turn" {
             return Err(AppError::Forbidden);
         }
         tx.commit().await?;
         Ok(event)
+    }
+
+    pub async fn inspect_workspace_content(
+        &self,
+        token: &str,
+        workspace: Uuid,
+        kind: &str,
+        after: Uuid,
+        limit: usize,
+    ) -> Result<Value> {
+        let mut tx = self.inspect_workspace(token, workspace).await?;
+        let page = tx.inspection_content(kind, after, limit).await?;
+        tx.commit().await?;
+        Ok(page)
+    }
+
+    pub async fn inspect_skill_draft(
+        &self,
+        token: &str,
+        workspace: Uuid,
+        candidate: Uuid,
+        revision: Option<u32>,
+    ) -> Result<Value> {
+        let mut tx = self.inspect_workspace(token, workspace).await?;
+        let draft = tx.inspect_skill_candidate(candidate, revision).await?;
+        tx.commit().await?;
+        Ok(draft)
+    }
+
+    pub async fn inspect_job(&self, token: &str, workspace: Uuid, job: Uuid) -> Result<Value> {
+        let mut tx = self.inspect_workspace(token, workspace).await?;
+        let view = tx.scoped_job_view(job).await?;
+        tx.commit().await?;
+        Ok(view)
     }
 
     pub async fn retract_deployment_source(

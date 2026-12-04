@@ -47,7 +47,10 @@ async fn deployment_admin_reads_across_tenants_and_requires_explicit_write_scope
         .unwrap();
     while origence::worker::process_next(&service).await.unwrap() {}
     let asset_id = serde_json::from_value(asset["asset_id"].clone()).unwrap();
-    store.rotate_workspace_key(first).await.unwrap();
+    let rotated = store
+        .rotate_workspace_key(first, owner.key_id)
+        .await
+        .unwrap();
 
     let first_page = service
         .inspect_workspaces(&admin, Uuid::nil(), 1)
@@ -101,7 +104,10 @@ async fn deployment_admin_reads_across_tenants_and_requires_explicit_write_scope
         Err(AppError::NotFound)
     ));
 
-    let ordinary = store.rotate_workspace_key(first).await.unwrap();
+    let ordinary = store
+        .rotate_workspace_key(first, rotated.key_id)
+        .await
+        .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let router = origence::api::router(service.clone());
@@ -776,7 +782,7 @@ async fn workspace_archive_extracts_once_across_restart_and_rotation() {
 
     let service = open_service(dir.path(), models).await.unwrap();
     let store = service.engine.relational();
-    let rotated = store.rotate_workspace_key(scope).await.unwrap();
+    let rotated = store.rotate_workspace_key(scope, key.key_id).await.unwrap();
     let auth = service.auth(&rotated.token).await.unwrap();
     let replay = service
         .archive_turn(&auth, "after-restart", session, input.clone())
@@ -799,6 +805,38 @@ async fn workspace_archive_extracts_once_across_restart_and_rotation() {
     let selection =
         json!({"archive_candidate":{"job_id":job,"candidate_id":candidates[0]["candidate_id"]}});
     let admin = store.rotate_deployment_admin().await.unwrap();
+    let peer = service
+        .issue_deployment_workspace_key(&admin, scope.workspace_id)
+        .await
+        .unwrap();
+    let peer = service.auth(peer["token"].as_str().unwrap()).await.unwrap();
+    assert!(matches!(
+        service.session_turn(&peer, session, turn).await,
+        Err(AppError::NotFound)
+    ));
+    assert!(matches!(
+        service.job(&peer, job).await,
+        Err(AppError::NotFound)
+    ));
+    assert!(matches!(
+        service
+            .retain_long_term_memory(
+                &peer,
+                "same-workspace-private",
+                serde_json::from_value(selection.clone()).unwrap()
+            )
+            .await,
+        Err(AppError::NotFound)
+    ));
+    let admin_turns = service
+        .inspect_turns(&admin, scope.workspace_id, session, 0, 1)
+        .await
+        .unwrap();
+    assert_eq!(admin_turns["turns"][0]["answer"], "Deployment completed.");
+    assert_eq!(
+        admin_turns["turns"][0]["memory_extraction"]["result"]["candidates"],
+        json!(candidates)
+    );
     let admin_auth = service
         .authorize_deployment_workspace(&admin, scope.workspace_id)
         .await
@@ -894,6 +932,16 @@ async fn workspace_archive_extracts_once_across_restart_and_rotation() {
         Err(AppError::NotFound)
     ));
     let retained_source = serde_json::from_value(published["source_event_id"].clone()).unwrap();
+    assert_eq!(
+        service.get(&peer, asset, None).await.unwrap()["content"],
+        memory["content"]
+    );
+    assert!(matches!(
+        service
+            .delete(&peer, "cross-member-withdraw", retained_source, "event")
+            .await,
+        Err(AppError::Forbidden)
+    ));
     service
         .delete(&auth, "withdraw-retained-source", retained_source, "event")
         .await
@@ -929,7 +977,7 @@ async fn workspace_archive_extracts_once_across_restart_and_rotation() {
         Err(AppError::NotFound)
     ));
     assert!(
-        service.search(&auth, query).await.unwrap()["hits"]
+        service.search(&peer, query).await.unwrap()["hits"]
             .as_array()
             .unwrap()
             .is_empty()
@@ -1117,7 +1165,7 @@ async fn single_workspace_key_owns_content_but_cannot_delete_turns_or_expand_acc
         .await
         .unwrap();
 
-    let replacement = store.rotate_workspace_key(scope).await.unwrap();
+    let replacement = store.rotate_workspace_key(scope, key.key_id).await.unwrap();
     assert!(matches!(
         client.call(Method::GET, "/v1/whoami", None, None).await,
         Err(AppError::Unauthorized)

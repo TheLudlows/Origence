@@ -2,6 +2,60 @@
 use super::*;
 
 impl SqliteTx {
+    #[cfg(feature = "host")]
+    async fn published_source(&mut self, source: Uuid) -> StorageResult<bool> {
+        sqlite_db::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM oc_versions WHERE tenant_id=? AND workspace_id=? AND source_event_id=?)",
+        )
+        .bind(self.scope.tenant_id)
+        .bind(self.scope.workspace_id)
+        .bind(source)
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(sqlite_err)
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) async fn require_source_reader(&mut self, source: Uuid) -> StorageResult<()> {
+        match self.require_content_owner("event", source).await {
+            Err(StorageError::Forbidden) if self.published_source(source).await? => Ok(()),
+            Err(StorageError::Forbidden) => Err(StorageError::NotFound),
+            result => result,
+        }
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) async fn require_file_reader(&mut self, file: Uuid) -> StorageResult<()> {
+        match self.require_content_owner("file", file).await {
+            Ok(()) => return Ok(()),
+            Err(StorageError::Forbidden) => {}
+            Err(error) => return Err(error),
+        }
+        let mut after = Uuid::nil();
+        loop {
+            let sources: Vec<Uuid> = sqlite_db::query_scalar(
+                "SELECT id FROM oc_events WHERE tenant_id=? AND workspace_id=? AND file_id=?
+                 AND state='active' AND id>? ORDER BY id LIMIT 64",
+            )
+            .bind(self.scope.tenant_id)
+            .bind(self.scope.workspace_id)
+            .bind(file)
+            .bind(after)
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(sqlite_err)?;
+            for source in &sources {
+                if self.published_source(*source).await? {
+                    return Ok(());
+                }
+            }
+            if sources.len() < 64 {
+                return Err(StorageError::NotFound);
+            }
+            after = sources[63];
+        }
+    }
+
     pub(super) async fn create_event_inner(
         &mut self,
         kind: &str,
@@ -173,6 +227,10 @@ impl SqliteTx {
 
     pub(super) async fn event_view_inner(&mut self, id: Uuid) -> StorageResult<Value> {
         self.require_private_source(id).await?;
+        self.scoped_event_view(id).await
+    }
+
+    pub(crate) async fn scoped_event_view(&mut self, id: Uuid) -> StorageResult<Value> {
         let row = sqlite_db::query(
             "SELECT id,kind,content,file_id,created_at FROM oc_events \
              WHERE tenant_id=? AND workspace_id=? AND id=? AND state='active'",

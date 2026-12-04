@@ -1,6 +1,6 @@
 import { api } from "./api.js";
 import {
-  brand, button, cursor, el, empty, field, form, heading, input,
+  brand, button, code, cursor, el, empty, field, form, heading, input,
   labelControl, message, paged, panel, short, submit, themeToggle, type ViewContext,
 } from "./components.js";
 import type { Asset, Page } from "./types.js";
@@ -10,10 +10,12 @@ import { assetDetail } from "./assets.js";
 import { skillReviewPage } from "./skill-review.js";
 import { sessionsPage } from "./sessions.js";
 import { memoryCatalog } from "./memory-catalog.js";
+import { downloadSource } from "./source.js";
 
 const prefix = "/admin/deployment/workspaces";
 type Workspace = { workspace_id: string; name: string };
 type IssuedKey = { key_id: string; token: string };
+type MemberKey = { member_id: string; key_id: string; created_at_ms: number };
 
 export function deploymentConsole(root: HTMLElement, account: string, signal: AbortSignal, logout: () => Promise<void>) {
   const workspaceList = el("div", "workspace-list deployment-workspaces");
@@ -65,7 +67,7 @@ export function deploymentConsole(root: HTMLElement, account: string, signal: Ab
     token.spellcheck = false;
     target.replaceChildren(
       el("p", "muted", "Key 明文仅显示一次，请保存到凭据管理工具。"),
-      field("新工作区 Key", token),
+      field("新成员 Key", token),
     );
     token.focus();
     token.select();
@@ -101,14 +103,14 @@ export function deploymentConsole(root: HTMLElement, account: string, signal: Ab
           button("打开工作区", () => select(workspace)),
         );
         if (key) revealKey(info, key);
-        else info.append(el("p", "muted", "如未收到首次签发的 Key，请打开工作区轮换。"));
+        else info.append(el("p", "muted", "如未收到首次签发的 Key，可在工作区签发新成员 Key。"));
       } catch (error) {
         if (!requestSignal.aborted) message(result, error);
       } finally {
         create.disabled = false;
       }
     }, field("工作区名称", name), create);
-    content.replaceChildren(heading("新建工作区", "创建独立工作区并签发它的 Key。"), panel("工作区", request, result));
+    content.replaceChildren(heading("新建工作区", "创建工作区并签发首个成员 Key。"), panel("工作区", request, result));
     name.focus();
   }
 
@@ -168,31 +170,89 @@ export function deploymentConsole(root: HTMLElement, account: string, signal: Ab
     });
     const keys = () => show("API Key", (target, viewSignal) => {
       const result = el("div");
-      target.append(el("p", "muted", "工作区 ID ", el("span", "mono", workspace.workspace_id)), result);
-      void api.get<{ key: { key_id: string } | null }>(`${base}/keys`, viewSignal).then((page) => {
-        if (viewSignal.aborted) return;
-        const state = el("p", "muted", page.key?.key_id ?? "暂无有效 Key");
-        const rotate = button("轮换工作区 Key", async () => {
-          if (rotate.disabled || !window.confirm("轮换后，旧 Key 将立即失效。继续？")) return;
-          rotate.disabled = true;
-          result.replaceChildren();
-          try {
-            const key = await api.request<IssuedKey>(`${base}/keys/rotate`, { method: "POST", signal: viewSignal });
-            if (!viewSignal.aborted) {
-              state.textContent = key.key_id;
-              revealKey(result, key);
-            }
-          } catch (error) {
-            if (!viewSignal.aborted) message(result, error);
-          } finally {
-            rotate.disabled = false;
+      const list = el("div");
+      const feedback = el("div");
+      const issue = button("签发成员 Key", async () => {
+        if (issue.disabled) return;
+        issue.disabled = true;
+        result.replaceChildren();
+        try {
+          const key = await api.request<IssuedKey>(`${base}/keys`, { method: "POST", signal: viewSignal });
+          if (!viewSignal.aborted) {
+            revealKey(result, key);
+            loadKeys();
           }
-        });
-        target.insertBefore(state, result);
-        target.insertBefore(rotate, result);
-      }).catch((error: unknown) => {
-        if (!viewSignal.aborted) message(result, error);
+        } catch (error) {
+          if (!viewSignal.aborted) message(feedback, error);
+        } finally {
+          issue.disabled = false;
+        }
       });
+      target.append(issue, result, feedback, list);
+      function loadKeys() {
+        list.replaceChildren();
+        paged<MemberKey, string>(list, viewSignal,
+          (after) => api.get(cursor(`${base}/keys`, after), viewSignal),
+          (key) => {
+            const revoke = button("撤销", async () => {
+              if (revoke.disabled || !window.confirm("撤销后，这位成员的 Key 将立即失效。继续？")) return;
+              revoke.disabled = true;
+              try {
+                await api.request(`${base}/keys/${key.member_id}`, { method: "DELETE", signal: viewSignal });
+                if (!viewSignal.aborted) loadKeys();
+              } catch (error) {
+                if (!viewSignal.aborted) message(feedback, error);
+              } finally {
+                revoke.disabled = false;
+              }
+            });
+            return el("div", "actions", el("code", "mono", key.key_id), revoke);
+          },
+          () => empty("暂无有效成员 Key", "签发 Key 后，成员可用它登录这个工作区。"));
+      }
+      loadKeys();
+    });
+    const inspection = () => show("来源、附件和草稿", (target, viewSignal) => {
+      const catalog = el("div");
+      const detail = el("div");
+      let request: AbortController | undefined;
+      const entries = [
+        ["sources", "来源"],
+        ["files", "附件"],
+        ["skills", "Skill 草稿"],
+      ] as const;
+      function open(kind: typeof entries[number][0]) {
+        request?.abort();
+        request = new AbortController();
+        const active = AbortSignal.any([viewSignal, request.signal]);
+        catalog.replaceChildren();
+        detail.replaceChildren();
+        let selection: AbortController | undefined;
+        paged<{ id: string; label: string }, string>(
+          catalog, active,
+          (after) => api.get(cursor(`${base}/content/${kind}`, after), active),
+          (item) => button(`${item.label} · ${short(item.id)}`, async () => {
+            selection?.abort();
+            selection = new AbortController();
+            const signal = AbortSignal.any([active, selection.signal]);
+            detail.replaceChildren();
+            try {
+              if (kind === "files") {
+                const blob = await api.request<Blob>(`${base}/files/${item.id}`, { signal, blob: true });
+                if (!signal.aborted) downloadSource(blob, item.label || item.id);
+              } else {
+                const path = kind === "sources" ? "events" : "skill-candidates";
+                const value = await api.get<unknown>(`${base}/${path}/${item.id}`, signal);
+                if (!signal.aborted) detail.replaceChildren(code(value));
+              }
+            } catch (error) {
+              if (!signal.aborted) message(detail, error);
+            }
+          }, "catalog-row"),
+        );
+      }
+      target.append(el("div", "actions", ...entries.map(([kind, label]) => button(label, () => open(kind)))), catalog, detail);
+      open("sources");
     });
     const sectionButton = (name: string, display: () => void) => {
       const control = button(name, () => {
@@ -206,6 +266,7 @@ export function deploymentConsole(root: HTMLElement, account: string, signal: Ab
     const knowledgeControl = sectionButton("知识", () => assets("knowledge"));
     workspaceNav.replaceChildren(
       sessionsControl, memoryControl, knowledgeControl,
+      sectionButton("来源、附件和草稿", inspection),
       sectionButton("Skill 审核", () => show("Skill 审核", (target, signal) => skillReviewPage(target, `${base}/skill-reviews`, signal))),
       sectionButton("API Key", keys),
     );

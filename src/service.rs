@@ -259,6 +259,7 @@ impl Service {
         }
         tx.require_legacy_identity(&input.identity).await?;
         let (asset, version) = tx.identity_slot(&input.identity).await?;
+        tx.require_content_owner("asset", asset).await?;
         input.check_version(version)?;
         let source = tx.create_event("identified", &input.content, None).await?;
         let job = Self::enqueue(
@@ -312,12 +313,14 @@ impl Service {
         if let Some(v) = cached {
             return Ok(v);
         }
-        if let Some(file) = input.file_id
-            && !tx.file_exists(file).await?
-        {
-            return Err(AppError::NotFound);
+        if let Some(file) = input.file_id {
+            tx.require_content_owner("file", file).await?;
+            if !tx.file_exists(file).await? {
+                return Err(AppError::NotFound);
+            }
         }
         let asset = if let Some(id) = input.asset_id {
+            tx.require_content_owner("asset", id).await?;
             tx.require_not_learning_asset(id).await?;
             let row = tx.asset_metadata(id).await?;
             if row["deleted"] == true
@@ -386,6 +389,7 @@ impl Service {
         if let Some(v) = cached {
             return Ok(v);
         }
+        tx.require_content_owner("asset", id).await?;
         tx.require_not_learning_asset(id).await?;
         if tx.is_semantic_asset(id).await? {
             return Err(AppError::Conflict(
@@ -495,6 +499,7 @@ impl Service {
         if linked.is_none() {
             match tx.event_view(id).await {
                 Ok(value) if value["kind"] != "session_turn" => {
+                    tx.require_source_reader(id).await?;
                     tx.commit().await?;
                     return Ok(value);
                 }
@@ -542,6 +547,8 @@ impl Service {
             return Ok(v);
         }
         let row = tx.job_row(id).await?;
+        tx.require_member_owner(decode(row["created_by"].clone())?)
+            .await?;
         let state = row["state"].as_str().unwrap_or("");
         // Improve's model job can be completed while its Ingest children are
         // still publishing. Explicit cancellation releases only the unfinished
@@ -600,6 +607,7 @@ impl Service {
         if target == "event" && tx.native_archive_turn_for_source(id).await?.is_some() {
             return Err(AppError::Forbidden);
         }
+        tx.require_content_owner(target, id).await?;
         let changed = match target {
             "asset" => tx.delete_asset(id).await?,
             "event" => tx.retract_event(id).await?,
@@ -692,6 +700,7 @@ impl Service {
     }
     pub async fn file(&self, a: &AuthContext, id: Uuid) -> Result<Vec<u8>> {
         let mut tx = self.read(a, Permission::Write).await?;
+        tx.require_file_reader(id).await?;
         let expected = tx.file_hash(id).await?.ok_or(AppError::NotFound)?;
         tx.commit().await?;
         let bytes = self
@@ -705,6 +714,7 @@ impl Service {
             ));
         }
         let mut tx = self.read(a, Permission::Write).await?;
+        tx.require_file_reader(id).await?;
         if !tx.file_visible(id).await? {
             return Err(AppError::NotFound);
         }

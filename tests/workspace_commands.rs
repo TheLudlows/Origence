@@ -50,7 +50,10 @@ async fn workspace_command_replay_preserves_original_creator_after_revocation() 
     .unwrap();
     tx.finish_command(receipt.clone()).await.unwrap();
     tx.commit().await.unwrap();
-    let key = store.rotate_workspace_key(first.scope).await.unwrap();
+    let key = store
+        .rotate_workspace_key(first.scope, first.principal_id)
+        .await
+        .unwrap();
     let second = store.authenticate(&key.token).await.unwrap();
     let mut tx = store.begin(second).await.unwrap();
     assert_eq!(
@@ -108,7 +111,9 @@ async fn ordinary_commands_keep_principal_isolation() {
         .authorize_deployment_workspace(&administrator, admin.scope.workspace_id)
         .await
         .unwrap();
-    for auth in [&admin, &other] {
+    let peer_key = store.seed_workspace_key(admin.scope).await.unwrap();
+    let peer = store.authenticate(&peer_key.token).await.unwrap();
+    for auth in [&admin, &other, &peer] {
         let mut tx = store.begin(auth.clone()).await.unwrap();
         assert!(
             tx.begin_command("memory.create", "same-key", "same-input")
@@ -126,10 +131,23 @@ async fn ordinary_commands_keep_principal_isolation() {
             .fetch_all(store.pool())
             .await
             .unwrap();
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 3);
     for (principal, domain) in rows {
         assert_eq!(domain, format!("principal:{principal}"));
     }
+    let rotated = store
+        .rotate_workspace_key(admin.scope, admin.principal_id)
+        .await
+        .unwrap();
+    let rotated = store.authenticate(&rotated.token).await.unwrap();
+    let mut tx = store.begin(rotated).await.unwrap();
+    assert_eq!(
+        tx.begin_command("memory.create", "same-key", "same-input")
+            .await
+            .unwrap(),
+        Some(json!({"creator":admin.principal_id}))
+    );
+    tx.rollback().await.unwrap();
 }
 
 #[cfg(feature = "host")]

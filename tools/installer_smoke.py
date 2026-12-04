@@ -461,8 +461,8 @@ def smoke(binary, claude, codex, root, browser):
                 "Setup must allow private turn archiving to be paused")
         session, _ = request(endpoint + "/v1/session", headers={"Authorization": "Bearer " + config["token"]})
         agent = json.loads(state.read_text(encoding="utf-8"))["agent"]
-        replacement_key, _ = request(endpoint + "/admin/deployment/workspaces/" + config["workspace"] + "/keys/rotate",
-                                     headers=admin, method="POST")
+        replacement_key, _ = request(endpoint + "/v1/key/rotate",
+                                     headers={"Authorization": "Bearer " + config["token"]}, method="POST")
         installer(env, ["uninstall"], forbidden, entry=deploy_cmd, cwd=root)
         remaining = json.loads(state.read_text(encoding="utf-8"))
         require("deploy" not in remaining and remaining["agent"] == agent,

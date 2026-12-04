@@ -172,6 +172,7 @@ impl Service {
             .await?;
             return Self::finish(tx,json!({"state":"duplicate","asset_id":plan.asset,"version":plan.expected_version,"source_event_id":source})).await;
         }
+        tx.require_content_owner("asset", plan.asset).await?;
         let job = Self::enqueue(
             &mut tx,
             JobPayload::SemanticPublish {

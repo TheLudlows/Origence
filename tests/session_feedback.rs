@@ -653,10 +653,13 @@ async fn session_scope_live_permissions_and_revoked_principals_gate_all_surfaces
     }
     s.engine
         .relational()
-        .rotate_workspace_key(Scope {
-            tenant_id: writer.tenant_id,
-            workspace_id: writer.workspace_id,
-        })
+        .rotate_workspace_key(
+            Scope {
+                tenant_id: writer.tenant_id,
+                workspace_id: writer.workspace_id,
+            },
+            writer.id,
+        )
         .await
         .unwrap();
     for result in [
@@ -1790,7 +1793,7 @@ async fn session_http_contract_validates_fields_permissions_and_idempotency() {
     let replacement = s
         .engine
         .relational()
-        .rotate_workspace_key(scope)
+        .rotate_workspace_key(scope, a.id)
         .await
         .unwrap();
     for url in [&turn_url, &feedback_url, &raw_url] {

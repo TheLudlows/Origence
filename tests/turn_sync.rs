@@ -522,7 +522,7 @@ async fn turn_sync_pairs_both_clients_and_replays_lost_receipts_without_leaking_
         .await
         .unwrap();
     assert_eq!(admin_catalog, threads);
-    let admin_first_page = admin
+    let mut admin_first_page = admin
         .call(
             Method::GET,
             &format!("{workspace}/sessions/{session}/threads/{thread}/turns?limit=1"),
@@ -531,6 +531,12 @@ async fn turn_sync_pairs_both_clients_and_replays_lost_receipts_without_leaking_
         )
         .await
         .unwrap();
+    let extraction = admin_first_page["turns"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("memory_extraction")
+        .unwrap();
+    assert_eq!(extraction["operation"], "extract");
     assert_eq!(admin_first_page, first_page);
     server.abort();
     assert!(server.await.unwrap_err().is_cancelled());

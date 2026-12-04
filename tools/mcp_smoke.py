@@ -546,8 +546,7 @@ def exercise_global_knowledge(host, mcp, other, admin):
         release = mcp.tool("context_get", args)
         require(release["content"] == content and release["version"] == 1 and release["scope"] == "global",
                 "MCP get lost the global release's pinned version")
-        shared = other.tool("context_get", args)
-        require(shared["content"] == content, "Workspace Key lost explicit access to a shared release")
+        other.error("context_get", args, -32600, "NOT_FOUND: resource not found")
         query = {"query": "MCPGLOBALPOLICY"}
         require(not other.tool("context_search", query)["hits"],
                 "Default Search included another workspace's knowledge")
@@ -685,8 +684,7 @@ def main():
             exercise(mcp, asset_id, workspace_id)
             exercise_global_knowledge(host, mcp, other_mcp, admin)
             writer_session = exercise_private_archive(mcp, other_mcp, turn)
-            host.token = admin
-            token = host.request(f"/admin/deployment/workspaces/{workspace_id}/keys/rotate", {})["token"]
+            token = host.request("/v1/key/rotate", {})["token"]
             forbidden.append(token)
             for name in TOOL_FIELDS:
                 mcp.unauthorized("tools/call", {"name": name, "arguments": {}})

@@ -1,6 +1,6 @@
 //! HTTP endpoints for deployment administrators.
 use super::foundation::{PublishInput, ReviewDecision};
-use super::http::{CursorPage, Upload, key, token, uncached_json};
+use super::http::{CursorPage, Upload, file_download, key, token, uncached_json};
 use crate::{
     error::Result,
     memory_semantics::SemanticMemoryInput,
@@ -13,7 +13,7 @@ use axum::{
     extract::{Path, Query, State},
     http::HeaderMap,
     response::IntoResponse,
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -24,10 +24,13 @@ pub(super) fn routes() -> Router<Service> {
         .route("/admin/deployment/me", get(me))
         .route("/admin/deployment/workspaces", get(workspaces))
         .route("/admin/deployment/workspaces/{workspace}", put(provision))
-        .route("/admin/deployment/workspaces/{workspace}/keys", get(keys))
         .route(
-            "/admin/deployment/workspaces/{workspace}/keys/rotate",
-            post(rotate_key),
+            "/admin/deployment/workspaces/{workspace}/keys",
+            get(keys).post(issue_key),
+        )
+        .route(
+            "/admin/deployment/workspaces/{workspace}/keys/{member}",
+            delete(revoke_key),
         )
         .route(
             "/admin/deployment/workspaces/{workspace}/sessions",
@@ -94,6 +97,18 @@ pub(super) fn routes() -> Router<Service> {
             post(upload),
         )
         .route(
+            "/admin/deployment/workspaces/{workspace}/files/{file}",
+            get(inspect_file),
+        )
+        .route(
+            "/admin/deployment/workspaces/{workspace}/content/{kind}",
+            get(inspect_content),
+        )
+        .route(
+            "/admin/deployment/workspaces/{workspace}/skill-candidates/{id}",
+            get(inspect_draft),
+        )
+        .route(
             "/admin/deployment/workspaces/{workspace}/jobs/{job}",
             get(job),
         )
@@ -126,22 +141,40 @@ async fn keys(
     State(service): State<Service>,
     headers: HeaderMap,
     Path(workspace): Path<Uuid>,
+    Query(page): Query<CursorPage>,
 ) -> Result<impl IntoResponse> {
     Ok(uncached_json(
         service
-            .deployment_workspace_key(token(&headers)?, workspace)
+            .deployment_workspace_keys(
+                token(&headers)?,
+                workspace,
+                page.after.unwrap_or_default(),
+                page.limit.unwrap_or(50),
+            )
             .await?,
     ))
 }
 
-async fn rotate_key(
+async fn issue_key(
     State(service): State<Service>,
     headers: HeaderMap,
     Path(workspace): Path<Uuid>,
 ) -> Result<impl IntoResponse> {
     Ok(uncached_json(
         service
-            .rotate_deployment_workspace_key(token(&headers)?, workspace)
+            .issue_deployment_workspace_key(token(&headers)?, workspace)
+            .await?,
+    ))
+}
+
+async fn revoke_key(
+    State(service): State<Service>,
+    headers: HeaderMap,
+    Path((workspace, member)): Path<(Uuid, Uuid)>,
+) -> Result<impl IntoResponse> {
+    Ok(uncached_json(
+        service
+            .revoke_deployment_workspace_key(token(&headers)?, workspace, member)
             .await?,
     ))
 }
@@ -485,10 +518,60 @@ async fn job(
     headers: HeaderMap,
     Path((workspace, job)): Path<(Uuid, Uuid)>,
 ) -> Result<impl IntoResponse> {
+    Ok(uncached_json(
+        service
+            .inspect_job(token(&headers)?, workspace, job)
+            .await?,
+    ))
+}
+
+async fn inspect_file(
+    State(service): State<Service>,
+    headers: HeaderMap,
+    Path((workspace, file)): Path<(Uuid, Uuid)>,
+) -> Result<impl IntoResponse> {
     let auth = service
         .authorize_deployment_workspace(token(&headers)?, workspace)
         .await?;
-    Ok(uncached_json(service.job(&auth, job).await?))
+    Ok(file_download(service.file(&auth, file).await?))
+}
+
+async fn inspect_content(
+    State(service): State<Service>,
+    headers: HeaderMap,
+    Path((workspace, kind)): Path<(Uuid, String)>,
+    Query(page): Query<CursorPage>,
+) -> Result<impl IntoResponse> {
+    Ok(uncached_json(
+        service
+            .inspect_workspace_content(
+                token(&headers)?,
+                workspace,
+                &kind,
+                page.after.unwrap_or_default(),
+                page.limit.unwrap_or(50),
+            )
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DraftRevision {
+    revision: Option<u32>,
+}
+
+async fn inspect_draft(
+    State(service): State<Service>,
+    headers: HeaderMap,
+    Path((workspace, candidate)): Path<(Uuid, Uuid)>,
+    Query(query): Query<DraftRevision>,
+) -> Result<impl IntoResponse> {
+    Ok(uncached_json(
+        service
+            .inspect_skill_draft(token(&headers)?, workspace, candidate, query.revision)
+            .await?,
+    ))
 }
 
 async fn job_action(

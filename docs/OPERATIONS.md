@@ -138,7 +138,7 @@ SQLite 在远端提交后才发布权威版本。超时未知时检查当前组�
 | Embedding | `OC_EMBEDDING_BASE_URL` | `OC_EMBEDDING_API_KEY` | `OC_EMBEDDING_MODEL` |
 | 会话自动提取、显式提取、摘要、图提取和 Improve | `OC_EXTRACTION_BASE_URL` | `OC_EXTRACTION_API_KEY` | `OC_EXTRACTION_MODEL` |
 
-单 Key 工作空间的自动提取会将归档问答发送到配置的提取端点。原文继续存放在私有 AnySeek 归档，SQLite 保存任务、来源证明与私有候选。候选序列化结果每轮最多 128 KiB，仅归档逻辑 Key 可读。用户通过 Retain 确认单条候选后，独立发布作业把它写入工作区索引。归档提交成功后如果回执丢失，客户端可重放原请求补齐提取任务并取得同一回执。
+工作空间的自动提取会将归档问答发送到配置的提取端点。原文继续存放在私有 AnySeek 归档，SQLite 保存任务、来源证明与私有候选。候选序列化结果每轮最多 128 KiB，通过归档逻辑 Key 或部署管理员的管理接口读取。用户通过 Retain 确认单条候选后，独立发布作业把它写入工作区索引。归档提交成功后如果回执丢失，客户端可重放原请求补齐提取任务并取得同一回执。
 
 任一专用地址为空时，该模型沿用 `OC_MODEL_BASE_URL`，其专用 key 为空时沿用
 `OC_MODEL_API_KEY`。填写专用地址后，该地址只使用对应的专用 key，留空即不发送

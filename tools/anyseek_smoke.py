@@ -100,8 +100,7 @@ def mcp_contract(binary, env, directory):
         require(host.publish("AnySeek smoke policy now requires token review.") == asset, "update changed asset ID")
         require(client.tool("context_search", {"query": "approval"})["hits"] == [], "superseded version remained searchable")
         require(client.tool("context_get", {"asset_id": asset, "version": 1})["content"] == old, "historical source changed")
-        host.token = administrator
-        token = host.request(f"/admin/deployment/workspaces/{workspace['workspace_id']}/keys/rotate", {})["token"]
+        token = host.request("/v1/key/rotate", {})["token"]
         forbidden.append(token)
         client.unauthorized("tools/call", {"name": "context_search", "arguments": {"query": "token"}})
     # Reopen the same authorities and projection through its HTTP MCP endpoint.

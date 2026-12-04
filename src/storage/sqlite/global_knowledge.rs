@@ -196,16 +196,29 @@ impl SqliteTx {
                 "invalid global knowledge page",
             ));
         }
-        let sql = format!(
-            "SELECT {RELEASE_FIELDS} FROM oc_global_knowledge WHERE state=? AND id>? ORDER BY id LIMIT ?"
-        );
-        let rows: Vec<GlobalRelease> = sqlite_db::query_as(&sql)
-            .bind(moderation_state.unwrap_or("approved"))
-            .bind(after)
-            .bind((limit + 1) as i64)
-            .fetch_all(&mut *self.tx)
-            .await
-            .map_err(sqlite_err)?;
+        let rows: Vec<GlobalRelease> = if let Some(state) = moderation_state {
+            let sql = format!(
+                "SELECT {RELEASE_FIELDS} FROM oc_global_knowledge WHERE state=? AND id>? ORDER BY id LIMIT ?"
+            );
+            sqlite_db::query_as(&sql)
+                .bind(state)
+                .bind(after)
+                .bind((limit + 1) as i64)
+                .fetch_all(&mut *self.tx)
+                .await
+        } else {
+            let sql = format!(
+                "SELECT {RELEASE_FIELDS} FROM oc_global_knowledge WHERE tenant_id=? AND workspace_id=? AND state='approved' AND id>? ORDER BY id LIMIT ?"
+            );
+            sqlite_db::query_as(&sql)
+                .bind(self.scope.tenant_id)
+                .bind(self.scope.workspace_id)
+                .bind(after)
+                .bind((limit + 1) as i64)
+                .fetch_all(&mut *self.tx)
+                .await
+        }
+        .map_err(sqlite_err)?;
         let next = (rows.len() > limit).then(|| rows[limit - 1].id);
         let items: Vec<_> = rows
             .iter()
@@ -221,7 +234,7 @@ impl SqliteTx {
         private: bool,
     ) -> StorageResult<GlobalRelease> {
         let row = self.global_header(id).await?;
-        if !private && row.state != "approved" {
+        if !private && (row.scope != self.scope || row.state != "approved") {
             return Err(StorageError::NotFound);
         }
         Ok(row)

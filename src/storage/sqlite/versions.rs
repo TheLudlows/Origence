@@ -9,14 +9,15 @@ impl SqliteTx {
     ) -> StorageResult<Uuid> {
         let id = Uuid::new_v4();
         sqlite_db::query(
-            "INSERT INTO oc_assets(tenant_id, workspace_id, id, kind, title, created_at) \
-             VALUES (?, ?, ?, 'knowledge', ?, ?)",
+            "INSERT INTO oc_assets(tenant_id, workspace_id, id, kind, title, created_at, created_by) \
+             VALUES (?, ?, ?, 'knowledge', ?, ?, ?)",
         )
         .bind(self.scope.tenant_id)
         .bind(self.scope.workspace_id)
         .bind(id)
         .bind(title)
         .bind(now_ms())
+        .bind(self.principal_id)
         .execute(&mut *self.tx)
         .await
         .map_err(sqlite_err)?;
