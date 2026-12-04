@@ -165,6 +165,31 @@ async fn missing(client: &HostClient, path: &str) {
     ));
 }
 
+async fn check_recall_citation(room: &Room, query: &Value, document: &Value) {
+    let hits = room
+        .search(&room.peer, id(query, "query"), &room.library)
+        .await;
+    assert_eq!(hits.as_array().unwrap().len(), 1);
+    let hit = &hits[0];
+    assert_eq!(hit["asset_id"], document["asset_id"]);
+    assert_eq!(hit["version"], document["version"]);
+    assert_eq!(hit["source_event_id"], document["source_event_id"]);
+
+    let bundle = post(&room.peer, "/v1/context", query.clone(), "context")
+        .await
+        .unwrap();
+    let items = bundle["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    let evidence = &items[0];
+    assert_eq!(evidence["route"], "knowledge");
+    let provenance = &evidence["provenance"];
+    assert_eq!(provenance["asset_id"], hit["asset_id"]);
+    assert_eq!(provenance["asset_version"], hit["version"]);
+    assert_eq!(provenance["chunk_id"], hit["chunk_id"]);
+    assert_eq!(provenance["source_event_id"], hit["source_event_id"]);
+    assert_eq!(provenance["locator"], hit["locator"]);
+}
+
 async fn action(
     client: &HostClient,
     draft: &Draft,
@@ -390,10 +415,6 @@ async fn check_publication(
     assert_eq!(room.job(&published).await["outcome"], "published");
     assert!(!worker::process_next(&room.service).await.unwrap());
     assert_eq!(
-        room.search(&room.peer, marker, &room.library).await[0]["asset_id"],
-        published["asset_id"]
-    );
-    assert_eq!(
         room.search(&room.peer, marker, &room.other_library).await,
         json!([])
     );
@@ -408,6 +429,7 @@ async fn check_publication(
         source["source_event_id"]
     );
     assert_eq!(found["promotion_sources"][0]["memory"]["version"], 1);
+    check_recall_citation(&room, &query, &found).await;
 
     let updated = room.memory("release", "newreleasefixture", 1).await;
     assert_eq!(source["asset_id"], updated["asset_id"]);
@@ -419,10 +441,7 @@ async fn check_publication(
     let after = get(&room.peer, &document).await;
     assert_eq!(after["content"], found["content"]);
     assert_eq!(after["promotion_sources"], json!([]));
-    assert_eq!(
-        room.search(&room.peer, marker, &room.library).await[0]["asset_id"],
-        published["asset_id"]
-    );
+    check_recall_citation(&room, &query, &after).await;
     assert_eq!(
         action(&room.owner, &draft, 2, "publish", "published-replay")
             .await

@@ -18,18 +18,23 @@ const deploymentWorkspacePath = new RegExp(`^/admin/deployment/workspaces/${uuid
 const deploymentKeys = new RegExp(`^/admin/deployment/workspaces/${uuid}/keys$`);
 const deploymentKey = new RegExp(`^/admin/deployment/workspaces/${uuid}/keys/${uuid}$`);
 const deploymentPath = new RegExp(`^/admin/deployment/workspaces(?:/${uuid}/(?:session-threads|sessions(?:/${uuid}/(?:threads/${uuid}/)?turns)?|assets|knowledge-bases|skill-reviews(?:/${uuid})?))?$`);
-const deploymentContentPost = new RegExp(`^/admin/deployment/workspaces/${uuid}/(?:knowledge|knowledge-bases|files|memories/(?:identified|semantic)|assets/${uuid}/restore|jobs/${uuid}/(?:retry|cancel)|skill-reviews/${uuid}/(?:decision|publish))$`);
+const deploymentContentPost = new RegExp(`^/admin/deployment/workspaces/${uuid}/(?:knowledge|knowledge-bases|files|memories/(?:identified|semantic)|assets/${uuid}/restore|jobs/${uuid}/(?:retry|cancel)|skill-reviews/${uuid}/(?:decision|publish)|memory-promotions/${uuid}/review)$`);
 const deploymentContentItem = new RegExp(`^/admin/deployment/workspaces/${uuid}/(?:assets|events)/${uuid}$`);
-const deploymentInspection = new RegExp(`^/admin/deployment/workspaces/${uuid}/(?:(?:files|skill-candidates)/${uuid}|content/(?:sources|files|skills))$`);
+const deploymentInspection = new RegExp(`^/admin/deployment/workspaces/${uuid}/(?:(?:files|skill-candidates|memory-promotions)/${uuid}|content/(?:sources|files|skills))$`);
 const deploymentJob = new RegExp(`^/admin/deployment/workspaces/${uuid}/jobs/${uuid}$`);
 const globalReviewRead = new RegExp(`^/admin/deployment/global-knowledge(?:/${uuid})?$`);
 const globalReviewWrite = new RegExp(`^/admin/deployment/global-knowledge/${uuid}/review$`);
+const promotionDraft = new RegExp(`^/v1/memory-promotions/${uuid}$`);
 const rules: [string, RegExp][] = [
   ["GET", /^\/health\/(live|ready)$/],
   ["GET", /^\/v1\/(whoami|session|session-threads|assets|knowledge-bases)$/],
   ["POST", /^\/v1\/key\/rotate$/],
   ["GET", new RegExp(`^/v1/global-knowledge(?:/${uuid})?$`)],
   ["POST", /^\/v1\/global-knowledge$/],
+  ["POST", /^\/v1\/memory-promotions$/],
+  ["GET", promotionDraft],
+  ["PUT", promotionDraft],
+  ["POST", new RegExp(`^/v1/memory-promotions/${uuid}/review$`)],
   ["GET", new RegExp(`^/v1/sessions/${uuid}/(?:threads/${uuid}/)?turns$`)],
   ["DELETE", new RegExp(`^/v1/sessions/${uuid}(?:/turns/${uuid})?$`)],
   [
