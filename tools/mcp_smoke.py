@@ -38,19 +38,19 @@ TOOL_FIELDS = {
     "context_search": {
         "query": "string", "mode": "string", "limit": "integer",
         "allow_partial": "boolean", "components": "object",
-        "memory_identity": "object",
+        "memory_identity": "object", "knowledge_base_id": "string",
     },
     "context_resolve": {
         "query": "string", "mode": "string", "budget_tokens": "integer",
         "allow_partial": "boolean", "components": "object",
-        "memory_identity": "object",
+        "memory_identity": "object", "knowledge_base_id": "string",
     },
     "context_bundle": {
         "query": "string", "mode": "string", "allow_partial": "boolean",
         "budget": "integer", "routes": "array", "memory_identity": "object",
         "as_of_ms": "integer",
         "applicability_context": "array", "session_id": "string",
-        "exclude_session_id": "string",
+        "exclude_session_id": "string", "knowledge_base_id": "string",
     },
     "context_get": {"asset_id": "string", "version": "integer", "scope": "string"},
     "context_memory_retain": {
@@ -448,6 +448,7 @@ def check_tools(mcp):
             memory_identity_schema(root, properties["identity"])
             continue
         require(nullable(root, properties["memory_identity"]), "memory identity no longer accepts null")
+        require(nullable(root, properties["knowledge_base_id"]), "knowledge base filter no longer accepts null")
         require(properties["mode"].get("default") == "keyword", "retrieval default mode changed")
         require(properties["allow_partial"].get("default") is False, "partial retrieval default changed")
         memory_identity_schema(root, properties["memory_identity"])
@@ -538,6 +539,37 @@ def exercise(mcp, asset_id, workspace_id):
     # The same live connection must remain usable after errors.
     require(mcp.tool("context_get", {"asset_id": asset_id})["content"] == CONTENT,
             "MCP session failed to recover after invalid tool calls")
+
+
+def exercise_knowledge_bases(host, mcp, other, memory_id):
+    libraries = {}
+    for label in ("operations", "engineering"):
+        base_id = host.request("/v1/knowledge-bases", {"name": label})["knowledge_base_id"]
+        content = f"{QUERY} is documented in the {label} handbook."
+        host.forbidden.append(content)
+        accepted = host.request("/v1/knowledge", {
+            "title": "MCP policy", "content": content, "format": "text", "knowledge_base_id": base_id,
+        })
+        libraries[base_id] = (host.wait_for_publication(accepted), content)
+
+    for base_id, (asset_id, content) in libraries.items():
+        query = {"query": QUERY, "knowledge_base_id": base_id}
+        hits = mcp.tool("context_search", query)["hits"]
+        require([hit["asset_id"] for hit in hits] == [asset_id],
+                "MCP search returned assets outside the selected base or missed its document")
+        resolved = mcp.tool("context_resolve", query)
+        require(content in resolved["rendered_context"] and
+                [ref["asset_id"] for ref in resolved["sources"]] == [asset_id],
+                "MCP resolve did not restrict its content and citations to the selected base")
+        bundle = mcp.tool("context_bundle", query)
+        items = [(item["route"], item["provenance"]["asset_id"]) for item in bundle["items"]]
+        require(content in bundle["rendered_context"] and len(items) == 2 and
+                set(items) == {("memory", memory_id), ("knowledge", asset_id)},
+                "MCP bundle did not scope knowledge independently of memory")
+
+    foreign_query = {"query": QUERY, "knowledge_base_id": next(iter(libraries))}
+    for name in ("context_search", "context_resolve", "context_bundle"):
+        other.error(name, foreign_query, -32600, "NOT_FOUND: resource not found")
 
 
 def exercise_global_knowledge(host, mcp, other, admin):
@@ -694,6 +726,7 @@ def main():
             for peer in (mcp, other_mcp):
                 peer.initialize("2025-11-25", "2025-11-25")
             exercise(mcp, asset_id, workspace_id)
+            exercise_knowledge_bases(host, mcp, other_mcp, asset_id)
             exercise_global_knowledge(host, mcp, other_mcp, admin)
             writer_session = exercise_private_archive(mcp, other_mcp, turn)
             token = host.request("/v1/key/rotate", {})["token"]
@@ -712,8 +745,8 @@ def main():
                     "archive changed after host restart")
             require(mcp.tool("context_get", {"asset_id": asset_id})["content"] == CONTENT,
                     "MCP failed to reopen after host restart")
-        print("PASS: HTTP MCP version negotiation, schemas, global lookup, safe errors, live revocation and reopen",
-              flush=True)
+        print("PASS: HTTP MCP negotiation, schemas, filtered knowledge, global lookup, safe errors, "
+              "live revocation and reopen", flush=True)
 
 
 if __name__ == "__main__":
