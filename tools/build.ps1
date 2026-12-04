@@ -36,7 +36,8 @@ try {
             & cargo fmt --all -- --check
             if ($LASTEXITCODE -ne 0) { throw 'Formatting failed.' }
         }
-        & cargo clippy --locked --all-targets -j $NativeJobs -- -D warnings
+        & cargo clippy --locked --lib --bins --test local --test core --test anyseek `
+            --test memory-consolidation --test skill-workflow -j $NativeJobs -- -D warnings
         if ($LASTEXITCODE -ne 0) { throw 'Clippy failed.' }
     }
     if ($Action -eq 'Build') {

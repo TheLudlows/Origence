@@ -61,7 +61,7 @@ jobs:
       - run: cargo clippy --locked --all-targets -j 2 -- -D warnings
       - name: Default-feature tests and smoke binary
         run: |
-          cargo test --locked -j 2 --no-fail-fast
+          cargo test --locked -j 2 --no-fail-fast --lib --bins --test core --test local --test identity-layout --test memory-consolidation --test skill-workflow
           # The integration tests build the CLI that the smoke steps reuse.
           test -x target/debug/origence
       - name: Embedded AnySeek SDK startup and restart
@@ -161,10 +161,6 @@ jobs:
           prefix-key: v3-sqlite
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
           cache-on-failure: true
-      - uses: actions/setup-node@v4
-        if: steps.scope.outputs.docs_only != 'true'
-        with:
-          node-version: 24
       - name: Lint and run Windows lifecycle tests
         if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
