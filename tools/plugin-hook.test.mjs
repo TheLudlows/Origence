@@ -79,10 +79,8 @@ test("all-directory archiving accepts private plugin data under the home directo
   const server = createServer(async (req, res) => {
     requests++;
     res.setHeader("Content-Type", "application/json");
-    if (req.url === "/v1/whoami") {
-      res.end(JSON.stringify({ workspace_id: workspace, tenant_id: tenant, role: "workspace" }));
-    } else if (req.url === "/v1/session") {
-      res.end(JSON.stringify({ workspace_id: workspace, key_id: key, session_id: session }));
+    if (req.url === "/v1/session") {
+      res.end(JSON.stringify({ tenant_id: tenant, workspace_id: workspace, key_id: key, session_id: session }));
     } else if (req.method === "POST" && req.url === `/v1/sessions/${session}/turns`) {
       let body = "";
       for await (const bytes of req) body += bytes.toString("utf8");
@@ -120,6 +118,7 @@ test("all-directory archiving accepts private plugin data under the home directo
   assert.equal(requests, 0);
 
   assert.equal(await syncArchive(context, prompt, "*"), undefined);
+  assert.equal(requests, 1);
   assert.equal(await syncArchive(context, stop, "*"), undefined);
   assert.equal(saved.length, 1);
   assert.equal(saved[0].question, "Question from home");

@@ -10,7 +10,6 @@ export const clientId = value => typeof value === "string" && /^[a-zA-Z0-9_\-.:]
   ? value : null;
 export const rawUuid = (value = NIL) => Buffer.from(value.replaceAll("-", ""), "hex");
 export const pathBytes = path => Buffer.from(toNamespacedPath(path));
-export const workspaceRole = role => ["writer", "admin", "workspace"].includes(role);
 
 export function digest(domain, ...parts) {
   const hash = createHash("sha256").update(domain);
@@ -82,18 +81,16 @@ export function host(base, token, workspace, signal) {
 }
 
 export async function identify(client, workspace) {
-  const who = await client.call("/v1/whoami");
-  const actual = uuid(who.workspace_id);
-  if (!workspaceRole(who.role)) return null;
-  if (!actual || workspace && workspace !== actual) throw new Error("workspace changed");
-  const scoped = client.withWorkspace(actual);
-  const session = await scoped.call("/v1/session");
+  const session = await client.call("/v1/session");
+  const actual = uuid(session.workspace_id);
   const logicalKey = uuid(session.key_id);
-  if (uuid(session.workspace_id) !== actual || !logicalKey) throw new Error("session scope changed");
+  const tenant = uuid(session.tenant_id);
+  const sessionId = uuid(session.session_id);
+  if (!actual || !logicalKey || !tenant || !sessionId || workspace && workspace !== actual)
+    throw new Error("session scope changed");
   return {
-    host: scoped,
-    target: { tenant: uuid(who.tenant_id), workspace: actual,
-      logical_key: logicalKey, session: uuid(session.session_id) },
+    host: client.withWorkspace(actual),
+    target: { tenant, workspace: actual, logical_key: logicalKey, session: sessionId },
   };
 }
 

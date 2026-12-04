@@ -1,6 +1,6 @@
 {
   "name": "origence",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Retrieve Origence workspace materials and report private Run metadata.",
   "mcpServers": "./codex.mcp.json",
   "hooks": "./hooks/codex.json"

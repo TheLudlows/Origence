@@ -134,7 +134,7 @@ async function deliver(queue, context, target) {
   return queue.send(async () => {
     if (!queue.read().pending.length) return;
     const identity = await identify(scopedHost(context), context.workspace);
-    if (!identity || !sameTarget(identity.target, target)) throw new Error("archive scope changed");
+    if (!sameTarget(identity.target, target)) throw new Error("archive scope changed");
     const path = "/v1/sessions/" + target.session + "/turns";
     let notice;
     for (let index = 0; index < 4; index++) {
@@ -188,8 +188,7 @@ export async function syncArchive(context, input, configured) {
   let target = snapshot.target;
   if (!target) {
     if (event.kind !== "UserPromptSubmit" || !event.text) return;
-    target = (await identify(scopedHost(context), workspace))?.target;
-    if (!target?.tenant || !target.session) return;
+    target = (await identify(scopedHost(context), workspace)).target;
   }
   if (!uuid(target.tenant) || !uuid(target.workspace) || !uuid(target.logical_key) || !uuid(target.session) ||
       workspace && target.workspace !== workspace) throw new Error("invalid archive target");

@@ -57,7 +57,10 @@ impl Service {
         let session_id = tx.private_session_id().await?;
         let key_id = tx.private_key_id().await?;
         tx.commit().await?;
-        Ok(json!({"session_id":session_id,"key_id":key_id,"workspace_id":a.workspace_id}))
+        Ok(json!({
+            "session_id":session_id, "key_id":key_id,
+            "tenant_id":a.tenant_id, "workspace_id":a.workspace_id
+        }))
     }
     pub async fn archive_turn(
         &self,
