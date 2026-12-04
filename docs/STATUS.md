@@ -16,7 +16,7 @@ Claude Code 与 Codex 已通过同 Key 会话互读。双向 Skill 复用已在�
 | Skill | [从固定知识版本起草及提交审阅](SKILL-CANDIDATE-CLI.zh-CN.md#从固定知识版本起草)、[选定经历 CLI](SKILL-CANDIDATE-CLI.zh-CN.md)、选定审阅包、精确批准、不可变发布、在线下载。单 Key 工作区由管理员审核，批准后单独发布。历史 Windows 公开样例验证了两端原生加载及撤回来源后的访问限制。见[实测记录](../evals/pilot/native-skill.windows.json) | 两场景未见题跨端复用与独立核验、受管在线重载 |
 | Run 退役 | 清除 Run 专属 HTTP、MCP、库、活动观测和数据库结构。[退役记录](contracts/runs.zh-CN.md) | 详见 #216 验收证据。 |
 | 检索与上下文组装 | AnySeek 全文、向量、一跳图候选与权威复核。默认关键词检索要求查询词项全部出现。真实引擎本地回归通过。日常上下文按预算组装带业务日期、时间线和固定引用的归纳事实，控制台可核对原始来源。[证据包契约](contracts/evidence-bundle.zh-CN.md) | 当前后端的模型检索质量、容量与延迟验收 |
-| 会话与反馈 | AnySeek 保存新轮次的正文和目录，按逻辑 Key 隔离。控制台「会话」显示已保存的问答。支持按 ID 与序号读取、关键词与向量召回、显式反馈。工作空间保留原始会话。经验可用人工确认或固定文档版本直接提交，也可走 Improve。 | 在 P0 双场景任务中核对会话和反馈证据 |
+| 会话与反馈 | AnySeek 保存新轮次的正文和目录，按逻辑 Key 隔离。控制台「会话」显示已保存的问答。支持按 ID 与序号读取、关键词与向量召回、显式反馈。工作空间保留原始会话。通过 Retain 提交经人工确认或有固定文档依据的经验，也可显式将会话反馈交给 Improve 作业核验。 | 在 P0 双场景任务中核对会话和反馈证据 |
 | Node.js 管理界面 | 工作空间 Key 登录、部署管理员跨空间查看和全局知识审核，以及受限目录、异步入库、固定版本与来源。工作区概览显示 ID 和服务就绪状态。管理员通过账号进入实例管理。 [#76](https://github.com/TheLudlows/Origence/issues/76) 已结项。 | 冻结任务的端到端追溯由 [#91](https://github.com/TheLudlows/Origence/issues/91) 验收。 |
 
 精确测试环境、提交和结果见 [VALIDATION](VALIDATION.md)。

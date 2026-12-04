@@ -85,7 +85,7 @@ impl ContextMcp {
     }
 
     #[tool(
-        description = "Submit a selected source for workspace memory. Supply exactly one of content, experience, or archive_candidate. For a private archive candidate, read it with context_turn_get and include_memory_candidates, confirm the selected item with the user, then send archive_candidate with its job_id and candidate_id. Experience may be a directly confirmed conclusion or an explicit Improve request from your private session. Reuse the same idempotency_key and identical inputs on retry."
+        description = "Submit an explicitly chosen source for workspace long-term memory. Requires writer access and exactly one of content (fact source text), experience, or archive_candidate. For archive_candidate, retrieve private candidates using context_turn_get with include_memory_candidates, confirm one with the user, and supply its job_id and candidate_id. For direct experience, supply statement, why, conditions and a pinned asset_version or human_confirmation basis. To request Learning from feedback, supply experience.session_id for your private archive and experience.improve with improve_id and explicit conditions. The worker verifies supporting evidence before publication. Reuse the same idempotency_key and identical inputs on retry."
     )]
     async fn context_memory_retain(
         &self,

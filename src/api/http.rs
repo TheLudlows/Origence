@@ -71,7 +71,6 @@ pub fn router_with_mcp(service: Service, config: super::McpHttpConfig) -> Router
             "/v1/sessions/{session_id}/turns/{turn_id}/feedback",
             post(record_feedback).get(session_feedback),
         )
-        .route("/v1/sessions/{session_id}/improve", post(improve))
         .route("/v1/improvements/{id}", get(improvement))
         .route("/v1/learnings/{id}", get(learning))
         .route("/v1/search", post(search))
@@ -542,17 +541,6 @@ async fn session_feedback(
     ))
 }
 
-async fn improve(
-    State(s): State<Service>,
-    h: HeaderMap,
-    Path(session): Path<Uuid>,
-    Json(input): Json<crate::learning::ImproveInput>,
-) -> Result<Json<Value>> {
-    Ok(Json(
-        s.improve(&auth(&s, &h).await?, key(&h)?, session, input)
-            .await?,
-    ))
-}
 async fn improvement(
     State(s): State<Service>,
     h: HeaderMap,

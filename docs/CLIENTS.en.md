@@ -87,6 +87,8 @@ same key to confirm the workspace UUID. Use `context_search` in `keyword` mode
 to find a known published item. Pass the hit's `asset_id` and `version` to
 `context_get`. Both clients can run these three checks.
 
+Use `context_memory_retain` to keep an explicitly selected fact or experience in the workspace. To derive Learning from feedback, supply your own private session ID, a stable `improve_id`, and explicit applicability conditions. Reuse the same `idempotency_key` and payload on retry. Submit Retain separately after recording feedback. [Long-term memory contract](contracts/memory-consolidation.md)
+
 | Symptom | Check |
 | --- | --- |
 | Hook cannot find Node.js | Run `node --version` in the same environment used to launch the client and confirm that Node.js 24 is on its PATH. |

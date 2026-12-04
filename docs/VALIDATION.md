@@ -15,6 +15,15 @@
 
 `cargo fmt --all -- --check`、默认及仅 SQLite 的全目标严格 Clippy、`cargo test --locked --offline --test local -- --test-threads=4`（198 项）、独立 AnySeek 的 `tools/mcp_smoke.py` 以及 `npm --prefix ui test`（29 项）通过。另用 `CHROMIUM=/usr/bin/chromium node ui/scripts/check-console-session-browser.cjs` 验证管理员回读原归档和撤回独立发布来源。
 
+## 2026-12-04 · 用 Retain 提交会话经验（#216 P1）
+
+基线为 `9e3fa57e5f6634e24ff76988f0303d5d2141876d`。HTTP 和 MCP 的显式 Retain 共用同一作业入口。原会话 Improve POST 返回 404，状态读取仍由 `GET /v1/improvements/{id}` 提供。
+
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline --all-targets -j 2 -- -D warnings` 通过。`cargo test --locked --offline --test local learning_loop:: -- --test-threads=2` 通过 23 项，`cargo test --locked --offline --test local -- --test-threads=4` 通过全部 198 项。新入口覆盖 HTTP、MCP 和 Rust 库复用回执、改变负载冲突、冻结反馈、跨工作区隔离、作业恢复、发布、撤回和 Learning 作为 Skill 证据。
+- 用真实 Origence 二进制分别接入嵌入 SDK 和独立 HTTP AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`，在新建合成库验证直接 Retain 的跨协议幂等、冲突、发布和召回，以及旧 POST、越权、未配置提取模型和原始归档回读。反馈提炼成功由固定模型夹具覆盖。实际模型质量和生产负载未测。
+- 在两种真实 AnySeek 模式固定查询 `seedalpha`、混合检索、关闭摘要。夹具含一条高词频、向量接近查询的记忆，以及带一跳图、向量较远的知识。4,000 字节时，开关图的 Resolve 和 Context Bundle 都返回相同的两个分块与固定来源，但开启图后知识分块在 Resolve 升到首位。235 字节时，关闭图的 Resolve 只交付记忆（228 字节），开启图只交付知识（190 字节），已渲染正文中没有图引用，响应图侧带仍有 2 条关系。Context Bundle 在该预算不交付分块。撤回知识来源后两个入口均只保留记忆。此对照保留 Resolve 的独立调用价值。
+- 在既有长期记忆夹具通过 MCP 回读三类引用。已发布 Learning 的 `chunk_id`、版本和 locator 可精确归档。归纳事实 ID 和私有会话轮次 ID 冒充 chunk 时均被拒绝。以 `evidence_use=unknown` 和空 `used_evidence` 归档后仍可提交反馈，随后 Improve 记为 `evidence_use_unknown` 跳过，该批次未额外调用提议模型。
+
 ## 2026-12-04 · Run 后端退役与会话归档（#216 P0）
 
 基线为合入盘点的 `377a02663b9306f1198a06cb9a332d7ec4dedcee`，项目所有者确认无实际部署、外部 Run 调用或必须保留的 Run 证据。验证使用新建合成库及其副本。旧 Run schema 启动时会被拒绝，回归核对文件字节不变。
