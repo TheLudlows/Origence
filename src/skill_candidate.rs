@@ -85,10 +85,10 @@ mod tests {
     #[test]
     fn requires_explicit_disclosure_and_binds_basis_without_exporting_it() {
         let mut selection = SelectedExperience {
-            source: SkillSource::Run {
-                run_id: uuid::Uuid::new_v4(),
-                through_sequence: 2,
-                digest: "a".repeat(64),
+            source: SkillSource::Asset {
+                asset_id: uuid::Uuid::new_v4(),
+                version: 2,
+                content_sha256: "a".repeat(64),
             },
             name: "check-results".into(),
             description: "Check results".into(),

@@ -2,13 +2,13 @@
 
 **简体中文** · [English](SKILL-CANDIDATE-CLI.md)
 
-`origence-skill` 是基于认证 HTTP API 的独立入口。起草不会打开数据库、调用模型、挖掘 Run、提交审阅或自动发布。宿主须已运行。使用所有者的 `OC_API_KEY` 与 `OC_SERVER_URL`。选定输入文件和仅所有者可读的候选输出须保密。默认二进制仍为常规 `origence` CLI。
+`origence-skill` 是基于认证 HTTP API 的独立入口。起草不会打开数据库、调用模型、提交审阅或自动发布。宿主须已运行。使用所有者的 `OC_API_KEY` 与 `OC_SERVER_URL`。选定输入文件和仅所有者可读的候选输出须保密。默认二进制仍为常规 `origence` CLI。
 
 ## 从固定知识版本起草
 
 用工作区 Key 在控制台打开获准读取的知识版本（也可以是已发布经验），点击 **从此版本起草 Skill**。填写方法和脱敏依据并确认披露，再保存候选、提交管理员审核。审批和发布仍是两个独立动作。
 
-已有 Run 来源继续由原接口核验，不改写历史候选或已发布包。新候选优先使用固定内容版本。
+候选绑定精确的已发布内容版本和摘要。
 
 ## 使用 CLI 选择依据并编辑
 
@@ -71,6 +71,6 @@ origence-skill withdraw SKILL_UUID 1
 # Subsequent online package fetch now fails.
 ```
 
-撤回来源也会拒绝在线获取。已下载的离线副本由调用方管理。离线副本无法远程清理或立即收回。此次没有新增原生客户端加载、自动发布、共享导航、结构迁移或跨 Run 挖掘。
+撤回来源也会拒绝在线获取。已下载的离线副本由调用方管理。离线副本无法远程清理或立即收回。此次没有新增原生客户端加载、自动发布、共享导航、结构迁移。
 
 测试结果及验收范围见 [Issue 88 历史验证](https://github.com/TheLudlows/Origence/blob/a56246406a0688f646a45a85cc2954fb14a8d28a/docs/validation/issue-88-skill.md)。

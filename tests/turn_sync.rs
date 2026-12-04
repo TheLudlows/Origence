@@ -19,6 +19,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    time::Instant,
 };
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
@@ -40,6 +41,7 @@ struct Wire {
     run_requested: AtomicBool,
     unavailable: AtomicBool,
     posts: Mutex<Vec<Submission>>,
+    identity_responses: Mutex<Vec<(&'static str, StatusCode, u128)>>,
 }
 
 async fn archive_wire(State(wire): State<Arc<Wire>>, request: Request, next: Next) -> Response {
@@ -48,6 +50,21 @@ async fn archive_wire(State(wire): State<Arc<Wire>>, request: Request, next: Nex
     }
     if wire.unavailable.load(Ordering::SeqCst) {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({}))).into_response();
+    }
+    let route = match request.uri().path() {
+        "/v1/whoami" => Some("whoami"),
+        "/v1/session" => Some("session"),
+        _ => None,
+    };
+    if let Some(route) = route {
+        let started = Instant::now();
+        let response = next.run(request).await;
+        wire.identity_responses.lock().unwrap().push((
+            route,
+            response.status(),
+            started.elapsed().as_millis(),
+        ));
+        return response;
     }
     let archive = request.method() == Method::POST && request.uri().path().ends_with("/turns");
     if !archive {
@@ -115,8 +132,12 @@ impl Plugin<'_> {
             .await
             .unwrap();
         let output = child.wait_with_output().await.unwrap();
-        assert!(output.status.success(), "{output:?}");
-        assert_eq!(output.stdout, b"{}\n");
+        assert!(
+            output.status.success(),
+            "Hook exit status: {:?}",
+            output.status.code()
+        );
+        assert!(output.stdout == b"{}\n", "Unexpected Hook stdout");
         output
     }
 
@@ -251,13 +272,25 @@ async fn turn_sync_pairs_both_clients_and_replays_lost_receipts_without_leaking_
         "中文测试 <private>PRIVATE_QUESTION</private> {}",
         owner.token
     );
-    assert!(
-        codex
-            .invoke(codex.open("turn-1", &question), true)
-            .await
-            .stderr
-            .is_empty()
-    );
+    let started = Instant::now();
+    let submitted = codex.invoke(codex.open("turn-1", &question), true).await;
+    if !submitted.stderr.is_empty() {
+        let notice = match submitted.stderr.as_slice() {
+            b"Origence turn sync: synchronization could not finish\n" => "sync-failed",
+            b"Origence turn sync: a turn could not be recorded\n" => "record-failed",
+            _ => "unrecognized-stderr",
+        };
+        panic!(
+            "first enabled Codex UserPromptSubmit after {} ms reported {notice}; completed identity requests (route, status, ms): {:?}",
+            started.elapsed().as_millis(),
+            wire.identity_responses.lock().unwrap()
+        );
+    }
+    {
+        let identity = wire.identity_responses.lock().unwrap();
+        assert_eq!(identity.len(), 1);
+        assert_eq!((identity[0].0, identity[0].1), ("session", StatusCode::OK));
+    }
     // Stop can arrive before the transcript is written. Pair the documented hook fields.
     let missing = codex.invoke(codex.event("Stop", "turn-1"), true).await;
     assert!(String::from_utf8_lossy(&missing.stderr).contains("completed answer was unavailable"));

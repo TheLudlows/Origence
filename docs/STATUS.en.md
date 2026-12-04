@@ -6,14 +6,14 @@ Updated 2026-12-03. The local implementation is based on main `34beaf0`. Origenc
 
 AML evaluation-protocol HTTP endpoints and startup switches have been removed. Message batches remain available via the [common Rust library APIs](API.en.md#message-batch-rust-library-apis).
 
-Claude Code and Codex passed cross-client reads of session records under the same key and independent Run acceptance. Bidirectional Skill reuse worked on public synthetic tasks. The official pilot with unseen tasks and independent business sign-off remain open. [#87 Two-client integration](https://github.com/TheLudlows/Origence/issues/87) · [#91 Pilot and verification records](../evals/pilot/README.en.md)
+Claude Code and Codex passed cross-client reads of session records under the same key. Bidirectional Skill reuse worked on public synthetic tasks. The official pilot with unseen tasks and independent business sign-off remain open. [#87 Two-client integration](https://github.com/TheLudlows/Origence/issues/87) · [#91 Pilot and verification records](../evals/pilot/README.en.md)
 
 | Area | Implemented | Pending |
 | --- | --- | --- |
 | Memory | Explicit writes and versioned corrections, identity conditions and exact filtering, controlled extraction, source references and withdrawal. Opposing extracted values become separate evidence. Explicit confirmation can update a published single value. See the [memory contract](contracts/memory.en.md). [Long-term memory](contracts/memory-consolidation.md) accepts fact and experience sources through one interface and recalls both together. | P0 real-task acceptance, consolidation quality with a real model |
 | Knowledge | Text, Markdown, and PDF ingestion, version reads and comparison, publication and withdrawal. Failed updates retain the original published version. See [API](API.en.md#endpoints). | P0 real-task acceptance |
 | Skill | [Draft from an exact knowledge version](SKILL-CANDIDATE-CLI.md#draft-from-an-exact-knowledge-version), [selected-experience CLI](SKILL-CANDIDATE-CLI.md), selected review packages, exact approval, immutable publication, and online downloads. In single-key workspaces, the administrator reviews Skills and publication follows as a separate action. A historical Windows example verified native loading in both clients and the access restriction after source withdrawal. [Test record](../evals/pilot/native-skill.windows.json) | Cross-client reuse and independent verification with unseen tasks in both scenarios, managed online reload |
-| Retired Run API | Private Runs, preparation receipts, explicit HTTP/MCP reporting, owner-transcribed external verification, exact version citations, and archived PDF page locators. [Run contract](contracts/runs.md) | Full event coverage on both clients, end-to-end evidence verification, independent sign-off |
+| Run retirement | Dedicated Run HTTP, MCP, library, activity, and database surfaces removed. [Retirement record](contracts/runs.md) | See the acceptance evidence for #216. |
 | Retrieval and context assembly | AnySeek full-text, vector, and one-hop graph candidates with authoritative revalidation. Default keyword search requires all query terms. Local real-engine regressions passed. Regular context includes budgeted consolidated facts with business dates, timelines, and fixed citations that the console can verify. [EvidenceBundle contract](contracts/evidence-bundle.md) | Model retrieval quality, capacity, and latency acceptance on the current backend |
 | Sessions and feedback | AnySeek holds new private turn bodies and directory data by logical key. **Sessions** shows saved questions and answers in the console. Supports ID and ordered reads, keyword and vector recall, and explicit feedback. Membership-based workspaces allow authorized deletion, and single-key workspaces retain original conversations. Experience can use human confirmation, a pinned document version, or Improve. | P0 session and feedback evidence in both scenarios |
 | Node.js management UI | Workspace key sign-in, deployment administrator inspection across workspaces and global knowledge review, scoped catalogs, asynchronous ingestion, pinned versions and sources. Workspace overview shows the ID and service readiness. Administrator accounts use a separate deployment credential. [#76](https://github.com/TheLudlows/Origence/issues/76) is closed. | End-to-end traceability on frozen tasks is part of [#91](https://github.com/TheLudlows/Origence/issues/91). |
@@ -28,9 +28,9 @@ See [VALIDATION](VALIDATION.en.md) for exact environments, commits, and results.
 
 Ordinary model-free publication persists only its generation, operation epoch, and digest for retry. It rebuilds from fixed inputs and verifies the original output before writing. Jobs that use models retain their exact pending outputs and drop them in the SQLite publication transaction. Message batches retain exact receipt metadata. Completed Improve runs retain the proposal count, verification decisions, and child receipts. New experience source events render text from the immutable candidate. See the [publication and cleanup design](design/current-implementation.en.md#storage-consistency).
 
-Run replay reconstructs context text from the fixed evidence and verifies the original digest. Run owners can store an external verification reference by itself. Skill publication points to the same files approved for review.
+Skill distribution serves the same files approved for review.
 
-SQLite still stores immutable Learning candidates and the regular evidence items needed for exact Run replay. Replay reads private conversation text from AnySeek.
+SQLite stores immutable Learning candidates. Private conversation text is read from AnySeek.
 
 Embedded and standalone modes use the same pinned AnySeek revision. Collection admission validates the query candidate limit without relying on the old record count limit. See [deployment](OPERATIONS.en.md#anyseek-full-text-and-vector-retrieval) for the revision and fresh-directory requirements.
 
@@ -44,11 +44,11 @@ Regular publication recovery and cleanup read the group version and members in o
 
 ## Global knowledge content
 
-AnySeek stores the chunks and keyword index of independent global releases. SQLite keeps each release’s source, review state, and the digests and ranges needed to validate frozen chunks and Run citations. Pending, rejected, and withdrawn releases stay out of public candidates.
+AnySeek stores the chunks and keyword index of independent global releases. SQLite keeps each release’s source, review state, and the digests and ranges needed to validate frozen chunks. Pending, rejected, and withdrawn releases stay out of public candidates.
 
 ## Single-key workspaces
 
-A fresh database supports offline provisioning of single-key workspaces. The credential signs into both Agents and the console, provides workspace content access, and can delete memories. Original conversation turns support append and read. Successful archival queues automatic extraction on the durable worker. Replays keep the same job, including after memory deletion. Workspace key rotation preserves historical data and accepted jobs. The administrator account can create peer workspaces, rotate their keys, inspect sessions and Runs, and manage memories and knowledge in the selected workspace. They can withdraw content sources and restore versions with valid sources. Administrators can also review and publish Skills in the selected workspace and moderate fixed versions of global knowledge. Approved copies are recalled alongside workspace results. See the [deployment management and global knowledge APIs](API.en.md#deployment-administrator).
+A fresh database supports offline provisioning of single-key workspaces. The credential signs into both Agents and the console, provides workspace content access, and can delete memories. Original conversation turns support append and read. Successful archival queues automatic extraction on the durable worker. Replays keep the same job, including after memory deletion. Workspace key rotation preserves historical data and accepted jobs. The administrator account can create peer workspaces, rotate their keys, inspect sessions, and manage memories and knowledge in the selected workspace. They can withdraw content sources and restore versions with valid sources. Administrators can also review and publish Skills in the selected workspace and moderate fixed versions of global knowledge. Approved copies are recalled alongside workspace results. See the [deployment management and global knowledge APIs](API.en.md#deployment-administrator).
 
 ## Origence local and cloud startup
 
@@ -62,12 +62,7 @@ A loopback administrator console connected to a local HTTP API uses a fixed pass
 
 ## Streamable HTTP MCP
 
-The Claude Code and Codex plugins use Origence's `/mcp` endpoint for retrieval and other explicit tool calls without a local Origence executable. The server checks the key and workspace permissions on every request and uses the key's default workspace when none is specified. The two clients share a Node.js hook for automatic Run reporting and optional archiving. See [client setup](CLIENTS.en.md#direct-http-mcp) and [verification](VALIDATION.en.md).
-
-Workspace keys can open **Agent connections** to see their workspace's in-flight MCP
-requests and activity from the last five minutes, grouped by credential with
-the client kinds seen in handshakes. Observations are local to the serving
-process. See the [Agent connections API](API.en.md#agent-connections).
+The Claude Code and Codex plugins use Origence's `/mcp` endpoint for retrieval and other explicit tool calls without a local Origence executable. The server checks the key and workspace permissions on every request and uses the key's default workspace when none is specified. The two clients share a Node.js hook for optional private session archiving. See [client setup](CLIENTS.en.md#direct-http-mcp) and [verification](VALIDATION.en.md).
 
 ## Client session archiving
 
@@ -91,7 +86,7 @@ SQLite and file-lock dependencies became optional. The core library works withou
 
 Local relational data and durable jobs use only rusqlite and bundled SQLite. The old engine, dependencies, and public aliases are removed. Driver defaults are disabled without adding an ORM or asynchronous database library. The lockfile has 112 fewer packages net. The ledger retains composite-primary-key idempotency. After moving text out, persistent version hashes were restored and chunk content hashes added for cross-store verification. Authorization, sources, version history, frozen publication plans, and recovery status remain durable. See [storage contract](contracts/storage.en.md). Linux and Windows CI in the PR verified locks, WAL, transaction cancellation, and recovery using real SQLite. Details and unverified boundaries are in the PR and VALIDATION.
 
-## #76 Related Runs local implementation
+## Historical #76 Related Runs implementation
 
 Synced with main `f62168b` (#81 SQLite). Content details can read Run references recorded by the current logical key for a specific content item version. The bounded index commits with events. Reads recheck authoritative references, content item, source, and ownership and return no Run body. Pinned v1 round trips, isolation from another administrator, withdrawal, pagination, and reopening are verified in [VALIDATION](VALIDATION.en.md). The index retains proof of the first reference and does not establish complete collection or trace readability. The new schema is fresh-only and rejects legacy databases without migrating them. The change merged in #83. Subsequently #99 added PDF page text locators, and #100 added Run creation counts and trends.
 
@@ -103,7 +98,7 @@ Synced with main `3d474d9` with #77 UI and #78 diagnostics. Ranking and fusion f
 
 This implementation is based on main `44e06df`. It checks analysis configuration and embedding space and durably binds digests. Search/Context return bounded query diagnostics and Run preparation stores success and failure observations. Success replay checks original authorization and sources before reading the private snapshot, without depending on models or AnySeek. Query diagnostics v2 checks the embedding space digest each time and rejects changes after startup. The latest 128 attempts and explicit omissions do not constitute full client collection or a cross-storage snapshot. [API fields](API.en.md#retrieval-diagnostics) CI retains the Node UI build, real UI gate, and pinned fixture cache. Cache and checkout use the same precise SHA for the diagnostics v2 backend. Final checks and real AnySeek integration results are in VALIDATION. Historical CI results remain associated with their original commits.
 
-## Targeted local Run UI verification
+## Historical Run UI verification
 
 Local changes based on `01d4f82` distinguish preparation success, server-observed preparation failure, and client reports. Real Chromium verified Run → pinned v1 → source withdrawal, clicking an old reference again, and denial for another key. See [VALIDATION](VALIDATION.en.md) for the scope of that local check.
 
@@ -111,11 +106,11 @@ Local changes based on `01d4f82` distinguish preparation success, server-observe
 
 In the P2 local experiments, native Hybrid saved one engine scoring call. End-to-end p95 did not improve on the measured workload. ANN lost recall on the 1,000-vector fixture, so full-cluster scanning remains in use. Event-time and explicit one-hop entity retrieval passed HTTP and SDK engine checks. Application integration needs trusted projections and final authority checks. [P2 results](VALIDATION.en.md#anyseek-202-p2)
 
-Freeze clients, models, and task materials under [#91](https://github.com/TheLudlows/Origence/issues/91). Verify archives, Skill reuse, and traceability from Run through context or Skill to result, then obtain independent sign-off.
+Freeze clients, models, and task materials under [#91](https://github.com/TheLudlows/Origence/issues/91). Verify private archives, Skill reuse and exact source citations, then obtain independent sign-off.
 
 ## Scope and evidence
 
-Normal startup requires the current schema. Same-version durability, restart, retry, and [paired backup and restore](OPERATIONS.en.md#private-archive-and-paired-recovery) remain required. Original sessions and unpublished candidates are private to their logical key. Workspace admins can view Run metadata, reported outcomes, creation statistics, and recorded traces for their workspace. Run writes, replay, and private source reads retain owner checks. A workspace can reuse published memory, knowledge, and Skills while supporting sources remain valid. Skill reviews show selected evidence and package files. Original session citations follow the [Run contract](contracts/runs.md). Enterprise identity and per-document ACLs are not implemented. The platform supports archiving and query without restoring a client's work environment. Publishing a Skill conveys no tool execution permission.
+Normal startup requires the current schema. Same-version durability, restart, retry, and [paired backup and restore](OPERATIONS.en.md#private-archive-and-paired-recovery) remain required. Original sessions and unpublished candidates are private to their logical key. A workspace can reuse published memory, knowledge, and Skills while supporting sources remain valid. Skill reviews show selected evidence and package files. Original session citations follow the [archive contract](API.en.md#session-archiving-and-idempotent-feedback). Enterprise identity and per-document ACLs are not implemented. The platform supports archiving and query without restoring a client's work environment. Publishing a Skill conveys no tool execution permission.
 
 ## Local Windows development launcher
 

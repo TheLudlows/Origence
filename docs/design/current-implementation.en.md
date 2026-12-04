@@ -6,10 +6,10 @@ Product and storage boundaries reviewed against main `d4867aa` on 2026-11-27. Se
 
 ## 1. Product scope
 
-Origence is the unified data foundation for AI agents, covering memory, knowledge, Skills, and Trace. It currently provides memory and knowledge writes and retrieval, Skill candidates and approved publication, Run recording and authorized reading, context assembly, and explicit session learning.
+Origence is the unified data foundation for AI agents, covering memory, knowledge, Skills, and private sessions. It currently provides memory and knowledge writes and retrieval, Skill candidates and approved publication, context assembly, and explicit session learning.
 
 - Origence stores, delivers, and traces authorized data. Claude Code and Codex handle inference, orchestration, Skill loading, and tool execution. Origence can call configured models for its data processing and record explicitly submitted turns. Agent hosts manage their native chats, tool processes, and working state. Tool calls still require execution-side authorization after Skill publication.
-- New deployments can use the same workspace key for console sign-in and agent access. Private Q&A, feedback, and unpublished candidates are isolated by stable logical key. Rotation preserves ownership of the archive. Deployment administrators can inspect original conversations, Runs, and published memory and knowledge across all workspaces. In membership-based workspaces, workspace admins can still read local Run traces. Writing or replaying a Run requires ownership.
+- New deployments can use the same workspace key for console sign-in and agent access. Private Q&A, feedback, and unpublished candidates are isolated by stable logical key. Rotation preserves ownership of the archive. Deployment administrators can inspect original conversations and published memory and knowledge across all workspaces.
 - Memory, knowledge, Learning, and Skills are published in their original workspace. Publishing original private material requires explicit submission and source validation. A workspace can submit a pinned version of its published knowledge for deployment administrator review. Approved copies are available in the global catalog and can be recalled alongside workspace content.
 - Claude Code and Codex are the initial pilot hosts. Server preparation, client reports, and owner-transcribed external assessments are recorded separately. Uncollected activity stays unknown. The pilot evaluates real task outcomes and independent assessment. [STATUS](../STATUS.en.md) · [P0 pilot #91](https://github.com/TheLudlows/Origence/issues/91)
 
@@ -25,9 +25,7 @@ flowchart TD
     K --> A
     K --> E[Explicit package export]
     E --> C
-    S --> O[Trace / Run preparation, reports, coverage gaps, and external verification]
     O --> A
-    X[Explicit Run event caller] -. HTTP reporting .-> H
     W[Single Worker] --> A
     W --> B[Blob original files]
     W --> R[RetrievalStore]
@@ -50,7 +48,7 @@ Source events and original Blobs, content items and versions, chunks, summaries,
 
 | Component | Current responsibilities | Implementation |
 | --- | --- | --- |
-| SQLite | Permissions, sources, versions and publication ledger, durable jobs, versioned long-term facts, session numbering and withdrawal, evidence used by Run or feedback, Skill records and packages | `context.db` |
+| SQLite | Permissions, sources, versions and publication ledger, durable jobs, versioned long-term facts, session numbering and withdrawal, evidence used by feedback, Skill records and packages | `context.db` |
 | AnySeek shared collections | Published chunk text, summaries, and full-text, vector, and one-hop graph indexes | Routed by tenant and workspace |
 | Global AnySeek collection | Pinned global releases, chunks, and keyword index | Dedicated scope reserved for global publication |
 | AnySeek private collections | Complete original Q&A, turn sequence, references, and hashes with keyword and vector projections | Routed by tenant, workspace, and logical key |
@@ -130,18 +128,17 @@ Record engineering regressions, actual engine and Streamable HTTP MCP, real Clau
 
 Explicit memory identity comprises scope + subject + predicate + canonical context. Similarity does not authorize replacement. The [identity specification](../contracts/memory.en.md) defines single/multi-value state, conflict evidence, and whole-snapshot withdrawal. SessionTurn explicitly archives evidence actually used. Single-key workspaces retain original conversations. The durable worker extracts memories into the workspace after archiving. Reprocessing the same source preserves memory deletions. Feedback is idempotent without automatic ranking changes. Improve explicitly proposes, verifies, and publishes Learning via ordinary knowledge publication. It preserves conditions and complete support closure, without learning from all interactions automatically or a separate Guidance lifecycle.
 
-Long-term facts retain versions, sources, and effective times in SQLite. Ordinary Context can evaluate them at a business time. Experience retrieval uses currently visible published Learning. Dated queries use ordinary Context or the long-term memory APIs. Run context preparation rejects `as_of_ms`. [Long-term memory](../contracts/memory-consolidation.md)
+Long-term facts retain versions, sources, and effective times in SQLite. Ordinary Context can evaluate them at a business time. Experience retrieval uses currently visible published Learning. Dated queries use ordinary Context or the long-term memory APIs. [Long-term memory](../contracts/memory-consolidation.md)
 
 Workspace writers can also publish experience on the same publication path with human confirmation or a pinned knowledge version.
 New experience source events keep identity and visibility metadata. Ingest and the source reader render the same text from the immutable candidate. Completed Improve runs discard proposal content and retain the count, verification decisions, and child receipts.
 
 EvidenceBundle gives memory, knowledge, and Learning independent retrieval and UTF-8 byte budgets. Session defaults off and only a writer on the current key can read it. Only explicit single-value identity conflicts are recognized. General prose contradictions are not inferred. Session references must not be fabricated as chunk/entity/relation archive references. See the [memory](../contracts/memory.en.md), [learning](../contracts/learning.md), and [context](../contracts/evidence-bundle.md) contracts.
 
-## A4. Skills and Runs
+## A4. Skills
 
-The caller submits Skill candidates. The selected-experience CLI can populate a candidate from a supplied method and one exact source, such as a Run prefix or published Learning version. Candidates, revisions, and notes are private. Owners select a review package for named reviewers. Approval binds exact package and destination. Immutable publications point to the approved review record and package digest. Distribution revalidates sources and can export two client-specific directory formats. Export does not prove native loading or recall of offline copies. See the [Skill contract](../contracts/skills.md) and [selected-experience CLI](../SKILL-CANDIDATE-CLI.md).
+The caller submits Skill candidates. The selected-experience CLI can populate a candidate from a supplied method and one exact source, such as a published knowledge or Learning version. Candidates, revisions, and notes are private. Owners select a review package for named reviewers. Approval binds exact package and destination. Immutable publications point to the approved review record and package digest. Distribution revalidates sources and can export two client-specific directory formats. Export does not prove native loading or recall of offline copies. See the [Skill contract](../contracts/skills.md) and [selected-experience CLI](../SKILL-CANDIDATE-CLI.md).
 
-Trace is stored by Run under the logical key. The server records exact prepared evidence and reconstructs the rendered context on replay. Clients report tools, Skills, results, and artifact references. Artifact reports keep external IDs and digests. Run owners can link an external assessment record or transcribe its result for an exact prefix. The record identifies how the evidence was provided. Unreported activity stays unknown. See the [Run contract](../contracts/runs.md) and [external verification contract](../contracts/run-verification.md).
 
 ## A5. Data model and sources of constraints
 
@@ -149,4 +146,4 @@ DDL defines the physical schema. See [storage invariants](../contracts/storage.e
 
 ## A6. Protocol boundaries
 
-See [API](../API.en.md) for HTTP and library DTOs. MCP exposes retrieval for memory, knowledge, and Learning, explicit private archiving, and Run tools. Run tools forward over HTTP to a running host. Skill download and native client loading are recorded separately. The server cannot recall explicit exported copies. [Dual-client integration](../CLIENTS.en.md)
+See [API](../API.en.md) for HTTP and library DTOs. MCP exposes retrieval for memory, knowledge, and Learning, and explicit private archiving.

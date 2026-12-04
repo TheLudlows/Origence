@@ -51,9 +51,9 @@ class InventoryTests(unittest.TestCase):
                 revision(WORKSPACE, 6, 2, ASSET, True)
                 revision(OTHER, 4, 1, RUN, True)
                 for withdrawn, review_id in ((0, 12), (1, 11)):
-                    db.execute("INSERT INTO oc_skill_packages VALUES (?,?,?,1,?,?,?,'digest',?,0)",
+                    db.execute("INSERT INTO oc_skill_packages VALUES (?,?,?,1,?,?,'digest',?,0)",
                                (TENANT, WORKSPACE, UUID(int=20 + withdrawn).bytes,
-                                UUID(int=review_id).bytes, TENANT, RUN, withdrawn))
+                                UUID(int=review_id).bytes, RUN, withdrawn))
             original = path.read_bytes()
             active, other = inventory(path)
             self.assertEqual((active["drafts_with_run"], active["pending_reviews_with_run"],

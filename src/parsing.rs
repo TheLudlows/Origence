@@ -89,7 +89,7 @@ fn parse_pdf(path: &Path) -> Result<Vec<Chunk>> {
     let mut result = Vec::new();
     let mut total = 0;
     for page in 0..count {
-        let text = extract_pdf_page(&doc, page, false)?;
+        let text = extract_pdf_page(&doc, page)?;
         total += text.len();
         if total > MAX_TEXT {
             return Err(AppError::Invalid(
@@ -125,7 +125,7 @@ fn open_pdf(bytes: Vec<u8>) -> Result<(PdfDocument, usize)> {
     Ok((doc, count))
 }
 
-fn extract_pdf_page(doc: &PdfDocument, page: usize, strict: bool) -> Result<String> {
+fn extract_pdf_page(doc: &PdfDocument, page: usize) -> Result<String> {
     let text = doc.extract_text(page).map_err(|_| {
         AppError::Invalid(format!("PDF text extraction failed on page {}", page + 1))
     })?;
@@ -133,7 +133,7 @@ fn extract_pdf_page(doc: &PdfDocument, page: usize, strict: bool) -> Result<Stri
         matches!(
             warning.category,
             WarningCategory::OperatorCapExceeded | WarningCategory::EofPremature
-        ) || strict
+        )
     }) {
         return Err(AppError::Invalid(format!(
             "PDF extraction was incomplete on page {}",
@@ -153,50 +153,6 @@ fn extract_pdf_page(doc: &PdfDocument, page: usize, strict: bool) -> Result<Stri
         ));
     }
     Ok(text)
-}
-
-#[cfg(feature = "host")]
-#[derive(serde::Serialize)]
-pub struct PdfPageSpan {
-    pub before: String,
-    pub highlight: String,
-    pub after: String,
-}
-
-/// Locate a unique archived byte range using the same extraction as ingestion.
-#[cfg(feature = "host")]
-pub(crate) fn pdf_page_span(
-    bytes: Vec<u8>,
-    locator: &serde_json::Value,
-    chunk_hash: &str,
-) -> Option<PdfPageSpan> {
-    if bytes.len() > MAX_FILE || locator["parser"].as_str() != Some(PDF_PARSER) {
-        return None;
-    }
-    let page = usize::try_from(locator["page"].as_u64()?)
-        .ok()?
-        .checked_sub(1)?;
-    let start = usize::try_from(locator["byte_start"].as_u64()?).ok()?;
-    let end = usize::try_from(locator["byte_end"].as_u64()?).ok()?;
-    let (doc, count) = open_pdf(bytes).ok()?;
-    if page >= count {
-        return None;
-    }
-    let text = extract_pdf_page(&doc, page, true).ok()?;
-    let quote = text.get(start..end)?;
-    let first = quote.chars().next()?;
-    if quote.trim().is_empty()
-        || crate::storage::hash(quote) != chunk_hash
-        || text.find(quote) != Some(start)
-        || text[start + first.len_utf8()..].contains(quote)
-    {
-        return None;
-    }
-    Some(PdfPageSpan {
-        before: text[..start].to_owned(),
-        highlight: quote.to_owned(),
-        after: text[end..].to_owned(),
-    })
 }
 
 pub async fn parse_file(path: &Path, format: &str) -> Result<Vec<Chunk>> {

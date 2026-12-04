@@ -32,8 +32,7 @@ The target architecture describes the product to be delivered. Implementation st
 | [Improve / Learning](contracts/learning.md) | Learning from explicit feedback, applicability conditions, and the complete support chain |
 | [EvidenceBundle](contracts/evidence-bundle.md) | Retrieval lanes, budgets, conflicts, and citations |
 | [Skill](contracts/skills.md) | Private candidates, selected review packages, approval, publication, and distribution |
-| [Retired Run API](contracts/runs.md) | Private traces, context preparation records, client reports, and collection gaps |
-| [External Run verification](contracts/run-verification.md) | External assessment records for precise Run prefixes and their withdrawal |
+| [Run retirement](contracts/runs.md) | Scope, historical API, and read-only inventory |
 | [Storage invariants](contracts/storage.en.md) | Identity reservations, publication ledger, original evidence, and same-version recovery |
 | [Message batches](API.en.md#message-batch-rust-library-apis) | Common library interfaces, idempotency, and batch publication state |
 

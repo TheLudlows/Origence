@@ -8,6 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { redact, syncArchive } from "../plugins/origence/hooks/archive.mjs";
+import { host, HttpStatus } from "../plugins/origence/hooks/protocol.mjs";
 import { spool } from "../plugins/origence/hooks/spool.mjs";
 
 const initial = () => ({ pending: [] });
@@ -63,6 +64,41 @@ test("private spans, credentials and key blocks are redacted before persistence"
   assert.equal(redact('{"password":"example"}', "token"), "[redacted]");
 });
 
+test("Hook transport refuses redirects and aborts an incomplete response", { timeout: 5000 }, async t => {
+  const visits = [];
+  let started, closed;
+  const receiving = new Promise(resolve => { started = resolve; });
+  const disconnected = new Promise(resolve => { closed = resolve; });
+  const server = createServer((req, res) => {
+    visits.push(req.url);
+    if (req.url === "/redirect") {
+      res.writeHead(307, { Location: "/unexpected", "Content-Type": "application/json" }).end("{}");
+    } else if (req.url === "/partial") {
+      res.once("close", closed);
+      res.writeHead(200, { "Content-Type": "application/json" }).write("{");
+      started();
+    } else {
+      res.end("{}");
+    }
+  });
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const controller = new AbortController();
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const client = host(base, "fixture-key", undefined, controller.signal);
+  await assert.rejects(client.call("/redirect"), error => error instanceof HttpStatus && error.status === 307);
+  const result = assert.rejects(client.call("/partial"));
+  await receiving;
+  controller.abort();
+  await result;
+  await disconnected;
+  assert.deepEqual(visits, ["/redirect", "/partial"]);
+});
+
 test("all-directory archiving accepts private plugin data under the home directory and rejects Git storage", async t => {
   const home = realpathSync.native(mkdtempSync(join(tmpdir(), "origence archive home ")));
   const project = join(home, "work");
@@ -79,10 +115,8 @@ test("all-directory archiving accepts private plugin data under the home directo
   const server = createServer(async (req, res) => {
     requests++;
     res.setHeader("Content-Type", "application/json");
-    if (req.url === "/v1/whoami") {
-      res.end(JSON.stringify({ workspace_id: workspace, tenant_id: tenant, role: "workspace" }));
-    } else if (req.url === "/v1/session") {
-      res.end(JSON.stringify({ workspace_id: workspace, key_id: key, session_id: session }));
+    if (req.url === "/v1/session") {
+      res.end(JSON.stringify({ tenant_id: tenant, workspace_id: workspace, key_id: key, session_id: session }));
     } else if (req.method === "POST" && req.url === `/v1/sessions/${session}/turns`) {
       let body = "";
       for await (const bytes of req) body += bytes.toString("utf8");
@@ -120,6 +154,7 @@ test("all-directory archiving accepts private plugin data under the home directo
   assert.equal(requests, 0);
 
   assert.equal(await syncArchive(context, prompt, "*"), undefined);
+  assert.equal(requests, 1);
   assert.equal(await syncArchive(context, stop, "*"), undefined);
   assert.equal(saved.length, 1);
   assert.equal(saved[0].question, "Question from home");

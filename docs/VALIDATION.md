@@ -2,14 +2,23 @@
 
 **简体中文** · [English](VALIDATION.en.md)
 
-最近一次本地核验为 2026-12-03，代码基线按各节所列提交。2026-11-17 的验证记录已同步至 main
+最近一次本地核验为 2026-12-04，代码基线按各节所列提交。2026-11-17 的验证记录已同步至 main
 [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a)。
 最新本地检查见首节；后续历史结果只适用于各自注明的提交，不代表本次 CI 状态。
 当前能力和后续工作见 [STATUS](STATUS.md)，本文只登记证据与限制。
 
+## 2026-12-04 · Run 后端退役与会话归档（#216 P0）
+
+基线为合入盘点的 `377a02663b9306f1198a06cb9a332d7ec4dedcee`，项目所有者确认无实际部署、外部 Run 调用或必须保留的 Run 证据。验证使用新建合成库及其副本。旧 Run schema 启动时会被拒绝，回归核对文件字节不变。
+
+- `cargo fmt --all -- --check` 与默认、`--no-default-features --features sqlite` 的全目标严格 Clippy 通过。`cargo test --locked --offline --lib --test local --test skill-workflow --no-fail-fast -j 2` 通过 420 项，覆盖退役路由、固定 Skill 来源、版本审批和撤回、权限、备份和恢复。
+- `tools/anyseek_smoke.py` 和 `tools/private_archive_smoke.py` 在真实嵌入式和独立 HTTP AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` 通过。独立 HTTP 还通过 `tools/mcp_smoke.py` 和 `tools/ui_smoke.py`。原生排名期间撤回来源时，正在执行的 Context 请求返回 503，重查只保留仍有效的私有证据。HTTP PDF 测试使用入库后的原文、页号和字节定位核对 Context 引用。
+- 两个插件正式清单里的 Hook 命令均通过合成输入。两种 AnySeek 模式都验证了使用固定模型响应的 MCP 上报、归档、一次提取、重开后由另一会话召回，以及提取失败时仍可读取原问答。Node Hook 四项、Python 工具六项、离线评测 44 项和 pilot 52 项通过。未验真实模型质量或部署负载。
+- Windows 完整生命周期套件复现首条 Codex prompt 的身份请求超时。改用一次认证的 `/v1/session` 后，服务端完成处理用时 10 毫秒，客户端 `fetch` 在 2,113 毫秒后仍未读到响应头。Hook 使用 Node 原生 HTTP/TLS 请求，保留 2 秒预算、作用域检查、有限响应和禁用重定向。候选结果见 PR 常规 CI。[旧链路诊断](https://github.com/TheLudlows/Origence/actions/runs/47245766226/job/144748527038) · [响应阶段诊断](https://github.com/TheLudlows/Origence/actions/runs/47249512564/job/144761325985)
+
 ## 2026-12-03 · Run 退役前只读盘点（#216）
 
-静态盘点基于 #217 的客户端与控制台调整，协议范围来自实际 Rust 路由和 SQLite schema。`python3 -B -m unittest discover -s tools -p 'test_*.py' -v` 通过。在合成备份验证当前与已过时的修订、按工作区计数、冻结的已发布来源、撤回区分及拒绝相邻 WAL；脚本未改写测试文件。实际部署调用者和 Skill 依赖计数仍未知。查看[盘点与门槛](contracts/runs.zh-CN.md#run-retirement-inventory)。
+静态盘点基于 #217 的客户端与控制台调整，协议范围来自实际 Rust 路由和 SQLite schema。`python3 -B -m unittest discover -s tools -p 'test_*.py' -v` 通过。在合成备份验证当前与已过时的修订、按工作区计数、冻结的已发布来源、撤回区分及拒绝相邻 WAL；脚本未改写测试文件。盘点时尚无实际部署调用或 Skill 依赖的核验依据。查看[盘点与门槛](contracts/runs.zh-CN.md#run-retirement-inventory)。
 
 <a id="anyseek-native-group-withdrawal"></a>
 ## 2026-12-03 · 原生组 CAS 部分撤回（#214）
@@ -2559,7 +2568,7 @@ Windows和完整的合并CI没有在本地运行。GitHub的结果必须在新�
 
 ## 2026-11-17 — #87 最小 MCP Run 宿主适配器（仅本地）
 
-基线和只读核对的最新 main 均为 `293e2bf6af3b180d43c8050731047b552ac07519`。独立分支 `p0/mcp-host-adapter`，工作树 `/workspace/origence-mcp`。阅读了仓库 AGENTS.md、当前状态和设计、Run 契约及客户端/API 实现。仓库内无 `.agents/skills`，工作区 `.agents` 为空。接口和双宿主观察范围冻结于[宿主契约示例](../examples/run-host-contract.zh-CN.md)。
+基线和只读核对的最新 main 均为 `293e2bf6af3b180d43c8050731047b552ac07519`。独立分支 `p0/mcp-host-adapter`，工作树 `/workspace/origence-mcp`。阅读了仓库 AGENTS.md、当前状态和设计、Run 契约及客户端/API 实现。仓库内无 `.agents/skills`，工作区 `.agents` 为空。接口和双宿主观察范围冻结于[宿主契约示例](https://github.com/TheLudlows/Origence/blob/377a02663b9306f1198a06cb9a332d7ec4dedcee/examples/run-host-contract.zh-CN.md)。
 
 四个 MCP 工具用有类型的 HostClient 方法调用现有 Run HTTP 路由。共享 DTO、Run 存储、认证、SQL、导航、CI 和 STATUS 均未改动。手动审查执行输入确认未新增 SQL 或存储调用。权威、来源、版本和重放决策仍通过现有 HTTP 链路。嵌入式本地 MCP 明确拒绝这些新 Run 操作并要求提供服务地址，已验证文档所述的远端 CLI/MCP 路径。
 
@@ -2578,7 +2587,7 @@ Linux，Rust `1.98.0 (88d9e12ae 2026-08-18)`，rmcp `1.8.0`。禁用模型，使
 
 ### #87 发布跟进 — 显式 HTTP 反馈与 Improve 以及 MCP 校验
 
-延续本地实现 `3877322753ff8bd2b921f5fe1a43e6a33352b108`。已阅读 #87 和 #89。四个 Run 工具不替代显式轮次归档、会话或证据反馈、Improve，也未增加独立核验。[可执行的合成 HTTP 命令](../examples/run-host-contract.zh-CN.md#通过既有-http-显式归档--反馈--improve)使用同一逻辑 Key 会话，保留显式同意 Improve。Run 反馈仍属于报告，有用反馈不代表任务成功经独立验证。服务 API、持久化、通用 DTO、CI、导航和 STATUS 均未改动。
+延续本地实现 `3877322753ff8bd2b921f5fe1a43e6a33352b108`。已阅读 #87 和 #89。四个 Run 工具不替代显式轮次归档、会话或证据反馈、Improve，也未增加独立核验。[可执行的合成 HTTP 命令](https://github.com/TheLudlows/Origence/blob/377a02663b9306f1198a06cb9a332d7ec4dedcee/examples/run-host-contract.zh-CN.md#通过既有-http-显式归档--反馈--improve)使用同一逻辑 Key 会话，保留显式同意 Improve。Run 反馈仍属于报告，有用反馈不代表任务成功经独立验证。服务 API、持久化、通用 DTO、CI、导航和 STATUS 均未改动。
 
 新协议覆盖 MCP 归档 → HostClient HTTP 反馈 → 读回，反馈幂等和载荷变更冲突，其他 writer 或管理员被拒，以及禁用模型时显式 Improve 返回不可用且不产生已接受的改进。现有 20 个本地合成模型 Learning 回归覆盖 Improve 的 HTTP 接受、处理、精确引用、恢复及来源撤回。未调用真实供应商或付费模型。
 

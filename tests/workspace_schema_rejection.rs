@@ -189,53 +189,15 @@ CREATE INDEX oc_ledger_state ON oc_artifact_ledger(state, next_retry_at);
 }
 
 #[tokio::test]
-async fn database_without_run_reverse_index_is_rejected_without_repair() {
+async fn retired_run_schema_is_rejected_without_repair() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("authority.db");
     let store = SqliteStore::open(&path).await.unwrap();
-    db::query("DROP TABLE oc_run_asset_refs")
-        .execute(store.pool())
-        .await
-        .unwrap();
+    db::raw_sql("CREATE TABLE oc_runs (tenant_id BLOB NOT NULL, workspace_id BLOB NOT NULL, run_id BLOB NOT NULL, owner_key_id BLOB NOT NULL, input TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(tenant_id,workspace_id,run_id))")
+        .execute(store.pool()).await.unwrap();
     store.shutdown().await.unwrap();
     drop(store);
     let before = tokio::fs::read(&path).await.unwrap();
     assert!(SqliteStore::open(&path).await.is_err());
     assert_eq!(tokio::fs::read(&path).await.unwrap(), before);
-}
-
-#[tokio::test]
-async fn missing_run_verification_table_is_rejected_without_migration() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("incompatible.db");
-    let store = SqliteStore::open(&path).await.unwrap();
-    db::raw_sql("DROP TABLE oc_run_verifications")
-        .execute(store.pool())
-        .await
-        .unwrap();
-    store.shutdown().await.unwrap();
-    drop(store);
-    let before = tokio::fs::read(&path).await.unwrap();
-    assert!(SqliteStore::open(&path).await.is_err());
-    assert_eq!(before, tokio::fs::read(&path).await.unwrap());
-}
-
-#[tokio::test]
-async fn missing_run_statistics_schema_is_rejected_without_repair() {
-    for remove in [
-        "DROP INDEX oc_runs_owner_created_at",
-        "DROP TABLE oc_run_measurements",
-        "DROP INDEX oc_run_measurements_owner_created",
-        "DROP INDEX oc_run_measurements_workspace_created",
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("authority.db");
-        let store = SqliteStore::open(&path).await.unwrap();
-        db::query(remove).execute(store.pool()).await.unwrap();
-        store.shutdown().await.unwrap();
-        drop(store);
-        let before = tokio::fs::read(&path).await.unwrap();
-        assert!(SqliteStore::open(&path).await.is_err(), "{remove}");
-        assert_eq!(tokio::fs::read(&path).await.unwrap(), before);
-    }
 }

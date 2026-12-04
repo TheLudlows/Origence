@@ -19,7 +19,6 @@ pub(super) async fn exec_schema(conn: &mut Connection) -> StorageResult<()> {
         private_archive::SCHEMA,
         improve::SCHEMA,
         improve::CATALOG_SCHEMA,
-        runs::SCHEMA,
         skill::SCHEMA,
     ] {
         sqlite_db::raw_sql(schema)
@@ -40,7 +39,6 @@ pub(super) async fn check_conn(conn: &mut Connection) -> StorageResult<()> {
             private_archive::SCHEMA,
             improve::SCHEMA,
             improve::CATALOG_SCHEMA,
-            runs::SCHEMA,
             skill::SCHEMA,
         ],
     )

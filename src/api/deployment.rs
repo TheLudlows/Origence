@@ -1,5 +1,5 @@
 //! HTTP endpoints for deployment administrators.
-use super::foundation::{PublishInput, ReviewDecision, RunOverviewQuery};
+use super::foundation::{PublishInput, ReviewDecision};
 use super::http::{CursorPage, Upload, key, token, uncached_json};
 use crate::{
     error::Result,
@@ -44,15 +44,6 @@ pub(super) fn routes() -> Router<Service> {
         .route(
             "/admin/deployment/workspaces/{workspace}/sessions/{session}/threads/{thread}/turns",
             get(session_thread_turns),
-        )
-        .route("/admin/deployment/workspaces/{workspace}/runs", get(runs))
-        .route(
-            "/admin/deployment/workspaces/{workspace}/runs/overview",
-            get(run_overview),
-        )
-        .route(
-            "/admin/deployment/workspaces/{workspace}/runs/{run}",
-            get(run),
         )
         .route(
             "/admin/deployment/workspaces/{workspace}/skill-reviews",
@@ -280,40 +271,6 @@ async fn session_thread_turns(
     ))
 }
 
-async fn runs(
-    State(service): State<Service>,
-    headers: HeaderMap,
-    Path(workspace): Path<Uuid>,
-    Query(page): Query<CursorPage>,
-) -> Result<impl IntoResponse> {
-    Ok(uncached_json(
-        service
-            .inspect_runs(
-                token(&headers)?,
-                workspace,
-                page.after.unwrap_or_default(),
-                page.limit.unwrap_or(50),
-            )
-            .await?,
-    ))
-}
-
-async fn run_overview(
-    State(service): State<Service>,
-    headers: HeaderMap,
-    Path(workspace): Path<Uuid>,
-    Query(query): Query<RunOverviewQuery>,
-) -> Result<impl IntoResponse> {
-    let auth = service
-        .authorize_deployment_workspace(token(&headers)?, workspace)
-        .await?;
-    Ok(uncached_json(
-        service
-            .run_creation_overview(&auth, query.window.as_deref().unwrap_or("24h"))
-            .await?,
-    ))
-}
-
 async fn skill_reviews(
     State(service): State<Service>,
     headers: HeaderMap,
@@ -373,25 +330,6 @@ async fn skill_publish(
     Ok(uncached_json(json!(
         service.publish_skill(&auth, review, &input.digest).await?
     )))
-}
-
-async fn run(
-    State(service): State<Service>,
-    headers: HeaderMap,
-    Path((workspace, run)): Path<(Uuid, Uuid)>,
-    Query(page): Query<SequencePage>,
-) -> Result<impl IntoResponse> {
-    Ok(uncached_json(
-        service
-            .inspect_run(
-                token(&headers)?,
-                workspace,
-                run,
-                page.after.unwrap_or_default(),
-                page.limit.unwrap_or(50),
-            )
-            .await?,
-    ))
 }
 
 async fn assets(

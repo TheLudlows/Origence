@@ -394,7 +394,7 @@ impl SqliteTx {
         })
     }
 
-    /// Exact historical provenance, without the public writer or Learning guard.
+    #[cfg(test)]
     pub(super) async fn archive_evidence_local(
         &mut self,
         reference: &UsedEvidence,

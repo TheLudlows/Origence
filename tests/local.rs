@@ -1,5 +1,4 @@
 #[cfg(feature = "host")]
-#[cfg(feature = "host")]
 mod catalog;
 #[cfg(feature = "host")]
 mod content_storage;
@@ -46,12 +45,6 @@ mod retrieval_diagnostics;
 
 #[cfg(feature = "host")]
 mod mcp_http;
-#[cfg(feature = "host")]
-mod mcp_runs;
-
-#[cfg(feature = "host")]
-mod run_pdf_source;
-
 #[cfg(feature = "host")]
 mod turn_sync;
 

@@ -5,7 +5,7 @@
 ## Scope
 
 This contract defines read-only context assembly over memory, knowledge, Learning,
-and opt-in private session turns. Skill packages and Run traces have their own
+and opt-in private session turns. Skill packages have their own
 access contracts. `Service::evidence_bundle`, HTTP
 `POST /v1/context`, and MCP `context_bundle` share one request and response.
 Search/resolve retain their separate contracts. Guidance remains external
@@ -88,8 +88,7 @@ citations cannot round-trip into that contract. The response, retained session
 block and API documentation explicitly disclose this unsupported case; callers
 must not invent chunk IDs or claim complete archive coverage.
 Consolidated fact citations are marked `unsupported_long_term_memory_reference`
-for that same archive contract. Run preparation rejects `as_of_ms` before
-recording a snapshot or failure event. Use standalone context for dated memory.
+for that same archive contract.
 
 ## Conflict and budgeting contract
 

@@ -179,28 +179,21 @@ def denied(host, path, expected, body=None):
 
 
 def verify_controls(host, admin, writer, outsider, first_turn, session, checks):
-    run_id, event_id = str(uuid.uuid4()), str(uuid.uuid4())
-    host.request("/v1/runs", {"run_id": run_id, "summary": "Synthetic archive check"})
-    route = "/v1/runs/" + run_id
-    prepare = route + "/context"
-    archived = f"/v1/sessions/{session}/turns/{first_turn['turn_id']}"
-    payload = {"event_id": event_id, "context": {"query": "synthetic"}}
-    receipt = host.request(prepare, payload)
-    before = host.request(route)["events"]
-    require(len(before) == 1 and before[0]["report"]["kind"] == "context_prepared"
-            and before[0]["report"]["event_id"] == event_id, "server preparation missing")
-    require(receipt == host.request(prepare, payload) and before == host.request(route)["events"],
-            "identical replay changed the receipt or the trace")
+    route = f"/v1/sessions/{session}/turns"
+    archived = f"{route}/{first_turn['turn_id']}"
+    existing = host.request(archived)
+    payload = {**first_turn, "question": existing["question"], "used_evidence": []}
+    if "evidence_use" in existing:
+        payload["evidence_use"] = existing["evidence_use"]
+    receipt = host.request(route, payload)
+    require(receipt == host.request(route, payload), "identical archive replay changed the receipt")
     checks["replay_preserved"] = True
-    checks["conflict"] = denied(host, prepare, (409,), dict(payload, context={"query": "other"}))
-    event_id = str(uuid.uuid4())
-    checks["vector_unavailable"] = denied(host, prepare, (503,), {"event_id": event_id, "context": {
-        "query": "synthetic", "mode": "vector", "allow_partial": False}})
-    after = host.request(route)["events"]
-    require(after[:-1] == before and after[-1]["report"]["kind"] == "context_preparation_failed"
-            and after[-1]["report"]["event_id"] == event_id, "missing immutable preparation failure")
+    checks["conflict"] = denied(host, route, (409,), dict(payload, answer="different synthetic answer"))
+    checks["vector_unavailable"] = denied(host, "/v1/context", (503,),
+                                          {"query": "synthetic", "mode": "vector", "allow_partial": False})
+    checks["retired_run_route"] = denied(host, "/v1/runs", (404,))
     host.token = outsider
-    checks["other_admin_denied"] = [denied(host, path, (403, 404)) for path in (archived, route)]
+    checks["other_workspace_denied"] = denied(host, archived, (403, 404))
     host.token = admin
     rotation = f"/admin/deployment/workspaces/{writer['workspace_id']}/keys/rotate"
     rotated = host.request(rotation, {})
@@ -209,14 +202,14 @@ def verify_controls(host, admin, writer, outsider, first_turn, session, checks):
     checks["old_key_denied"] = denied(host, archived, (401,))
     host.token = rotated["token"]
     require(host.request("/v1/session")["session_id"] == session
-            and host.request(archived)["answer"] == first_turn["answer"] and host.request(prepare, payload) == receipt,
+            and host.request(archived)["answer"] == first_turn["answer"] and host.request(route, payload) == receipt,
             "rotation lost the original archive or receipt")
     checks["rotation_preserved_ownership"] = True
     host.token = admin
     next_key = host.request(rotation, {})
     host.forbidden.append(next_key["token"])
     host.token = rotated["token"]
-    checks["revoked_read_and_replay"] = [denied(host, archived, (401,)), denied(host, prepare, (401,), payload)]
+    checks["revoked_read_and_replay"] = [denied(host, archived, (401,)), denied(host, route, (401,), payload)]
 
 
 def main():

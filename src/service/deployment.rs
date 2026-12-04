@@ -115,33 +115,6 @@ impl Service {
         .await
     }
 
-    pub async fn inspect_runs(
-        &self,
-        token: &str,
-        workspace: Uuid,
-        after: Uuid,
-        limit: usize,
-    ) -> Result<Value> {
-        let mut tx = self.inspect_workspace(token, workspace).await?;
-        let result = tx.run_catalog_in_scope(after, limit, None, true).await?;
-        tx.commit().await?;
-        Ok(result)
-    }
-
-    pub async fn inspect_run(
-        &self,
-        token: &str,
-        workspace: Uuid,
-        run: Uuid,
-        after: i64,
-        limit: usize,
-    ) -> Result<Value> {
-        let mut tx = self.inspect_workspace(token, workspace).await?;
-        let result = tx.run_trace_in_scope(run, after, limit, None, true).await?;
-        tx.commit().await?;
-        Ok(result)
-    }
-
     pub async fn inspect_assets(
         &self,
         token: &str,

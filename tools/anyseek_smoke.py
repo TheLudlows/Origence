@@ -18,7 +18,6 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
-import uuid
 
 from mcp_smoke import Host, Mcp, isolated_env, require
 from native_fixture import admin_env, workspace as seed_workspace
@@ -60,15 +59,13 @@ def mcp_contract(binary, env, directory):
     with Host(binary, env, token, forbidden) as host:
         old = "AnySeek smoke policy requires token approval."
         asset = host.publish(old)
-        run_id = str(uuid.uuid4())
-        host.request("/v1/runs", {"run_id": run_id, "summary": "Verify retrieval diagnostics"})
-        preparation_request = {"event_id": str(uuid.uuid4()), "context": {"query": "token approval"}}
-        prepared = host.request(f"/v1/runs/{run_id}/context", preparation_request)
-        observations = prepared["bundle"]["retrieval"]["requests"]
+        prepared = host.request("/v1/context", {"query": "token approval"})
+        observations = prepared["retrieval"]["requests"]
+        require(old in prepared["rendered_context"], "Context omitted the selected evidence")
         require(observations and any(item["mode"] == "lexical" for item in observations),
-                "real Run preparation omitted retrieval observations")
+                "real Context Bundle omitted retrieval observations")
         require(any(item["mode"] == "point" for item in observations),
-                "real Run preparation omitted the single-record read")
+                "real Context Bundle omitted the single-record read")
         for item in observations:
             backend = item["backend"]
             if item["mode"] == "point":
@@ -85,11 +82,6 @@ def mcp_contract(binary, env, directory):
                     "backend embedding space differs from admitted configuration")
             require(backend["index_progress"]["sampling"] == "after_query_not_atomic_with_result",
                     "index progress lost its sampling boundary")
-        require(host.request(f"/v1/runs/{run_id}/context", preparation_request) == prepared,
-                "real Run retry changed recorded preparation observations")
-        recorded = host.request(f"/v1/runs/{run_id}")["events"]
-        require(recorded[0]["report"]["retrieval"] == prepared["bundle"]["retrieval"],
-                "real Run trace lost observations")
         client = Mcp(host.base, token, forbidden)
         client.initialize("2025-03-26", "2025-03-26")
         terms = {"query": "token approval"}
@@ -106,8 +98,6 @@ def mcp_contract(binary, env, directory):
                     f"MCP keyword search matched a query with missing terms: {query}")
         require(client.tool("context_get", {"asset_id": asset})["content"] == old, "MCP get lost source content")
         require(host.publish("AnySeek smoke policy now requires token review.") == asset, "update changed asset ID")
-        require(host.request(f"/v1/runs/{run_id}/context", preparation_request) == prepared,
-                "updated corpus changed an existing preparation receipt")
         require(client.tool("context_search", {"query": "approval"})["hits"] == [], "superseded version remained searchable")
         require(client.tool("context_get", {"asset_id": asset, "version": 1})["content"] == old, "historical source changed")
         host.token = administrator
@@ -116,14 +106,14 @@ def mcp_contract(binary, env, directory):
         client.unauthorized("tools/call", {"name": "context_search", "arguments": {"query": "token"}})
     # Reopen the same authorities and projection through its HTTP MCP endpoint.
     with Host(binary, env, token, forbidden) as host:
-        require(host.request(f"/v1/runs/{run_id}")["events"] == recorded, "reopen changed recorded Run observations")
-        require(host.request(f"/v1/runs/{run_id}/context", preparation_request) == prepared,
-                "reopen changed the private preparation snapshot")
+        bundle = host.request("/v1/context", {"query": "token review"})
+        require("AnySeek smoke policy now requires token review." in bundle["rendered_context"],
+                "Context lost the current version after reopen")
         client = Mcp(host.base, token, forbidden)
         client.initialize("2025-03-26", "2025-03-26")
         require(client.tool("context_search", {"query": "token review"})["hits"][0]["asset_id"] == asset,
                 "reopen lost AnySeek publication")
-    print("PASS: real AnySeek -> Origence HTTP and MCP default keyword AND, read, citations, update, history, key revocation and reopen; Run diagnostic correlation, retry and durability", flush=True)
+    print("PASS: real AnySeek -> Origence HTTP and MCP default keyword AND, read, citations, update, history, key revocation and reopen; Context Bundle diagnostic correlation and source integrity", flush=True)
     return env, token, asset, old
 
 
@@ -140,17 +130,14 @@ def embedded_contract(binary):
         with Host(binary, env, token, [token], serve_args) as host:
             asset = host.publish(old)
             require(host.publish(new) == asset, "embedded local update changed asset ID")
-            run_id = str(uuid.uuid4())
-            host.request("/v1/runs", {"run_id": run_id, "summary": "Verify SDK retrieval"})
-            request = {"event_id": str(uuid.uuid4()), "context": {"query": "embedded review"}}
-            prepared = host.request(f"/v1/runs/{run_id}/context", request)
-            observations = prepared["bundle"]["retrieval"]["requests"]
+            bundle = host.request("/v1/context", {"query": "embedded review"})
+            observations = bundle["retrieval"]["requests"]
+            require(new in bundle["rendered_context"], "embedded Context omitted the selected evidence")
             require(observations and any(item["mode"] == "lexical" and item["backend"] for item in observations)
                     and all(item["http_status"] is None for item in observations), "SDK diagnostics used an HTTP status or omitted retrieval")
             require(any(item["mode"] == "point" and item["returned_candidates"] == 1
                         and item["backend"] is None and item["visible_seq"] is None
                         for item in observations), "SDK omitted the single-record read observation")
-            require(host.request(f"/v1/runs/{run_id}/context", request) == prepared, "SDK replay changed retrieval observations")
             host.process.send_signal(signal.SIGTERM)
             require(host.process.wait(timeout=45) == 0, "embedded local shutdown failed")
             host.check_stderr()

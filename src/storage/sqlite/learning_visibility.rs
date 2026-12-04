@@ -551,14 +551,6 @@ impl SqliteTx {
         self.guard_learning_dependencies(roots, None).await
     }
 
-    pub(super) async fn require_archived_evidence_visible(
-        &mut self,
-        evidence: &ArchivedEvidence,
-    ) -> StorageResult<()> {
-        self.require_archived_evidence_set_visible(std::slice::from_ref(evidence))
-            .await
-    }
-
     pub async fn require_learning_asset_visible(&mut self, asset: Uuid) -> StorageResult<()> {
         self.guard_learning_dependencies(vec![asset], None).await
     }

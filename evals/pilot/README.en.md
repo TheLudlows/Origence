@@ -8,7 +8,7 @@ Claude Code makes the first attempt for database troubleshooting and Codex repea
 | --- | --- |
 | Check current freeze fields, blockers, and synthetic preflight | [Freeze readiness (Chinese)](FREEZE-READINESS.md) |
 | Generate development tasks or seal unseen tasks, then fill out and check scoring sheets | [Runbook](RUNBOOK.en.md#question-sets-and-scoring-tables) |
-| Run a public preflight with real clients | [Reproduction commands](PREFLIGHT.en.md) |
+| Read the historical public preflight with real clients | [Pinned guide](PREFLIGHT.en.md) |
 | Freeze conditions, run P1–P7, recover, and clean up | [Runbook](RUNBOOK.en.md) · [Freeze template](freeze.template.json) · [Sign-off template](signoff.template.json) |
 | Check PRD v0.3 requirements and official metric denominators | [A1–A7 mapping](PRD-MAPPING.en.md) |
 | Review individual results, failed attempts, and coverage | [Verification record](VALIDATION.en.md) · [Native loading JSON](native-skill.windows.json) · [Cross-client handoff JSON](public-handoff.windows.json) |

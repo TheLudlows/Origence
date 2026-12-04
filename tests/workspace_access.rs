@@ -37,14 +37,6 @@ async fn deployment_admin_reads_across_tenants_and_requires_explicit_write_scope
         )
         .await
         .unwrap();
-    let run = Uuid::new_v4();
-    service
-        .create_run(
-            &auth,
-            serde_json::from_value(json!({"run_id":run,"summary":"recorded execution"})).unwrap(),
-        )
-        .await
-        .unwrap();
     let asset = service
         .memory(
             &auth,
@@ -88,20 +80,6 @@ async fn deployment_admin_reads_across_tenants_and_requires_explicit_write_scope
             .await,
         Err(AppError::NotFound)
     ));
-    assert_eq!(
-        service
-            .inspect_runs(&admin, first.workspace_id, Uuid::nil(), 1)
-            .await
-            .unwrap()["items"][0]["run_id"],
-        json!(run)
-    );
-    assert_eq!(
-        service
-            .inspect_run(&admin, first.workspace_id, run, 0, 10)
-            .await
-            .unwrap()["run"]["summary"],
-        "recorded execution"
-    );
     assert_eq!(
         service
             .inspect_assets(&admin, first.workspace_id, "memory", Uuid::nil(), 1)
@@ -920,14 +898,6 @@ async fn single_workspace_key_owns_content_but_cannot_delete_turns_or_expand_acc
         .await
         .unwrap();
     let source = receipt["source_event_id"].as_str().unwrap();
-    let run = Uuid::new_v4();
-    service
-        .create_run(
-            &auth,
-            serde_json::from_value(json!({"run_id":run,"summary":"Rotation fixture"})).unwrap(),
-        )
-        .await
-        .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let client = HostClient::new(&base, key.token.clone()).unwrap();
@@ -1093,13 +1063,6 @@ async fn single_workspace_key_owns_content_but_cannot_delete_turns_or_expand_acc
         receipt["source_event_id"]
     );
     let current = HostClient::new(&base, replacement.token.clone()).unwrap();
-    assert_eq!(
-        current
-            .call(Method::GET, &format!("/v1/runs/{run}"), None, None)
-            .await
-            .unwrap()["run"]["summary"],
-        "Rotation fixture"
-    );
     assert_eq!(
         current
             .call(Method::GET, &knowledge_path, None, None)

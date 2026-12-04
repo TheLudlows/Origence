@@ -3,7 +3,7 @@
 **English** · [简体中文](SKILL-CANDIDATE-CLI.zh-CN.md)
 
 `origence-skill` is an independent entry point over the existing authenticated HTTP
-API. It does not open a database, invoke a model, mine Runs, submit a review, or
+API. It does not open a database, invoke a model, submit a review, or
 publish as a side effect of drafting. The host must already be running. Use the
 owner's `OC_API_KEY` and `OC_SERVER_URL`. Keep selection files and owner-only candidate output private.
 The normal `origence` CLI remains the default binary.
@@ -12,7 +12,7 @@ The normal `origence` CLI remains the default binary.
 
 Open a readable knowledge version (including a published experience) with the workspace key and select **从此版本起草 Skill**. Enter the method and redacted basis, confirm disclosure, then save and submit. The deployment administrator reviews the packet; publication remains a separate action.
 
-Existing Run sources retain their original validation. Prefer exact content versions for new candidates.
+Candidates bind a specific published content version and digest.
 
 ## Select and edit with the CLI
 
@@ -104,6 +104,6 @@ origence-skill withdraw SKILL_UUID 1
 
 Source withdrawal also denies online fetches. Callers manage copies they previously downloaded. Offline copies are not
 remotely cleaned up or instantly recalled. No native client loading, automatic
-publication, shared navigation, schema migration, or cross-Run mining is added.
+publication, shared navigation or schema migration is added.
 
 See the [archived Issue 88 validation](https://github.com/TheLudlows/Origence/blob/a56246406a0688f646a45a85cc2954fb14a8d28a/docs/validation/issue-88-skill.md) for test results and acceptance scope.

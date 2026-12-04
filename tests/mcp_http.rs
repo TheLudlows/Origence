@@ -95,153 +95,6 @@ async fn workspace(service: &Service, tenant_id: Uuid) -> Scope {
 }
 
 #[tokio::test]
-async fn agent_list_keeps_mcp_activity_within_its_workspace() {
-    let dir = tempfile::tempdir().unwrap();
-    let service = open_service(dir.path(), Models::disabled()).await.unwrap();
-    let scope = workspace(&service, Uuid::new_v4()).await;
-    let selected = workspace(&service, scope.tenant_id).await;
-    let other = workspace(&service, Uuid::new_v4()).await;
-    let store = service.engine.relational();
-    let key = store.seed_workspace_key(scope).await.unwrap();
-    let selected_key = store.seed_workspace_key(selected).await.unwrap();
-    let other_key = store.seed_workspace_key(other).await.unwrap();
-
-    let peer = Peer::start(service.clone(), McpHttpConfig::default()).await;
-    let endpoint = peer.url.replace("/mcp", "/admin/agents");
-    let list = |token: &str| peer.client.get(&endpoint).bearer_auth(token).send();
-    let initialize = |token: &str, name: &str| {
-        peer.post(rpc("initialize", json!({
-        "protocolVersion":PROTOCOL,"capabilities":{},
-        "clientInfo":{"name":name,"version":"private version fixture","title":"private title fixture"}
-    }))).bearer_auth(token)
-    };
-    assert_eq!(
-        peer.client.get(&endpoint).send().await.unwrap().status(),
-        StatusCode::UNAUTHORIZED
-    );
-    assert_eq!(
-        initialize(&key.token, "codex")
-            .header("Origin", "http://untrusted.example")
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(
-        initialize(&key.token, "codex")
-            .header("X-Origence-Workspace", other.workspace_id.to_string())
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(
-        list(&key.token)
-            .await
-            .unwrap()
-            .json::<Value>()
-            .await
-            .unwrap()["items"],
-        json!([])
-    );
-
-    for name in ["codex-mcp-client", "claude-code", "codex-mcp-client"] {
-        let response = initialize(&key.token, name).send().await.unwrap();
-        assert!(response.headers().get("mcp-session-id").is_none());
-        assert_eq!(
-            response.json::<Value>().await.unwrap()["result"]["protocolVersion"],
-            PROTOCOL
-        );
-    }
-    assert!(
-        initialize(&key.token, "private label fixture")
-            .send()
-            .await
-            .unwrap()
-            .json::<Value>()
-            .await
-            .unwrap()["result"]
-            .is_object()
-    );
-    let denied = peer
-        .post(rpc(
-            "tools/call",
-            json!({
-                "name":"context_session","arguments":{}
-            }),
-        ))
-        .bearer_auth(&key.token)
-        .header("X-Origence-Workspace", selected.workspace_id.to_string())
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
-    let response = list(&key.token).await.unwrap();
-    assert_eq!(response.headers()["Cache-Control"], "no-store");
-    let body: Value = response.json().await.unwrap();
-    assert_eq!(body["workspace_id"], json!(scope.workspace_id));
-    assert_eq!(body["window_seconds"], 300);
-    let rows = body["items"].as_array().unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["role"], "workspace");
-    assert_eq!(rows[0]["observation"]["credential_id"], json!(key.key_id));
-    assert_eq!(rows[0]["observation"]["active_requests"], 0);
-    assert!(rows[0]["observation"]["last_seen_at_ms"].as_i64().unwrap() > 0);
-    assert_eq!(
-        rows[0]["observation"]["client_kinds"],
-        json!(["codex", "claude_code", "other"])
-    );
-    for private in [
-        key.token.as_str(),
-        "private label fixture",
-        "private title fixture",
-        "private version fixture",
-    ] {
-        assert!(!body.to_string().contains(private));
-    }
-    for key in [&selected_key, &other_key] {
-        let body: Value = list(&key.token).await.unwrap().json().await.unwrap();
-        assert_eq!(body["items"], json!([]));
-    }
-    let next = store.rotate_workspace_key(scope).await.unwrap();
-    assert_eq!(
-        list(&key.token).await.unwrap().status(),
-        StatusCode::UNAUTHORIZED
-    );
-    let body: Value = list(&next.token).await.unwrap().json().await.unwrap();
-    assert_eq!(body["items"], json!([]));
-    assert_eq!(
-        initialize(&next.token, "codex")
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::OK
-    );
-    let body: Value = list(&next.token).await.unwrap().json().await.unwrap();
-    assert_eq!(body["items"].as_array().unwrap().len(), 1);
-    assert_eq!(
-        body["items"][0]["observation"]["credential_id"],
-        json!(next.key_id)
-    );
-    let restarted = Peer::start(service.clone(), McpHttpConfig::default()).await;
-    let response: Value = restarted
-        .client
-        .get(restarted.url.replace("/mcp", "/admin/agents"))
-        .bearer_auth(&next.token)
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(response["items"], json!([]));
-    service.engine.shutdown().await.unwrap();
-}
-
-#[tokio::test]
 async fn streamable_http_negotiates_and_checks_auth_host_origin_method_and_size() {
     let directory = tempfile::tempdir().unwrap();
     let service = open_service(directory.path(), Models::disabled())
@@ -342,7 +195,7 @@ async fn streamable_http_negotiates_and_checks_auth_host_origin_method_and_size(
         "context_memory_retain",
         "context_memory_recall",
         "context_get",
-        "context_run_prepare",
+        "context_bundle",
     ] {
         assert!(
             tools["result"]["tools"]
@@ -449,7 +302,6 @@ async fn streamable_http_reuses_scoped_tools_and_rechecks_live_credentials() {
     let b = workspace(&service, a.tenant_id).await;
     let store = service.engine.relational();
     let writer = store.seed_workspace_key(a).await.unwrap();
-    let other = store.seed_workspace_key(b).await.unwrap();
     let peer = Peer::start(service.clone(), McpHttpConfig::default()).await;
     let auth = service.auth(&writer.token).await.unwrap();
     let receipt = service
@@ -543,99 +395,6 @@ async fn streamable_http_reuses_scoped_tools_and_rechecks_live_credentials() {
         )
         .await
         .is_err()
-    );
-
-    let run = Uuid::new_v4();
-    let create = json!({"run_id":run,"summary":"Private Run"});
-    assert!(
-        peer.call(
-            token,
-            Some(b.workspace_id),
-            "context_run_create",
-            create.clone()
-        )
-        .await
-        .is_err()
-    );
-    peer.call(token, None, "context_run_create", create)
-        .await
-        .unwrap();
-    let event_id = Uuid::new_v4();
-    let dated_context = json!({"query":"Atlas","mode":"keyword","as_of_ms":0});
-    let http_prepare = |key: &str| {
-        let base = peer.url.strip_suffix("/mcp").unwrap();
-        peer.client
-            .post(format!("{base}/v1/runs/{run}/context"))
-            .bearer_auth(key)
-            .json(&json!({"event_id":event_id,"context":dated_context}))
-    };
-    let mcp_prepare = |key: &str| {
-        peer.post(rpc(
-            "tools/call",
-            json!({"name":"context_run_prepare","arguments":{
-                "run_id":run,"event_id":event_id,"context":dated_context
-            }}),
-        ))
-        .bearer_auth(key)
-    };
-    let response = http_prepare(token).send().await.unwrap();
-    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    let error: Value = response.json().await.unwrap();
-    assert_eq!(error["error"]["code"], "INVALID_ARGUMENT");
-    let message = error["error"]["message"].as_str().unwrap();
-    assert!(message.contains("as_of_ms is unsupported for Run context preparation"));
-    let error: Value = mcp_prepare(token)
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(
-        error["error"]["message"],
-        format!("INVALID_ARGUMENT: {message}")
-    );
-    for (key, status, code) in [(&other.token, StatusCode::NOT_FOUND, "NOT_FOUND")] {
-        assert_eq!(http_prepare(key).send().await.unwrap().status(), status);
-        let denied: Value = mcp_prepare(key).send().await.unwrap().json().await.unwrap();
-        assert!(
-            denied["error"]["message"]
-                .as_str()
-                .unwrap()
-                .starts_with(code)
-        );
-    }
-    let trace = peer
-        .call(token, None, "context_run_get", json!({"run_id":run}))
-        .await
-        .unwrap();
-    assert_eq!(trace["events"], json!([]));
-
-    // Both invalid requests left this event ID available for normal preparation.
-    let context = json!({"query":"Atlas","mode":"keyword"});
-    let prepare = peer
-        .call(
-            token,
-            None,
-            "context_run_prepare",
-            json!({"run_id":run,"event_id":event_id,"context":context}),
-        )
-        .await
-        .unwrap();
-    let replay = service
-        .prepare_run_context(
-            &auth,
-            run,
-            event_id,
-            serde_json::from_value(context).unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(replay, prepare);
-    assert!(
-        peer.call(&other.token, None, "context_run_get", json!({"run_id":run}))
-            .await
-            .is_err()
     );
 
     let turn = Uuid::new_v4();

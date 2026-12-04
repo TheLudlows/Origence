@@ -1,5 +1,4 @@
 use crate::{
-    agent_presence::{AgentPresence, ClientKind},
     consolidation::RecallInput,
     error::AppError,
     long_term_memory::{ExperienceSource, LongTermRecallInput, LongTermRetainInput},
@@ -15,14 +14,12 @@ use rmcp::{
     tool, tool_handler, tool_router,
 };
 use serde::Deserialize;
-use std::sync::Arc;
 use uuid::Uuid;
 
 #[derive(Clone)]
 pub(crate) struct ContextMcp {
     service: Service,
     identity: AuthContext,
-    agent_presence: Arc<AgentPresence>,
     tool_router: ToolRouter<Self>,
 }
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -62,122 +59,14 @@ struct TurnGetInput {
 struct TurnArchiveInput {
     turn: SessionTurnInput,
 }
-// Adapter-only envelopes; shared Run DTOs and authority semantics stay unchanged.
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct RunCreateInput {
-    run_id: String,
-    summary: String,
-}
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct RunAppendInput {
-    run_id: String,
-    /// Existing RunEventInput: event_id, reporter, observed_at_ms, event.
-    /// event.kind: context_reported, tool_reported, result_reported, feedback,
-    /// skill_loaded_reported, artifact_reported, coverage, metering_reported,
-    /// codex_command_reported, claude_interrupt_reported. Never server events.
-    report: serde_json::Map<String, serde_json::Value>,
-}
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct RunPrepareInput {
-    run_id: String,
-    event_id: String,
-    context: crate::evidence::EvidenceInput,
-}
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct RunReadInput {
-    run_id: String,
-    #[serde(default)]
-    after: i64,
-    limit: Option<usize>,
-}
-fn run_uuid(value: &str) -> std::result::Result<Uuid, ErrorData> {
-    Uuid::parse_str(value)
-        .ok()
-        .filter(|id| !id.is_nil())
-        .ok_or_else(|| ErrorData::invalid_params("non-nil UUID required", None))
-}
 #[tool_router]
 impl ContextMcp {
-    pub(crate) fn new(
-        service: Service,
-        identity: AuthContext,
-        agent_presence: Arc<AgentPresence>,
-    ) -> Self {
+    pub(crate) fn new(service: Service, identity: AuthContext) -> Self {
         Self {
             service,
             identity,
-            agent_presence,
             tool_router: Self::tool_router(),
         }
-    }
-
-    #[tool(
-        description = "Create a private task Run via the host. Reuse run_id and identical summary on retry. Each task gets a separate Run; same logical key shares its archive. Requires writer access."
-    )]
-    async fn context_run_create(
-        &self,
-        Parameters(input): Parameters<RunCreateInput>,
-    ) -> std::result::Result<CallToolResult, ErrorData> {
-        let run = crate::run::RunInput {
-            run_id: run_uuid(&input.run_id)?,
-            summary: input.summary,
-        };
-        result(self.service.create_run(&self.identity, run).await)
-    }
-
-    #[tool(
-        description = "Append an explicit RunEventInput report. Reports are claims, not verified execution. For metering_reported, provide measured whole-Run duration_ms and/or agent_tokens, or independently sourced estimated_cost or billed_cost objects (currency and integer micros). Omit unknown metrics. Reuse event_id and identical payload on retry. Never submit credentials or raw tool output."
-    )]
-    async fn context_run_report(
-        &self,
-        Parameters(input): Parameters<RunAppendInput>,
-    ) -> std::result::Result<CallToolResult, ErrorData> {
-        let report = serde_json::from_value::<crate::run::RunEventInput>(
-            serde_json::Value::Object(input.report),
-        )
-        .map_err(|_| ErrorData::invalid_params("invalid RunEventInput", None))?;
-        let run = run_uuid(&input.run_id)?;
-        result(
-            self.service
-                .append_run_event(&self.identity, run, report)
-                .await,
-        )
-    }
-
-    #[tool(
-        description = "Prepare context for an owned Run. Records server preparation or safe failure; does not prove delivery or model use. Retry the same event_id/context; recovery after failure requires a new event_id. Run preparation rejects as_of_ms. Use context_bundle for dated memory."
-    )]
-    async fn context_run_prepare(
-        &self,
-        Parameters(input): Parameters<RunPrepareInput>,
-    ) -> std::result::Result<CallToolResult, ErrorData> {
-        let run = run_uuid(&input.run_id)?;
-        let event = run_uuid(&input.event_id)?;
-        result(
-            self.service
-                .prepare_run_context(&self.identity, run, event, input.context)
-                .await,
-        )
-    }
-
-    #[tool(
-        description = "Read a Run trace you own or, as a workspace admin, any Run in the selected workspace. Source checks still apply. after is a sequence cursor; limit defaults to 50 (maximum 100). Missing events mean unknown, never complete capture."
-    )]
-    async fn context_run_get(
-        &self,
-        Parameters(input): Parameters<RunReadInput>,
-    ) -> std::result::Result<CallToolResult, ErrorData> {
-        let run = run_uuid(&input.run_id)?;
-        let limit = input.limit.unwrap_or(50);
-        result(
-            self.service
-                .run_trace(&self.identity, run, input.after, limit)
-                .await,
-        )
     }
 
     #[tool(
@@ -411,10 +300,6 @@ impl rmcp::ServerHandler for ContextMcp {
             "2025-06-18" => ProtocolVersion::V_2025_06_18,
             _ => ProtocolVersion::V_2025_11_25,
         };
-        let _activity = self.agent_presence.begin(
-            &self.identity,
-            Some(ClientKind::from_client_name(&request.client_info.name)),
-        );
         context.peer.set_peer_info(request);
         Ok(self.get_info().with_protocol_version(version))
     }
@@ -433,7 +318,6 @@ impl rmcp::ServerHandler for ContextMcp {
             .map
             .get(context.name())
             .ok_or_else(|| ErrorData::invalid_params("tool not found", None))?;
-        let _activity = self.agent_presence.begin(&self.identity, None);
         // rmcp 1.8 converts argument decoding errors into isError tool results.
         // Preserve the existing JSON-RPC error envelope by invoking the enabled
         // route directly; its generated parameter decoding and auth are unchanged.
@@ -445,16 +329,7 @@ impl rmcp::ServerHandler for ContextMcp {
         _request: Option<PaginatedRequestParams>,
         _context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> std::result::Result<ListToolsResult, ErrorData> {
-        let _activity = self.agent_presence.begin(&self.identity, None);
         Ok(ListToolsResult::with_all_items(self.tool_router.list_all()))
-    }
-
-    async fn ping(
-        &self,
-        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
-    ) -> std::result::Result<(), ErrorData> {
-        let _activity = self.agent_presence.begin(&self.identity, None);
-        Ok(())
     }
 
     fn get_info(&self) -> ServerInfo {

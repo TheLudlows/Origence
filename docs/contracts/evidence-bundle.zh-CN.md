@@ -4,7 +4,7 @@
 
 ## 范围
 
-本契约定义从记忆、知识、Learning 和显式启用的私有会话轮次只读组装上下文的规则。Skill 包和 Run 轨迹各有自己的读取契约。`Service::evidence_bundle`、HTTP `POST /v1/context` 和 MCP `context_bundle` 使用同一请求和响应。Search/resolve 保留独立契约。Guidance 仍属外部证据，无独立发布生命周期。按 AGENTS.md 的约束，当前面向新建数据库。
+本契约定义从记忆、知识、Learning 和显式启用的私有会话轮次只读组装上下文的规则。Skill 包遵循独立读取契约。`Service::evidence_bundle`、HTTP `POST /v1/context` 和 MCP `context_bundle` 使用同一请求和响应。Search/resolve 保留独立契约。Guidance 仍属外部证据，无独立发布生命周期。按 AGENTS.md 的约束，当前面向新建数据库。
 
 工程覆盖与 Agent 效果分别验收。夹具只验证测试框架行为。在运行环境、来源绑定和任何必要的供应商、数据或费用授权核实前，真实模型运行标为 **NOT_RUN**。
 
@@ -31,7 +31,7 @@
 已发布的 Learning 提供结论、理由和精确适用条件。原始问答和私有支持记录只对所属逻辑 Key 开放。条件同时保留于正文、条目元数据和引用来源。按调用方上下文精确匹配每个字符串条件，`caller_context_exact_match` 只代表调用方提供了这些字符串。否则适用性明确为 `unverified`。模型不解释、扩大或推断适用条件。
 
 当前归档 API 的 `used_evidence` 只接受 chunk/entity/relation。内容引用可映射为精确分块引用，会话轮次引用无法原样写回。响应、保留会话块和 API 文档明确披露此限制。调用方不能伪造分块 ID 或声称归档覆盖完整。
-归纳事实引用带 `unsupported_long_term_memory_reference` 标记。服务端 Run 准备在记录快照或失败事件前拒绝 `as_of_ms`。带日期的记忆查询使用独立上下文入口。
+归纳事实引用带 `unsupported_long_term_memory_reference` 标记。带日期的记忆查询使用独立上下文入口。
 
 ## 冲突与预算契约
 
