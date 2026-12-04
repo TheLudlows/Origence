@@ -93,3 +93,30 @@ Origence 对已配置 embedding 端点的请求可产生一条 `retrieval.contex
 添加 `original=true` 将以禁止缓存的附件返回同一已授权并校验完整性的原件。UI 每次打开都重新获取，用浏览器 Blob URL 附加页码片段。撤回来源和凭据使新的预览与打开被拒。用户已接收的副本或已打开预览遵循原下载语义。
 
 预览沿用上传大小、页数和提取文本上限。解析在异步线程和存储事务之外进行。每进程最多两个阻塞预览任务并发，Busy 可重试。取消 HTTP 请求不会中止正在运行的解析器，解析结束才释放准入许可。入库解析器标记、持久 Worker 与新库 schema 保持不变。
+
+<a id="run-retirement-inventory"></a>
+## 退役前盘点（#216）
+
+下表以 #217 为待合入边界。该变更移除插件自动采集及控制台代理入口。服务端仍接受显式 Run 请求，外部运行环境的调用量和活动依赖未知。
+
+| 入口 | 已确认的仓库调用方 | 替代或保留条件 |
+| --- | --- | --- |
+| `POST /v1/runs`、`POST /v1/runs/{id}/events` | Rust `Client::create_run`、`append_run_event`，MCP `context_run_create`、`context_run_report`，显式宿主示例、合成验收和评估脚本 | 私有问答用会话归档；事件、覆盖、计量和工具轨迹需要调用方确认停用 |
+| `POST /v1/runs/{id}/context`、`GET /v1/runs/{id}` | Rust `Client::prepare_run_context`、`run_trace`，MCP `context_run_prepare`、`context_run_get`，诊断与恢复测试，包括 `tools/anyseek_smoke.py` 和 `tools/private_archive_smoke.py` | 只需要当次证据的调用改用 `POST /v1/context` 或 `context_bundle`；依赖原回执、按事件重放或历史日志的调用在核对迁移前保留 |
+| `GET /v1/runs/{id}/prefix` | Skill CLI 的显式 Run 证据读取、合成评估和测试。已有来源的校验在 SQLite 事务内调用同一前缀逻辑 | 新候选使用固定知识或已发布 Learning 的资产版本和摘要；活动 Run 证据保持原来的归属、前缀与撤回校验 |
+| `GET /v1/runs`、`/v1/runs/overview`、`/v1/assets/{id}/runs`、`/v1/runs/{id}/pdf-source`、Run 核验与撤回 | #217 移除控制台导航与代理。仓库中仍有目录、原文引用和核验回归，`tools/plugin_smoke.py` 通过目录确认插件没有生成 Run | 核对自建客户端与外部核验方；通用 Context Bundle 原文和 PDF 定位继续使用事件、文件和精确资产版本入口 |
+| `GET /admin/deployment/workspaces/{id}/runs`、`/runs/overview`、`/runs/{run}`、`GET /admin/agents` | #217 移除控制台读取；部署授权、MCP 活跃观测测试仍调用后端 | 请部署负责人确认外部运维脚本已停用；节点健康继续使用 `/health/live`、`/health/ready` 和服务日志 |
+
+`oc_runs` 持有工作区和逻辑 Key 下的 Run 身份。`oc_run_events` 保存事件、准备回执、引用和重放所需字段。`oc_run_asset_refs`、`oc_run_measurements`、`oc_run_verifications` 分别服务反查、计量及核验。现有 Skill 候选从 `oc_skill_candidates.current_revision` 找不可变 `oc_skill_revisions.content.sources`；待审或已审批的当前版本通过 `oc_skill_reviews` 绑定，已发布版本使用冻结的 `oc_skill_packages.sources`。后来修改候选不会移除旧发布包的依赖。前缀校验与读取仍须复核范围、逻辑 Key、来源状态和摘要。
+
+### 汇总 Skill 依赖
+
+仅对已授权的独立、完整 SQLite 备份副本运行。输入应已包含完整提交切点，旁边没有 WAL、SHM 或 rollback journal 文件。工具以只读、不可变方式打开副本，只输出每个租户和工作区的计数。
+
+```sh
+python3 -B tools/audit_run_skill_dependencies.py /path/to/authorized/standalone-copy.sqlite
+```
+
+草稿计数取没有当前待审或已批准记录的 Run 候选。待审和已批准分别计当前版本的审阅记录。已发布包按冻结来源分别计未撤回和已撤回版本，单个记录有多个 Run 来源时仍计一次。未撤回包即使因其他来源不可用也计入，避免低估退役影响。输出不包含问答、Run ID、前缀序号、摘要、审阅依据和私有备注。
+
+部署方另需核对 HTTP 路由模板和 MCP 工具名的聚合调用数，并向作业、外部宿主、CLI 使用者和核验方确认替代入口或停用。登记环境、覆盖时段和调用方确认状态。缺失日志或未授权环境仍标为未知。完成这些核对并处置所有活动 Skill 依赖后，才可移除服务端接口、历史校验及新库的专属表。历史数据库的删除或转换单独授权。
