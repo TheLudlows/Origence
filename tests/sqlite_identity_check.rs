@@ -22,9 +22,12 @@ async fn identity_inspection_preserves_current_versions_permissions_and_sources(
         .unwrap();
     let key = store.seed_workspace_key(scope).await.unwrap();
     let auth = store.authenticate(&key.token).await.unwrap();
+    let asset = store
+        .seed_legacy_memory(scope, "legacy.release")
+        .await
+        .unwrap();
     let mut tx = store.begin(auth).await.unwrap();
     tx.check_permission(Permission::Write).await.unwrap();
-    let (asset, _) = tx.slot("legacy.release").await.unwrap();
     let source = tx
         .create_event("structured", "approval", None)
         .await
@@ -57,7 +60,7 @@ async fn identity_inspection_preserves_current_versions_permissions_and_sources(
         tx.event_content(source, true).await.unwrap().as_deref(),
         Some("approval")
     );
-    assert_eq!(tx.slot("legacy.release").await.unwrap(), (asset, Some(1)));
+    assert_eq!(tx.asset_current_version(asset).await.unwrap(), Some(1));
     let identity = serde_json::from_value(json!({"subject":{"kind":"service","stable_id":"billing"},"predicate":"release.approval","context":{}})).unwrap();
     assert_ne!(tx.identity_slot(&identity).await.unwrap().0, asset);
     tx.rollback().await.unwrap();

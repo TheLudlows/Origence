@@ -108,10 +108,6 @@ pub trait DomainTx {
         file: Option<Uuid>,
     ) -> StorageResult<Uuid>;
 
-    /// Get-or-create the memory asset bound to `fact_key` (the fact slot),
-    /// returning its id and current version (`None` on first creation).
-    async fn slot(&mut self, fact_key: &str) -> StorageResult<(Uuid, Option<i32>)>;
-
     /// Read the current visible memory for an exact identity, without allocating a slot.
     async fn identity_view(
         &mut self,

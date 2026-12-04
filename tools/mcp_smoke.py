@@ -609,8 +609,10 @@ class Host(Child):
         return json.loads(value)
 
     def publish(self, content):
-        return self.wait_for_publication(self.request("/v1/memories", {
-            "fact_key": "mcp.smoke.policy", "content": content, "publish_if_authorized": True,
+        return self.wait_for_publication(self.request("/v1/memories/identified", {
+            "identity": {"subject": {"kind": "service", "stable_id": "mcp-smoke"},
+                         "predicate": "fixture.policy", "context": {}},
+            "content": content,
         }))
 
     def wait_for_publication(self, accepted):

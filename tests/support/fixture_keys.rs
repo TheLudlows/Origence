@@ -6,6 +6,18 @@ use origence::storage::{
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
+pub fn fixture_identity(stable_id: impl Into<String>) -> origence::memory_identity::MemoryIdentity {
+    use origence::memory_identity::{MemoryIdentity, MemorySubject, SubjectKind};
+    MemoryIdentity {
+        subject: MemorySubject {
+            kind: SubjectKind::Service,
+            stable_id: stable_id.into(),
+        },
+        predicate: "fixture.memory".into(),
+        context: Default::default(),
+    }
+}
+
 pub trait FixtureKeys {
     async fn create_workspace(
         &self,
@@ -15,6 +27,7 @@ pub trait FixtureKeys {
     ) -> StorageResult<()>;
     async fn seed_workspace_key(&self, scope: Scope) -> StorageResult<IssuedKey>;
     async fn revoke_key(&self, key_id: Uuid) -> StorageResult<()>;
+    async fn seed_legacy_memory(&self, scope: Scope, fact_key: &str) -> StorageResult<Uuid>;
 }
 
 fn fixture_error(error: impl std::fmt::Display) -> StorageError {
@@ -65,6 +78,25 @@ impl FixtureKeys for SqliteStore {
         .await
         .map_err(fixture_error)?;
         Ok(IssuedKey { key_id, token })
+    }
+
+    /// Seed an existing unidentified asset for read and collision tests.
+    async fn seed_legacy_memory(&self, scope: Scope, fact_key: &str) -> StorageResult<Uuid> {
+        let id = Uuid::new_v4();
+        sqlite_db::query(
+            "INSERT INTO oc_assets(tenant_id,workspace_id,id,kind,title,fact_key,created_at) \
+             VALUES(?,?,?,'memory',?,?,?)",
+        )
+        .bind(scope.tenant_id)
+        .bind(scope.workspace_id)
+        .bind(id)
+        .bind(fact_key)
+        .bind(fact_key)
+        .bind(fixture_time())
+        .execute(self.pool())
+        .await
+        .map_err(fixture_error)?;
+        Ok(id)
     }
 
     async fn revoke_key(&self, key_id: Uuid) -> StorageResult<()> {

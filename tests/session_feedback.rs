@@ -64,13 +64,10 @@ async fn finish(s: &Service, a: &AuthContext, receipt: &Value) {
 
 async fn publish(s: &Service, a: &AuthContext, key: &str, content: &str) -> Value {
     let receipt = s
-        .memory(
+        .identified_memory(
             a,
             &Uuid::new_v4().to_string(),
-            serde_json::from_value(json!({
-                "fact_key":key,"content":content,"publish_if_authorized":true
-            }))
-            .unwrap(),
+            crate::support::memory_fixture(key, content),
         )
         .await
         .unwrap();

@@ -836,31 +836,7 @@ async fn semantic_guards_limits_legacy_bypass_and_conflicting_batch() {
     let legacy =
         json!({"identity":identity("database.engine"),"content":"bypass","expected_version":0});
     assert!(matches!(
-        s.identified_memory(
-            &a,
-            "bypass",
-            serde_json::from_value(legacy.clone()).unwrap()
-        )
-        .await,
-        Err(AppError::Conflict(_))
-    ));
-    // Configure extraction so the capture guard is reached without model calls.
-    let mut enabled = s.clone();
-    enabled.models = Models::configured(
-        "http://127.0.0.1:1".into(),
-        "fixture".into(),
-        None,
-        Some("fixture".into()),
-        3,
-    )
-    .unwrap();
-    assert!(matches!(
-        enabled
-            .identified_capture(
-                &a,
-                "capture-bypass",
-                serde_json::from_value(legacy).unwrap()
-            )
+        s.identified_memory(&a, "bypass", serde_json::from_value(legacy).unwrap())
             .await,
         Err(AppError::Conflict(_))
     ));
@@ -893,17 +869,6 @@ async fn semantic_guards_limits_legacy_bypass_and_conflicting_batch() {
         s.get(&a, id(&unknown, "asset_id"), None).await.unwrap()["normalization_status"],
         "unnormalized"
     );
-    let legacy = s
-        .memory(
-            &a,
-            "legacy",
-            serde_json::from_value(json!({"fact_key":"database.engine","content":"legacy"}))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    finish(&s, &a, &legacy).await;
-    assert_ne!(legacy["asset_id"], first["asset_id"]);
     property(&s, &a, "service.languages", "multi").await;
     let values: Vec<String> = (0..32).map(|i| format!("value{i}")).collect();
     let content = values.join(" ");

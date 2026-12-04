@@ -73,9 +73,6 @@ impl std::str::FromStr for JobKind {
     }
 }
 
-/// Extract variants share one persisted operation. Present mode fields select
-/// their typed payload, even when the fields are malformed.
-///
 /// The private Serde discriminator is an implementation detail of the codec;
 /// callers must use `decode`/`encode` for the durable payload representation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -102,17 +99,9 @@ pub enum JobPayload {
         title: Option<String>,
         embedding_profile: Option<String>,
     },
-    LegacyExtract {
-        embedding_profile: Option<String>,
-    },
     ArchiveExtract {
         archive_turn: Uuid,
         session_id: Uuid,
-    },
-    IdentifiedExtract {
-        identity: MemoryIdentity,
-        expected_version: Option<i32>,
-        embedding_profile: Option<String>,
     },
     MessageBatchIngest {
         expected_version: Option<i32>,
@@ -166,9 +155,7 @@ impl JobPayload {
             JobKind::Publish if object.contains_key("archive_extract_job") => {
                 "archive_candidate_publish"
             }
-            JobKind::Extract if object.contains_key("archive_turn") => "archive_extract",
-            JobKind::Extract if object.contains_key("identity") => "identified_extract",
-            JobKind::Extract => "legacy_extract",
+            JobKind::Extract => "archive_extract",
             _ => kind.as_str(),
         };
         // Recovery fields are read by their workers, independently of the
@@ -199,7 +186,6 @@ impl JobPayload {
         let validate =
             |identity: &MemoryIdentity| identity.validate().map_err(|_| invalid_payload());
         match self {
-            Self::IdentifiedExtract { identity, .. } => validate(identity),
             Self::ArchiveExtract {
                 archive_turn,
                 session_id,
@@ -258,9 +244,7 @@ impl JobPayload {
             Self::Publish { .. } | Self::ArchiveCandidatePublish { .. } => JobKind::Publish,
             Self::Ingest { .. } => JobKind::Ingest,
             Self::Restore { .. } => JobKind::Restore,
-            Self::LegacyExtract { .. }
-            | Self::ArchiveExtract { .. }
-            | Self::IdentifiedExtract { .. } => JobKind::Extract,
+            Self::ArchiveExtract { .. } => JobKind::Extract,
             Self::MessageBatchIngest { .. } => JobKind::MessageBatchIngest,
             Self::SemanticPublish { .. } => JobKind::SemanticPublish,
             Self::SemanticExtract { .. } => JobKind::SemanticExtract,
@@ -281,11 +265,7 @@ impl JobPayload {
             | Self::Restore {
                 embedding_profile, ..
             }
-            | Self::LegacyExtract { embedding_profile }
             | Self::ArchiveCandidatePublish {
-                embedding_profile, ..
-            }
-            | Self::IdentifiedExtract {
                 embedding_profile, ..
             }
             | Self::SemanticPublish {
@@ -314,9 +294,6 @@ impl JobPayload {
             | Self::Ingest {
                 expected_version, ..
             }
-            | Self::IdentifiedExtract {
-                expected_version, ..
-            }
             | Self::MessageBatchIngest {
                 expected_version, ..
             }
@@ -327,7 +304,6 @@ impl JobPayload {
                 expected_version, ..
             } => Some(*expected_version),
             Self::ArchiveCandidatePublish { .. }
-            | Self::LegacyExtract { .. }
             | Self::ArchiveExtract { .. }
             | Self::SemanticExtract { .. }
             | Self::Improve { .. }
@@ -418,20 +394,20 @@ mod tests {
                 json!({"schema_version":1,"target_version":1,"expected_version":3,"title":null,"embedding_profile":"embedding:v1"}),
             ),
             (
-                JobPayload::LegacyExtract {
-                    embedding_profile: None,
+                JobPayload::ArchiveExtract {
+                    archive_turn: Uuid::from_u128(1),
+                    session_id: Uuid::from_u128(2),
                 },
                 "extract",
-                json!({"schema_version":1,"embedding_profile":null}),
+                json!({"schema_version":1,"archive_turn":"00000000-0000-0000-0000-000000000001","session_id":"00000000-0000-0000-0000-000000000002"}),
             ),
             (
-                JobPayload::IdentifiedExtract {
-                    identity: identity.clone(),
-                    expected_version: Some(2),
-                    embedding_profile: Some("embedding:v1".into()),
+                JobPayload::ArchiveCandidatePublish {
+                    archive_extract_job: Uuid::from_u128(3),
+                    embedding_profile: None,
                 },
-                "extract",
-                json!({"schema_version":1,"identity":identity,"expected_version":2,"embedding_profile":"embedding:v1"}),
+                "publish",
+                json!({"schema_version":1,"archive_extract_job":"00000000-0000-0000-0000-000000000003","embedding_profile":null}),
             ),
             (
                 JobPayload::MessageBatchIngest {
@@ -545,6 +521,7 @@ mod tests {
             ("publish", &["format"][..]),
             ("ingest", &["format", "title"][..]),
             ("restore", &["target_version", "expected_version"][..]),
+            ("extract", &["archive_turn", "session_id"][..]),
             ("message_batch_ingest", &["accepted_spec"][..]),
             (
                 "semantic_publish",
@@ -597,45 +574,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn identity_presence_never_falls_back_to_legacy_extraction() {
-        let mut value = json!({"schema_version":1,"embedding_profile":null});
-        assert!(matches!(
-            JobPayload::decode("extract", &value).unwrap(),
-            JobPayload::LegacyExtract { .. }
-        ));
-        for identity in [
-            Value::Null,
-            json!("private source"),
-            json!({}),
-            json!({
-                "subject":{"kind":"service","stable_id":""},
-                "predicate":"language", "context":{}
-            }),
-        ] {
-            value["identity"] = identity;
-            assert!(
-                matches!(JobPayload::decode("extract", &value), Err(AppError::Invalid(ref text)) if text == "invalid job payload")
-            );
-        }
-        value["identity"] = json!(identity());
-        assert!(matches!(
-            JobPayload::decode("extract", &value).unwrap(),
-            JobPayload::IdentifiedExtract { .. }
-        ));
-        let mut invalid_identity = identity();
-        invalid_identity.subject.stable_id.clear();
-        assert!(
-            JobPayload::IdentifiedExtract {
-                identity: invalid_identity,
-                expected_version: None,
-                embedding_profile: None,
-            }
-            .encode()
-            .is_err()
-        );
     }
 
     #[test]

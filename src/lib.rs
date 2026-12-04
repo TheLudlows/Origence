@@ -2,7 +2,6 @@
 pub mod api;
 #[cfg(feature = "host")]
 pub mod archive_maintenance;
-pub mod capture;
 #[cfg(feature = "host")]
 pub mod consolidation;
 #[cfg(feature = "host")]

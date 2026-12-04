@@ -25,6 +25,17 @@ use std::{
 };
 use uuid::Uuid;
 
+pub fn memory_fixture(
+    stable_id: impl Into<String>,
+    content: impl Into<String>,
+) -> origence::types::IdentifiedMemoryInput {
+    origence::types::IdentifiedMemoryInput {
+        identity: crate::fixture_keys::fixture_identity(stable_id),
+        content: content.into(),
+        expected_version: None,
+    }
+}
+
 /// Compare deterministic context content across separate retrieval attempts.
 pub fn without_retrieval_observations(value: &Value) -> Value {
     let mut value = value.clone();

@@ -150,16 +150,14 @@ The Node.js UI uses these and the HTTP endpoints below. It never opens databases
 | --- | --- |
 | `GET /health/live` | Process liveness, unauthenticated |
 | `GET /health/ready` | Single Worker running and local storage checks passed. External model health is separate. |
-| `POST /v1/memories` | `{fact_key,content}` (`publish_if_authorized` is deprecated and accepted without effect) → `asset_id`, `source_event_id`, and `job_id`, `state:"accepted"`. `conflict` indicates append to an existing fact. |
 | `POST /v1/memories/identified` | `{identity:{subject:{kind,stable_id},predicate,context:{}},content}` → `asset_id` / `source_event_id` / `job_id`. The same scoped identity reuses the content item. `conflict` indicates an existing version. |
+| `POST /v1/memories/semantic` | Write a fact using a registered property, an explicit operation, and a source quote. Determinate facts check the expected version. |
 | `POST /v1/memories/lookup` | Complete `{subject,predicate,context:{}}`, readable with a Workspace Key. Returns the same current published view as `GET /v1/assets/{id}`. No Idempotency-Key or content item creation. |
 | `POST /v1/memories/retain` | Entry point for memory writes in new Agent integrations. Submit fact text, explicitly retain a selected private archive candidate, request verification of feedback from your private session, or submit an experience with human confirmation or a pinned document version. Returns a job receipt. [Long-term memory contract](contracts/memory-consolidation.md) |
 | `POST /v1/memories/long-term/recall` | Retrieve facts and experiences together by query. |
 | `POST /v1/memories/long-term/lookup` | Read fact details by exact identity. |
 | `GET /v1/memories/long-term/{id}` | Read fact details by ID. |
 | `POST /v1/captures/semantic` | `{content,targets:[{identity}]}` → source/job. Bounded model classification reuses memory semantics, described below. |
-| `POST /v1/captures` | `{content}` → source/job. Saves extracted evidence individually. See job `result.memories`. |
-| `POST /v1/captures/identified` | `{identity,content}` → `asset_id` / `source_event_id` / `job_id`. Caller supplies the complete identity and the model only extracts source spans. Requires an extraction model. |
 | `POST /v1/knowledge` | `{title,content或file_id,format:"text"或"markdown"或"pdf",asset_id:null或UUID,expected_version:null或整数}` |
 | `POST /v1/files?name=...&format=...` | Raw binary body without multipart. Returns file_id. Filename is metadata only. |
 | `GET /v1/files/{id}` | Verifies hash and returns attachment/octet-stream. Storage paths derive from scope and content hash. |
@@ -210,6 +208,8 @@ For cleanup, `completed + outcome=ok` means this round of derived-data cleanup f
 
 ## Retrieval
 
+Search returns ranked hits. Resolve prepares budgeted Agent context and can change hybrid ranking through one-hop graph expansion. Context Bundle returns evidence with pinned source and version references.
+
 Hits contain asset_id/version/chunk_id/source_event_id/locator/score. Locators identify UTF-8 byte ranges and line numbers of original text, plus PDF page numbers. Only currently published versions are returned. Use get for explicit historical versions.
 
 The page number locates the source in the original PDF obtained through the existing authorized file endpoint.
@@ -242,23 +242,15 @@ Domain errors use `{error:{code,message}}` without exposing SQL, passwords, mode
 
 Supported subject kinds are user/agent/project/service/team. stable_id is a stable application identity, distinct from the API key principal. Identity includes authenticated scope, subject, predicate, and sorted context, without content or version. Unknown fields are rejected. Predicates use lowercase ASCII. Context values compare verbatim without alias or semantic normalization. The same identity appends a version. Different subjects, conditions, and workspaces stay separate. Concurrent writes use optimistic expected_version checks, with job state authoritative.
 
-Content item reads add `identity`, null for legacy memory or knowledge. Identity is bound to a content item and immutable, and cannot be recreated after deletion. Legacy fact_key/capture writes cannot modify an identified content item and return 409. If a legacy fact key collides with new identity encoding, the new entry point returns 409 without converting it.
+Content item reads add `identity`, null for legacy memory or knowledge. Identity is bound to a content item and immutable, and cannot be recreated after deletion. A legacy fact key that collides with the canonical identity encoding causes a 409.
 
 lookup accepts the identity above without content and matches exactly in the key's scope. Aliases and semantic approximations are unsupported. Missing, unpublished, deleted, or source-withdrawn content items return 404, without falling back or creating content items, sources, or jobs. A missing identity table is an error, not a valid miss or empty result. The returned version is not a write lock. The final job version check remains authoritative.
 
-New databases always contain the complete identity schema. Startup rejects absent tables and incompatible databases. It neither falls back to legacy-only endpoints nor installs or upgrades automatically. See [OPERATIONS](OPERATIONS.en.md#memory-identity-checks) for the read-only check. Legacy captures still use fact_key and explicit write/capture uses HTTP. Read-only MCP supports memory_identity filtering.
-
-## Capture for one identity
-
-`/v1/captures/identified` accepts `{identity,content}` with the original text. The caller supplies the identity and the key supplies the scope. Admission checks the target version. For an already published identity, subsequent extraction produces a separate evidence asset with `suggested_identity` in its locator. Exact identity lookup continues to return the published asset. A concurrent first publication supersedes the job. Missing extraction model returns 503.
-
-Model output must include an exact source quote and UTF-8 byte_start/byte_end. The server validates boundaries and content. The published body is that exact span, and search locator source_span=true marks offsets into original text. Equal duplicate quotes merge. Different quotes are ambiguous for one identity, returning job failed/INVALID_ARGUMENT without a version update. No spans completes with result.memories=[] and may leave only an unpublished reserved content item. The source event retains original input.
-
-No automatic subject inference, alias normalization, arbitrary semantic merging, or multi-value property union is provided here. Exact source-span validation establishes traceability without proving model selection or truth. Negation and proposal detection depend on the model and require real evaluation. Existing capture endpoints keep the fact_key model.
+New databases always contain the complete identity schema. Startup rejects absent tables and incompatible databases. It performs no automatic repair or upgrade. See [OPERATIONS](OPERATIONS.en.md#memory-identity-checks) for the read-only check. MCP retrieval supports `memory_identity` filtering.
 
 ## Identity status and source verification
 
-`GET /v1/assets/{id}` returns normalization_status. Explicitly bound memory uses explicit_identity. Standalone evidence uses unnormalized, including conflicts, negations, proposals, ambiguities, and evidence saved separately by the older extraction endpoints. Legacy fact_key memory uses legacy_unidentified, and knowledge uses not_applicable. The status describes identity binding only, without assessing truth or model semantics. Historical versions use the same content item identity. Legacy memory is not normalized automatically.
+`GET /v1/assets/{id}` returns normalization_status. Explicitly bound memory uses explicit_identity. Standalone evidence uses unnormalized, including conflicts, negations, proposals and ambiguities. Legacy fact_key memory uses legacy_unidentified, and knowledge uses not_applicable. The status describes identity binding only, without assessing truth or model semantics. Historical versions use the same content item identity. Legacy memory is not normalized automatically.
 
 A Workspace Key can use GET /v1/events/{id} to compare a search locator's byte range with the original source, including for failed or zero-result capture. Withdrawn sources, deleted file sources, and sources from another workspace are unavailable. Logical deletion retains underlying original text, with no physical erasure feature. Memory semantics supplies a separate status for unnormalized memories. Automatic identity merging is unimplemented.
 
@@ -358,8 +350,6 @@ If the model classifies negation, proposal, ambiguity, or no target match, route
 Admission returns `{state:"accepted",source_event_id,job_id}`. On completion, `result.memories` lists asset_id, version, target, requested_operation, state (published/duplicate), semantic_status, identity, and normalization_status in model candidate order. An empty candidate list returns an empty array. All duplicates may complete without creating a version. lookup/get/search/resolve retain their endpoints, and `memory_identity` is the search filter.
 
 Locators use the original source and byte ranges from memory semantics. New extracted members add `extraction:{parser:"semantic-capture:v2",model:"配置的模型名称"}` with the configured model name. Old members preserve their source version and extraction metadata. They are not marked as new model or input. Source withdrawal hides the whole semantic snapshot with no automatic fallback. Published memory can be reused across callers and sessions in the same workspace. This endpoint stores neither structured SessionTurn/Feedback nor Improve/Learning distillation.
-
-`POST /v1/captures` saves candidates using the fact keys returned by the model. The first fact can publish under the key. Distinct facts in the same extraction and subsequent captures of an existing key are saved separately, with `suggested_fact_key` in each locator. Exact repeats within one extraction are deduplicated by key and text.
 
 ## Session archiving and idempotent feedback
 

@@ -151,7 +151,6 @@ pub(super) async fn process(
         .filter(|r| !r.duplicate)
         .map(|route| DraftMemory {
             asset: route.asset,
-            fact_key: None,
             expected_version: route.expected_version,
             chunks: route.chunks(),
         })

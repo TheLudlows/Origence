@@ -197,16 +197,14 @@ Node.js UI 只通过这些及下表既有 HTTP 接口访问服务；不直接打
 | --- | --- |
 | `GET /health/live` | 进程存活，无鉴权 |
 | `GET /health/ready` | 单 Worker 正在运行且本地存储检查通过；不是外部模型健康检查 |
-| `POST /v1/memories` | `{fact_key,content}`（`publish_if_authorized` 已废弃，兼容接受但无作用）→ `asset_id` / `source_event_id` / `job_id` 标识，`state:"accepted"`，`conflict` 表示追加已有事实 |
 | `POST /v1/memories/identified` | `{identity:{subject:{kind,stable_id},predicate,context:{}},content}` → `asset_id` / `source_event_id` / `job_id`；同 scope 下相同身份复用内容条目；`conflict` 表示已有版本 |
+| `POST /v1/memories/semantic` | 用已登记的属性、明确操作和原文引文提交语义事实。确定事实检查预期版本。 |
 | `POST /v1/memories/lookup` | 请求体为完整 `{subject,predicate,context:{}}`，工作区 Key 可读；返回与 `GET /v1/assets/{id}` 相同的当前已发布视图；不需要 Idempotency-Key，不创建内容条目 |
 | `POST /v1/memories/retain` | 新 Agent 接入的记忆写入入口。提交事实原文、明确选中的私有归档候选、请求核验本人会话反馈，或提交有人工确认或固定文档依据的经验，返回作业回执。[长期记忆契约](contracts/memory-consolidation.md) |
 | `POST /v1/memories/long-term/recall` | 按查询词一起召回事实和经验。 |
 | `POST /v1/memories/long-term/lookup` | 按完整身份读取事实详情。 |
 | `GET /v1/memories/long-term/{id}` | 按 ID 读取事实详情。 |
 | `POST /v1/captures/semantic` | `{content,targets:[{identity}]}` → source/job；受限模型分类并复用 记忆语义，详见下节 |
-| `POST /v1/captures` | `{content}` → source/job；逐条保存抽取证据，结果见任务 `result.memories` |
-| `POST /v1/captures/identified` | `{identity,content}` → `asset_id` / `source_event_id` / `job_id`；完整身份由调用方指定，模型只抽取原文片段；需要 extraction model |
 | `POST /v1/knowledge` | `{title,content或file_id,format:"text"或"markdown"或"pdf",asset_id:null或UUID,expected_version:null或整数}` |
 | `POST /v1/files?name=...&format=...` | 原始二进制请求体，非 multipart；返回 file_id；文件名仅作元数据 |
 | `GET /v1/files/{id}` | 校验 hash 后返回 attachment/octet-stream，存储路径由 scope 和内容 hash 生成 |
@@ -245,7 +243,7 @@ Node.js UI 只通过这些及下表既有 HTTP 接口访问服务；不直接打
 
 单 Key 工作区轮换凭据后，已受理的任务使用该工作区当前有效的 Key 执行或重试，保留任务原提交者。处理中遇到轮换导致的授权失败时，Worker 按任务重试规则重新领取。
 
-`pending → processing → completed/failed/superseded`；短暂存储故障为 `processing → retry_wait → processing`；取消为 `cancelled`。只有 completed + outcome=published 表示该次版本及索引已原子提交；capture 抽取的 result.memories 列出每条事实的 `asset_id` 和 `version`。之后仍可能被更新、删除或来源撤回。
+`pending → processing → completed/failed/superseded`；短暂存储故障为 `processing → retry_wait → processing`；取消为 `cancelled`。只有 completed + outcome=published 表示该次版本及索引已原子提交；语义提取的 result.memories 列出每条事实的 `asset_id` 和 `version`。之后仍可能被更新、删除或来源撤回。
 
 删除响应为 `{id,blocked:true,cleanup_job_id,originals_retained:true}`。逻辑删除事务完成后新读取被阻断，索引清理是否完成不影响这一规则。已经发出的数据无法收回；在删除前已开始的请求可能先完成。
 
@@ -256,6 +254,8 @@ Node.js UI 只通过这些及下表既有 HTTP 接口访问服务；不直接打
 cleanup 的 `completed + outcome=ok` 表示本轮派生数据清理完成；原始事件、版本和文件仍保留，不等于原文物理擦除。
 
 ## 检索
+
+Search 返回候选命中。Resolve 为 Agent 按预算准备上下文，混合模式可用一跳图改变排序。Context Bundle 提供带固定来源和版本的证据包。
 
 返回 hits 含 asset_id/version/chunk_id/source_event_id/locator/score。locator 给出原文 UTF-8 字节区间、行号，PDF 另有页号。只取当前已发布版本，显式历史版本走 get。
 
@@ -289,23 +289,15 @@ search/resolve 可选 `components:{summaries:true,graph:true}`，两个字段默
 
 subject kind 支持 user/agent/project/service/team；stable_id 是业务稳定标识，不是 API key 主体。身份包含鉴权 scope、主体、predicate 和排序后的 context，不包含内容或版本。未知字段拒绝，predicate 采用小写 ASCII 命名；条件值按原样比较，不做别名或语义归一化。相同身份追加版本；不同主体、条件或 workspace 分开。并发写入沿用 expected_version 乐观冲突检查，最终状态以 job 为准。
 
-内容条目读取增加 `identity` 字段；旧记忆/知识为 null。记忆条目的身份绑定不可修改，删除后同身份不能重建。旧 fact_key/capture 写入不能修改已绑定身份的内容条目，返回 409；旧事实键若恰好与新身份编码碰撞，新入口返回 409，不自动转换。
+内容条目读取增加 `identity` 字段；旧记忆/知识为 null。记忆条目的身份绑定不可修改，删除后同身份不能重建。旧事实键若与规范身份编码碰撞，写入返回 409。
 
 lookup 接收上述 identity 对象（无 content），在 key 的 scope 内精确查找，不接受别名/语义近似。未命中、未发布、已删除或来源撤回均为 404，不回退旧版本或创建任何内容条目/来源/任务。缺失身份表不是合法的未命中或空结果。返回 version 不是后续写入锁，最终以 job 的版本检查为准。
 
-新建库始终包含完整身份 schema；启动拒绝缺表或不兼容库，不提供缺表时仅开放旧接口的降级模式，也不自动安装或升级。只读检查步骤见 [OPERATIONS](OPERATIONS.md#记忆身份检查)。旧 captures 仍用 fact_key；显式写入/capture 使用 HTTP。只读 MCP 支持 memory_identity 检索。
-
-## 单身份 capture
-
-`/v1/captures/identified` 接受与显式记忆写入相同的 `{identity,content}`；content 是待抽取原文。身份完全来自调用方，scope 来自 key，模型不能指定主体、属性、条件或 workspace。受理时记录当前 expected_version，抽取期间发生其他发布会沿现有版本治理 supersede，不能覆盖较新版本。未配置抽取模型时返回 503；缺失身份 schema 的库在启动时拒绝打开。
-
-模型输出必须提供原文精确 quote 和 UTF-8 byte_start/byte_end，服务器校验边界和内容一致；发布正文就是该原文片段，search locator 的 source_span=true 标明区间指向来源原文。重复相同 quote 合并；多个不同 quote 视为单身份歧义，任务 failed/INVALID_ARGUMENT，不更新版本。零片段完成且 result.memories=[]，受理时预留的内容条目可能仍无已发布版本。来源事件保留原始输入。
-
-此切片不做自动主体推断、别名归一化、任意语义归并或多值属性合并。原文区间验证证明可追溯性，不能证明模型的语义选择或事实真假；否定/提议识别仍依赖模型，需真实评估。原有 capture 接口保持旧 fact_key 模型。
+新建库始终包含完整身份 schema；启动拒绝缺表或不兼容库，不自动修复或升级。只读检查步骤见 [OPERATIONS](OPERATIONS.md#记忆身份检查)。MCP 检索支持 `memory_identity` 过滤。
 
 ## 身份状态与来源核验
 
-`GET /v1/assets/{id}` 返回 normalization_status：记忆有显式身份绑定时为 explicit_identity；独立证据为 unnormalized，包括冲突、否定、提议、歧义及旧提取入口另存的证据；旧 fact_key 记忆为 legacy_unidentified；知识条目为 not_applicable。该状态只描述身份绑定方式，不代表事实可信度或模型语义验证；历史版本沿用同一内容条目身份。旧记忆不会因该字段被自动归一化。
+`GET /v1/assets/{id}` 返回 normalization_status：记忆有显式身份绑定时为 explicit_identity；独立证据为 unnormalized，包括冲突、否定、提议或歧义；旧 fact_key 记忆为 legacy_unidentified；知识条目为 not_applicable。该状态只描述身份绑定方式，不代表事实可信度或模型语义验证；历史版本沿用同一内容条目身份。旧记忆不会因该字段被自动归一化。
 
 工作区 Key 可以用来源标识访问 GET /v1/events/{id}，将 search locator 的字节区间与原始输入对照；这也支持核验失败或零结果 capture 的来源。接口不返回撤回来源、已删文件来源或其他 workspace 内容；逻辑删除仍保留底层原文，不提供物理擦除。记忆语义 已提供未归一化记忆的独立状态；自动身份归并尚未实现。
 
@@ -405,8 +397,6 @@ content 上限 64 KiB UTF-8，最多 20 个 targets；空 targets 合法，但�
 受理返回 `{state:"accepted",source_event_id,job_id}`。任务完成时 `result.memories` 按模型候选顺序返回 asset_id、version、target、requested_operation、state（published/duplicate）、semantic_status、identity 和 normalization_status。空候选返回空数组；全部重复也可 completed，不代表产生了新版本。lookup/get/search/resolve 继续使用既有接口，搜索身份过滤字段为 `memory_identity`。
 
 locator 沿用记忆语义原始来源与字节范围，自动提取的新成员附加 `extraction:{parser:"semantic-capture:v2",model:"配置的模型名称"}`；集合中的旧成员保留自己的来源版本及 extraction，不标成新模型/新输入。来源撤回沿用记忆语义整快照隐藏、无自动历史回退。检索跨调用方/跨会话可复用同 workspace 已发布记忆，但本接口不保存结构化 SessionTurn/Feedback，也不是 Improve/Learning 经验蒸馏接口。
-
-`POST /v1/captures` 按模型返回的事实键保存候选。首次可发布该键的条目。已有发布值或同批已使用该键时，其他事实单独保存，定位器记录 `suggested_fact_key`。同批事实键和正文完全相同的候选去重。
 
 ## 会话归档与幂等反馈
 

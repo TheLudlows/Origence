@@ -4,6 +4,14 @@
 
 The latest local verification was 2026-12-04. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
 
+## 2026-12-04 · Retire legacy memory writes (#216 P1)
+
+Baseline `b507f7a633436afd4d637da049d190ae19d7c44c`. Synthetic checks against the real embedded and standalone HTTP AnySeek backends returned 404 for all three retired routes. Identified writes, confirmed semantic writes and semantic capture published over HTTP. Retain published through MCP. Semantic capture preserved a separate conflict while the original fact stayed at version 1. Resolve returned the published asset's source.
+
+Both modes produced two private archive candidates and workspace Search hit counts of 0 before confirmation, 1 after one confirmation, and 0 after withdrawal. Concurrent confirmation reused one publication job, and the original archive remained readable. The existing HTTP archive, recovery and restore smoke passed. Inputs and model responses were synthetic.
+
+Strict all-target Clippy with default and SQLite-only features, formatting, `cargo test --locked --offline --lib --test local -- --test-threads=4` (211 unit and 198 integration tests), and `npm --prefix ui test` (29 tests) passed. `tools/smoke.py` and `tools/mcp_smoke.py` passed against standalone AnySeek.
+
 ## 2026-12-04 · Private archive candidates and explicit Retain (#216 P1)
 
 Baseline `9e3fa57e5f6634e24ff76988f0303d5d2141876d`. The fixed synthetic model produced two candidates for one turn with the embedded SDK and standalone HTTP AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`. Completed extraction returned zero workspace hits. After explicit MCP confirmation, Search and Context Bundle in a fresh session found one hit, and the unselected candidate remained absent. Concurrent HTTP retries returned the same receipt. Two archived turns produced two extraction jobs, and confirmation created one publication job. Source withdrawal reduced hits to zero and preserved the original turn.

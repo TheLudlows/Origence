@@ -216,13 +216,10 @@ async fn configuration_checks_reject_wrong_embedding_space_and_persist_analysis_
         .unwrap();
     let auth = service.auth(&key.token).await.unwrap();
     service
-        .memory(
+        .identified_memory(
             &auth,
             "pin-analysis",
-            serde_json::from_value(
-                json!({"fact_key":"analysis.policy", "content":"Pin analysis before publication"}),
-            )
-            .unwrap(),
+            crate::support::memory_fixture("analysis.policy", "Pin analysis before publication"),
         )
         .await
         .unwrap();

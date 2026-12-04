@@ -233,45 +233,6 @@ impl Service {
         .await?;
         Ok(job_id)
     }
-    pub async fn memory(&self, a: &AuthContext, key: &str, input: MemoryInput) -> Result<Value> {
-        parsing::validate_text(&input.content)?;
-        if input.fact_key.trim().is_empty()
-            || input.fact_key.len() > 256
-            || input.fact_key.contains('\0')
-        {
-            return Err(AppError::Invalid("invalid fact_key".into()));
-        }
-        let (mut tx, cached) = self
-            .command(a, Permission::Write, "memory", key, &json!(input))
-            .await?;
-        if let Some(v) = cached {
-            return Ok(v);
-        }
-        let source = tx.create_event("structured", &input.content, None).await?;
-        let (asset, version) = tx.slot(&input.fact_key).await?;
-        let job = Self::enqueue(
-            &mut tx,
-            JobPayload::Publish {
-                expected_version: version,
-                format: "text".into(),
-                embedding_profile: self.models.profile.clone(),
-            },
-            Some(asset),
-            Some(source),
-        )
-        .await?;
-        tx.audit(
-            "memory.direct_published",
-            asset,
-            json!({"content_hash":hash(&input.content),"expected_version":version,"job_id":job}),
-        )
-        .await?;
-        Self::finish(
-            tx,
-            json!({"asset_id":asset,"source_event_id":source,"job_id":job,"state":"accepted","conflict":version.is_some()}),
-        )
-        .await
-    }
     pub async fn identified_memory(
         &self,
         a: &AuthContext,
@@ -324,92 +285,6 @@ impl Service {
         .await
     }
 
-    pub async fn identified_capture(
-        &self,
-        a: &AuthContext,
-        key: &str,
-        input: IdentifiedMemoryInput,
-    ) -> Result<Value> {
-        input.validate_version()?;
-        parsing::validate_text(&input.content)?;
-        input
-            .identity
-            .validate()
-            .map_err(|_| AppError::Invalid("invalid memory identity".into()))?;
-        let (mut tx, cached) = self
-            .command(
-                a,
-                Permission::Write,
-                "identified_capture",
-                key,
-                &json!(input),
-            )
-            .await?;
-        if let Some(value) = cached {
-            return Ok(value);
-        }
-        tx.require_legacy_identity(&input.identity).await?;
-        if !self.models.extraction_enabled() {
-            return Err(AppError::Unavailable(
-                "extraction model is not configured".into(),
-            ));
-        }
-        let (asset, version) = tx.identity_slot(&input.identity).await?;
-        input.check_version(version)?;
-        let asset = if version.is_some() {
-            tx.unnormalized_memory_slot().await?
-        } else {
-            asset
-        };
-        let source = tx
-            .create_event("identified_capture", &input.content, None)
-            .await?;
-        let job = Self::enqueue(
-            &mut tx,
-            JobPayload::IdentifiedExtract {
-                identity: input.identity,
-                expected_version: None,
-                embedding_profile: self.models.profile.clone(),
-            },
-            Some(asset),
-            Some(source),
-        )
-        .await?;
-        tx.audit(
-            "memory.identified_capture",
-            source,
-            json!({"asset_id":asset,"job_id":job}),
-        )
-        .await?;
-        Self::finish(
-            tx,
-            json!({"asset_id":asset,"source_event_id":source,"job_id":job}),
-        )
-        .await
-    }
-
-    pub async fn capture(&self, a: &AuthContext, key: &str, input: CaptureInput) -> Result<Value> {
-        parsing::validate_text(&input.content)?;
-        let (mut tx, cached) = self
-            .command(a, Permission::Write, "capture", key, &json!(input))
-            .await?;
-        if let Some(v) = cached {
-            return Ok(v);
-        }
-        let source = tx.create_event("capture", &input.content, None).await?;
-        let job = Self::enqueue(
-            &mut tx,
-            JobPayload::LegacyExtract {
-                embedding_profile: self.models.profile.clone(),
-            },
-            None,
-            Some(source),
-        )
-        .await?;
-        tx.audit("memory.capture", source, json!({"job_id":job}))
-            .await?;
-        Self::finish(tx, json!({"source_event_id":source,"job_id":job})).await
-    }
     pub async fn knowledge(
         &self,
         a: &AuthContext,

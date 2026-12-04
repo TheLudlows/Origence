@@ -38,10 +38,10 @@ async fn deployment_admin_reads_across_tenants_and_requires_explicit_write_scope
         .await
         .unwrap();
     let asset = service
-        .memory(
+        .identified_memory(
             &auth,
             "memory",
-            serde_json::from_value(json!({"fact_key":"local","content":"源空间里的记忆"})).unwrap(),
+            crate::support::memory_fixture("local", "源空间里的记忆"),
         )
         .await
         .unwrap();
@@ -136,10 +136,10 @@ async fn deployment_admin_reads_across_tenants_and_requires_explicit_write_scope
         StatusCode::METHOD_NOT_ALLOWED
     );
     assert_eq!(
-        http.post(format!("{base}/v1/memories"))
+        http.post(format!("{base}/v1/memories/identified"))
             .bearer_auth(&admin)
             .header("idempotency-key", "denied")
-            .json(&json!({"fact_key":"denied","content":"denied"}))
+            .json(&crate::support::memory_fixture("denied", "denied"))
             .send()
             .await
             .unwrap()
@@ -837,6 +837,8 @@ async fn workspace_archive_extracts_once_across_restart_and_rotation() {
         published
     );
     assert!(origence::worker::process_next(&service).await.unwrap());
+    // Confirmed archive content only schedules its publication.
+    assert!(!origence::worker::process_next(&service).await.unwrap());
     let asset = serde_json::from_value(published["asset_id"].clone()).unwrap();
     let memory = service.get(&auth, asset, None).await.unwrap();
     assert_eq!(memory["content"], "Atlas is deployed in Zürich.");
@@ -1061,13 +1063,10 @@ async fn single_workspace_key_owns_content_but_cannot_delete_turns_or_expand_acc
     ));
 
     let memory = service
-        .memory(
+        .identified_memory(
             &auth,
             "remember",
-            serde_json::from_value(json!({
-                "fact_key":"fixture.workspace.preference","content":"保留中文偏好"
-            }))
-            .unwrap(),
+            crate::support::memory_fixture("fixture.workspace.preference", "保留中文偏好"),
         )
         .await
         .unwrap();
@@ -1098,8 +1097,11 @@ async fn single_workspace_key_owns_content_but_cannot_delete_turns_or_expand_acc
     let queued_memory = client
         .call(
             Method::POST,
-            "/v1/memories",
-            Some(&json!({"fact_key":"fixture.retry","content":"Retry after rotation"})),
+            "/v1/memories/identified",
+            Some(&json!(crate::support::memory_fixture(
+                "fixture.retry",
+                "Retry after rotation"
+            ))),
             Some("queued-memory"),
         )
         .await

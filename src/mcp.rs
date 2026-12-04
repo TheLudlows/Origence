@@ -175,7 +175,7 @@ impl ContextMcp {
         result(Ok(serde_json::json!(bundle)))
     }
     #[tool(
-        description = "Assemble cited context within a conservative UTF-8 byte budget; not a model-specific exact token count."
+        description = "Prepare cited context for an Agent within a UTF-8 byte budget. Hybrid retrieval can use one-hop graph relationships to change which sources fit. The budget is a conservative token estimate."
     )]
     async fn context_resolve(
         &self,

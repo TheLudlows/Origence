@@ -26,6 +26,7 @@ struct PublishedChunk {
 #[derive(Clone, Serialize, Deserialize)]
 struct PublishedMemory {
     asset: Uuid,
+    // Version-one publication seals hash the serialized plan, including this null field.
     #[serde(default)]
     fact_key: Option<String>,
     #[serde(default)]
@@ -58,7 +59,6 @@ struct LexicalPublication {
 /// verified against the live asset at commit time.
 struct DraftMemory {
     asset: Uuid,
-    fact_key: Option<String>,
     expected_version: Option<i32>,
     chunks: Vec<Chunk>,
 }
@@ -78,7 +78,7 @@ fn first_extracted_fact<'a>(
     if seen.insert(content) {
         return true;
     }
-    // Model-provided keys and statement text may contain sensitive data.
+    // Extracted text may contain sensitive data.
     tracing::warn!(%job_id, "duplicate extracted fact dropped");
     false
 }
@@ -181,14 +181,14 @@ async fn extract_archive_candidates(
     let candidates: Vec<_> = memories
         .iter()
         .enumerate()
-        .filter(|(_, memory)| first_extracted_fact(&mut seen, &memory.content, claim.job_id))
+        .filter(|(_, content)| first_extracted_fact(&mut seen, content, claim.job_id))
         .map(
-            |(ordinal, memory)| crate::long_term_memory::ArchiveMemoryCandidate {
+            |(ordinal, content)| crate::long_term_memory::ArchiveMemoryCandidate {
                 candidate_id: graph::entity_id(&format!(
                     "archive-candidate:{}:{ordinal}",
                     claim.job_id
                 )),
-                content: memory.content.clone(),
+                content: content.clone(),
             },
         )
         .collect();
@@ -358,104 +358,6 @@ async fn process_claim(service: &Service, claim: &mut ClaimedJob) -> Result<()> 
         ))
         .await;
     }
-    if payload.kind() == JobKind::Extract {
-        // A saved plan replays without re-calling the extraction model.
-        if let Some(saved) = claim
-            .payload
-            .get("publication")
-            .filter(|p| p["generation"] == claim.generation)
-        {
-            let p: Publication = decode(saved.clone())?;
-            tx.commit().await?;
-            return publish_prepared(service, claim, payload, p).await;
-        }
-        let text = tx
-            .event_content(claim.source.ok_or(AppError::NotFound)?, true)
-            .await?
-            .ok_or(AppError::NotFound)?;
-        tx.commit().await?;
-        let drafts = if let JobPayload::IdentifiedExtract { identity, .. } = payload {
-            let mut chunks = service.models.extract_identified(&text, identity).await?;
-            let mut tx = service.read(&a, Permission::Write).await?;
-            guard(&mut tx, claim, payload).await?;
-            let asset = claim.asset.ok_or(AppError::NotFound)?;
-            let binding = tx.identity_for_asset(asset).await?;
-            tx.commit().await?;
-            if binding.as_ref().is_some_and(|binding| binding != identity) {
-                return Err(AppError::Conflict(
-                    "identified capture asset binding changed".into(),
-                ));
-            }
-            if binding.is_none() {
-                for chunk in &mut chunks {
-                    chunk.locator["suggested_identity"] = json!(identity);
-                }
-            }
-            if chunks.is_empty() {
-                Vec::new()
-            } else {
-                vec![DraftMemory {
-                    asset,
-                    fact_key: None,
-                    expected_version: None,
-                    chunks,
-                }]
-            }
-        } else {
-            let memories = service.models.extract(&text).await?;
-            let job_id = claim.job_id;
-            let parsed = tokio::task::spawn_blocking(move || {
-                let mut parsed = Vec::new();
-                let mut seen =
-                    std::collections::HashMap::<&str, std::collections::HashSet<&str>>::new();
-                for memory in &memories {
-                    let facts = seen.entry(&memory.fact_key).or_default();
-                    let first = facts.is_empty();
-                    if first_extracted_fact(facts, &memory.content, job_id) {
-                        let chunks = parsing::chunks(&memory.content, "text")?;
-                        parsed.push((memory.fact_key.clone(), first, chunks));
-                    }
-                }
-                Ok::<_, AppError>(parsed)
-            })
-            .await
-            .map_err(|error| AppError::Internal(error.into()))??;
-            let mut tx = service.write(&a, Permission::Write).await?;
-            guard(&mut tx, claim, payload).await?;
-            let mut drafts = Vec::new();
-            for (fact_key, first, mut chunks) in parsed {
-                let slot = if first {
-                    Some(tx.slot(&fact_key).await?)
-                } else {
-                    None
-                };
-                let (asset, fact_key) = match slot {
-                    Some((asset, None)) => (asset, Some(fact_key)),
-                    _ => {
-                        for chunk in &mut chunks {
-                            chunk.locator["suggested_fact_key"] = json!(fact_key);
-                        }
-                        let id = graph::entity_id(&format!(
-                            "capture-evidence:{}:{}",
-                            claim.job_id,
-                            drafts.len()
-                        ));
-                        (tx.reserve_capture_evidence_slot(id).await?, None)
-                    }
-                };
-                drafts.push(DraftMemory {
-                    asset,
-                    fact_key,
-                    expected_version: None,
-                    chunks,
-                });
-            }
-            tx.commit().await?;
-            drafts
-        };
-        let publication = prepare(service, claim, payload, profile, drafts).await?;
-        return publish_prepared(service, claim, payload, publication).await;
-    }
     let learning_metadata = tx
         .learning_publication_metadata(claim.asset.ok_or(AppError::NotFound)?)
         .await?;
@@ -556,10 +458,8 @@ async fn process_claim(service: &Service, claim: &mut ClaimedJob) -> Result<()> 
                     parsing::chunks(file["content"].as_str().unwrap_or(""), format)?
                 }
             }
-            JobPayload::LegacyExtract { .. }
-            | JobPayload::ArchiveExtract { .. }
+            JobPayload::ArchiveExtract { .. }
             | JobPayload::MessageBatchIngest { .. }
-            | JobPayload::IdentifiedExtract { .. }
             | JobPayload::SemanticExtract { .. }
             | JobPayload::Improve { .. }
             | JobPayload::ConsolidateMemory { .. }
@@ -574,7 +474,6 @@ async fn process_claim(service: &Service, claim: &mut ClaimedJob) -> Result<()> 
             profile,
             vec![DraftMemory {
                 asset,
-                fact_key: None,
                 expected_version: expected,
                 chunks,
             }],
@@ -662,7 +561,6 @@ async fn process_message_batch(
                 Some(accepted_spec.embedding_profile.clone()),
                 vec![DraftMemory {
                     asset,
-                    fact_key: None,
                     expected_version: expected,
                     chunks,
                 }],
@@ -732,7 +630,7 @@ async fn prepare(
         }
         memories.push(PublishedMemory {
             asset: draft.asset,
-            fact_key: draft.fact_key,
+            fact_key: None,
             expected_version: draft.expected_version,
             version: draft.expected_version.unwrap_or(0) + 1,
             chunks: out,
@@ -893,17 +791,6 @@ async fn publish_prepared(
     payload: &JobPayload,
     mut publication: Publication,
 ) -> Result<()> {
-    if payload.kind() == JobKind::Extract
-        && (payload.expected_version().is_some()
-            || publication
-                .memories
-                .iter()
-                .any(|memory| memory.expected_version.is_some() || memory.version != 1))
-    {
-        return Err(AppError::Conflict(
-            "extraction cannot replace a published memory".into(),
-        ));
-    }
     let saved = claim
         .payload
         .get("lexical_publication")
@@ -1103,25 +990,6 @@ async fn publish_prepared(
         if let JobPayload::SemanticExtract { extractor, .. } = payload {
             result["extractor"] = json!(extractor);
         }
-    } else if payload.kind() == JobKind::Extract {
-        let identity = if matches!(payload, JobPayload::IdentifiedExtract { .. }) {
-            tx.identity_for_asset(claim.asset.ok_or(AppError::NotFound)?)
-                .await?
-        } else {
-            None
-        };
-        result["memories"] = json!(
-            publication
-                .memories
-                .iter()
-                .map(|m| json!({
-                    "asset_id": m.asset,
-                    "fact_key": m.fact_key,
-                    "identity": identity,
-                    "version": m.version,
-                }))
-                .collect::<Vec<_>>()
-        );
     } else {
         let first = publication
             .memories

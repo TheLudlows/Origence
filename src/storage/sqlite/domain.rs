@@ -183,10 +183,6 @@ impl DomainTx for SqliteTx {
         self.create_event_inner(kind, content, file).await
     }
 
-    async fn slot(&mut self, fact_key: &str) -> StorageResult<(Uuid, Option<i32>)> {
-        self.slot_inner(fact_key).await
-    }
-
     async fn identity_view(
         &mut self,
         identity: &crate::memory_identity::MemoryIdentity,

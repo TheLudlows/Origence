@@ -18,7 +18,7 @@ This document defines explicit memory domain rules. See [controlled extraction](
 
 [MemoryIdentity](../../src/memory_identity.rs) encodes version, scope, subject, predicate, and sorted context in a fixed JSON tuple, then hashes with SHA-256 and prefix `memory-identity:v1:`. It does not fold case or Unicode or include body, principal, or version preconditions.
 
-Semantic similarity grants no right to overwrite, bind aliases, or merge subjects. `fact_key` has a separate entry point and cannot silently change a bound structured memory entry.
+Semantic similarity grants no right to overwrite, bind aliases, or merge subjects.
 
 ## Property registry
 

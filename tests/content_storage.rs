@@ -5,7 +5,7 @@ use origence::{
     models::Models,
     service::Service,
     storage::{Scope, sqlite_db as db},
-    types::{AuthContext, MemoryInput, RestoreInput},
+    types::{AuthContext, RestoreInput},
     worker,
 };
 use serde_json::{Value, json};
@@ -39,15 +39,7 @@ async fn setup() -> (tempfile::TempDir, Service, AuthContext, Value) {
 
 async fn publish(service: &Service, auth: &AuthContext, key: &str, text: &str) -> Value {
     let receipt = service
-        .memory(
-            auth,
-            key,
-            MemoryInput {
-                fact_key: "policy".into(),
-                content: text.into(),
-                publish_if_authorized: true,
-            },
-        )
+        .identified_memory(auth, key, crate::support::memory_fixture("policy", text))
         .await
         .unwrap();
     assert!(worker::process_next(service).await.unwrap());
