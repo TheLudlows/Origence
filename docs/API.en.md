@@ -125,6 +125,20 @@ Set `knowledge_base_id` on `POST /v1/knowledge` to ingest into the selected base
 
 Search, Resolve, and their MCP tools accept an optional `knowledge_base_id` to retrieve only knowledge from that base. This parameter and `memory_identity` are mutually exclusive. The filter applies to body, vector, and summary candidates and disables workspace-wide graph expansion. Context Bundle and MCP `context_bundle` accept the parameter when the knowledge route is requested and apply it to that route. Filtering precedes ranking and membership is rechecked before delivery. Unknown IDs and IDs from another workspace return 404. Omitting the filter retains workspace-wide recall.
 
+### Memory promotion drafts
+
+A member can explicitly select published versions of memory they own for a private knowledge draft. The target is a named knowledge base in the same workspace. The server verifies the version, SHA-256 digest, live source, and ownership of each selection. The configured drafting model receives only the selected memory text.
+
+| Method and path | Request and result |
+| --- | --- |
+| `POST /v1/memory-promotions` | Submit `{knowledge_base_id,disclosure_confirmed:true,sources:[{asset_id,version,content_sha256}]}` with an `Idempotency-Key` and 1–8 distinct exact versions. Returns `{draft_id,job_id}`. A retry of the same command returns the original receipt |
+| `GET /v1/jobs/{job_id}` | Read the drafting job state. Successful jobs have outcome `draft_ready`. Retry a failed job at its existing `/retry` endpoint |
+| `GET /v1/memory-promotions/{draft}` | The original logical key reads the title, Markdown, revision, target base, and pinned versions with source event IDs. Returns 404 for unfinished drafts and unavailable sources |
+| `PUT /v1/memory-promotions/{draft}` | Send `{expected_revision,title,markdown}` with an `Idempotency-Key` to get the new revision. The initial revision is 1. Stale edits return 409 |
+| `GET /admin/deployment/workspaces/{workspace}/memory-promotions/{draft}` | A deployment administrator reads a generated draft by ID in the selected workspace |
+
+Serialized model input is limited to 32 KiB and draft Markdown to 64 KiB. The model runs outside the transaction. Saving the result rechecks current permissions, the job attempt, and sources. Failure, cancellation, and retry preserve the original archived turns. Draft Markdown is unreviewed data available through the draft endpoint. The knowledge catalog, Search, Resolve, and Context Bundle retain their publication boundaries.
+
 ### Global knowledge
 
 Each knowledge library belongs to its workspace. A caller with a workspace Key can submit an exact published version as a separate shared release. Repeating a submission returns the original publication ID and review state. A deployment administrator moderates submissions.

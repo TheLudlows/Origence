@@ -23,6 +23,8 @@ mod mcp;
 #[cfg(feature = "host")]
 pub mod member_memory;
 pub mod memory_identity;
+#[cfg(feature = "host")]
+pub mod memory_promotion;
 pub mod memory_semantics;
 pub mod memory_timeline;
 pub mod messages;

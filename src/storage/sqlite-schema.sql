@@ -132,6 +132,18 @@ CREATE TABLE oc_jobs (
     FOREIGN KEY (tenant_id, workspace_id, source_event_id) REFERENCES oc_events(tenant_id, workspace_id, id)
 );
 
+CREATE TABLE oc_memory_promotion_drafts (
+    tenant_id BLOB NOT NULL, workspace_id BLOB NOT NULL, id BLOB NOT NULL,
+    owner_key_id BLOB NOT NULL, knowledge_base_id BLOB NOT NULL, sources TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 0, title TEXT, markdown TEXT,
+    CHECK ((revision = 0 AND title IS NULL AND markdown IS NULL)
+        OR (revision BETWEEN 1 AND 4294967295 AND title IS NOT NULL AND markdown IS NOT NULL)),
+    PRIMARY KEY (tenant_id, workspace_id, id),
+    FOREIGN KEY (tenant_id, workspace_id, id) REFERENCES oc_jobs(tenant_id, workspace_id, id),
+    FOREIGN KEY (tenant_id, workspace_id, knowledge_base_id)
+        REFERENCES oc_knowledge_bases(tenant_id, workspace_id, id)
+);
+
 CREATE TABLE oc_chunks (
     tenant_id BLOB NOT NULL, workspace_id BLOB NOT NULL, id BLOB NOT NULL,
     asset_id BLOB NOT NULL, version INTEGER NOT NULL, ordinal INTEGER NOT NULL,

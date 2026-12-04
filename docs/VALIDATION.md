@@ -3,6 +3,18 @@
 本页收录 2026-12-01 起的验证。各节所列提交为对应的验证基线。
 较早的结果见[历史验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md)。当前能力与后续工作见 [STATUS](STATUS.md)。
 
+## 2026-12-04 · 记忆晋升草稿（#218 C1）
+
+基线 `57cc76d78096c3de2ef3865dce97bffd44723bb1`。Linux、Rust 1.98.0、合成新库、真实回环 HTTP 和本机模型替身。嵌入式与独立 AnySeek 共用同一套 C1 HTTP 断言。
+
+- 嵌入式 `cargo test --locked --offline --test local -j 2 memory_promotion::selected_memory_draft_is_private_editable_and_retries_without_publishing -- --exact` 通过。
+- 独立 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。以现有冒烟夹具启动独立进程，`python3 tools/anyseek_smoke.py --anyseek-binary <anyseek_server> --run bash -c 'cargo test --locked --offline --no-default-features --features host --test anyseek -j 2 memory_promotion::real_anyseek_memory_promotion -- --ignored --exact'` 通过。现有 host smoke 也会执行该用例。
+- 两种模式均验证了真实归档与 Retain、成员与目标库隔离、显式披露、精确来源版本及错误正文哈希、模型仅收到选定记忆、失败后按原作业重试、编辑幂等和修订冲突。模型调用期间撤回来源时拒绝落稿，撤回后拒绝成员读取、编辑和重新成文。原始归档仍可读取，草稿不进入知识目录、Search 或 Context Bundle。
+- `cargo fmt --all -- --check`、默认 `local` 和仅 `host` 的 `anyseek` 测试目标严格 Clippy 通过。实现提交 `b10b690` 上，`cargo test --locked --offline --lib --test local -j 2 -- --test-threads=4` 通过 211 项库单元测试和 199 项集成测试，默认和仅 SQLite 全目标严格 Clippy 通过。
+- 主干的 MCP 冒烟脚本仍有 #229 引入的 schema 字段不一致。将 [#231](https://github.com/TheLudlows/Origence/pull/231) 的 `45810bf` 脚本复制到临时目录，通过 `PYTHONPATH=tools python3 <脚本> --binary <C1 Origence> --local` 对 C1 的真实宿主复验，通过。
+
+C1 专项验证限 Linux 成员与管理员 HTTP 入口和草稿阶段。Windows C1 专项、控制台接入、实际 Agent、真实模型及 C2 审核发布待验收。
+
 ## 2026-12-04 · 成员私有长期记忆（#218 D2）
 
 基线 `57cc76d78096c3de2ef3865dce97bffd44723bb1`，Linux Rust 1.98.0 和全新合成库。成员私有条目复用长期记忆主题、版本表和有界词项选择。管理员通过既有部署鉴权分页检查选定工作空间。普通工作区召回、已发布的 Retain 和工作区 Identified 继续使用原有范围。

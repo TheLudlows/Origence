@@ -28,6 +28,7 @@ pub enum JobKind {
     SemanticExtract,
     Improve,
     ConsolidateMemory,
+    MemoryPromotion,
     Cleanup,
 }
 impl JobKind {
@@ -42,6 +43,7 @@ impl JobKind {
             Self::SemanticExtract => "semantic_extract",
             Self::Improve => "improve",
             Self::ConsolidateMemory => "consolidate_memory",
+            Self::MemoryPromotion => "memory_promotion",
             Self::Cleanup => "cleanup",
         }
     }
@@ -60,6 +62,7 @@ impl TryFrom<&str> for JobKind {
             "semantic_extract" => Ok(Self::SemanticExtract),
             "improve" => Ok(Self::Improve),
             "consolidate_memory" => Ok(Self::ConsolidateMemory),
+            "memory_promotion" => Ok(Self::MemoryPromotion),
             "cleanup" => Ok(Self::Cleanup),
             _ => Err(AppError::Invalid("unknown job operation".into())),
         }
@@ -131,6 +134,9 @@ pub enum JobPayload {
         embedding_profile: Option<String>,
     },
     ConsolidateMemory {
+        extraction_profile: String,
+    },
+    MemoryPromotion {
         extraction_profile: String,
     },
     Cleanup {
@@ -235,6 +241,11 @@ impl JobPayload {
             {
                 Err(invalid_payload())
             }
+            Self::MemoryPromotion { extraction_profile }
+                if extraction_profile.trim().is_empty() =>
+            {
+                Err(invalid_payload())
+            }
             _ => Ok(()),
         }
     }
@@ -250,6 +261,7 @@ impl JobPayload {
             Self::SemanticExtract { .. } => JobKind::SemanticExtract,
             Self::Improve { .. } => JobKind::Improve,
             Self::ConsolidateMemory { .. } => JobKind::ConsolidateMemory,
+            Self::MemoryPromotion { .. } => JobKind::MemoryPromotion,
             Self::Cleanup { .. } => JobKind::Cleanup,
         }
     }
@@ -280,9 +292,10 @@ impl JobPayload {
             Self::MessageBatchIngest { accepted_spec, .. } => {
                 Some(&accepted_spec.embedding_profile)
             }
-            Self::ArchiveExtract { .. } | Self::ConsolidateMemory { .. } | Self::Cleanup { .. } => {
-                None
-            }
+            Self::ArchiveExtract { .. }
+            | Self::ConsolidateMemory { .. }
+            | Self::MemoryPromotion { .. }
+            | Self::Cleanup { .. } => None,
         }
     }
 
@@ -308,6 +321,7 @@ impl JobPayload {
             | Self::SemanticExtract { .. }
             | Self::Improve { .. }
             | Self::ConsolidateMemory { .. }
+            | Self::MemoryPromotion { .. }
             | Self::Cleanup { .. } => None,
         }
     }

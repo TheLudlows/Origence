@@ -68,6 +68,7 @@ pub fn router_with_mcp(service: Service, config: super::McpHttpConfig) -> Router
             get(knowledge_bases).post(create_knowledge_base),
         )
         .merge(super::global_knowledge::routes())
+        .merge(super::memory_promotion::routes())
         .route(
             "/v1/sessions/{session_id}/turns",
             post(archive_turn).get(session_turns),
