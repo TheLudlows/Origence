@@ -798,12 +798,36 @@ async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
         .await
         .unwrap();
     assert_eq!(tool_recall, recalled);
+    let bundle = peer
+        .call(
+            &token,
+            None,
+            "context_bundle",
+            json!({"query":"parsers","as_of_ms":1796083200000_i64,"budget":32000,
+                "routes":[{"route":"memory"},{"route":"learning","max_bytes":32000},{"route":"session"}]}),
+        )
+        .await
+        .unwrap();
+    let items = bundle["items"].as_array().unwrap();
+    let learning_chunk = items
+        .iter()
+        .find(|item| {
+            item["route"] == "learning"
+                && item["provenance"]["asset_id"] == lesson["citation"]["asset_id"]
+        })
+        .expect("Context Bundle returned the published Learning");
+    assert_eq!(learning_chunk["archive_roundtrip"], "chunk_supported");
+    let provenance = &learning_chunk["provenance"];
+    let learning_reference = json!({
+        "kind":"chunk","id":provenance["chunk_id"],"chunk_id":provenance["chunk_id"],
+        "asset_id":provenance["asset_id"],"asset_version":provenance["asset_version"]
+    });
     let downstream_session = id(&s.private_session(&owner).await.unwrap(), "session_id");
     let downstream = archive(
         &s,
         &owner,
         downstream_session,
-        vec![lesson["citation"].clone()],
+        vec![learning_reference.clone()],
     )
     .await;
     let downstream_id = id(&downstream, "turn_id");
@@ -813,8 +837,86 @@ async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
         .unwrap();
     assert_eq!(
         archived["used_evidence"][0]["reference"],
-        lesson["citation"]
+        learning_reference
     );
+    assert_eq!(
+        archived["used_evidence"][0]["locator"],
+        provenance["locator"]
+    );
+
+    // The other typed citations do not identify published chunks. Claiming
+    // either identifier as a chunk must fail even for the private session owner.
+    let unknown_turn = Uuid::new_v4();
+    let mut unknown = json!({"turn_id":unknown_turn,"question":"Parsers evidence coverage",
+        "answer":"Synthetic answer based on mixed evidence","used_evidence":[]});
+    for (route, id_field, identifier, marker) in [
+        (
+            "memory",
+            "memory_id",
+            &fact["memory_id"],
+            "unsupported_long_term_memory_reference",
+        ),
+        (
+            "session",
+            "turn_id",
+            &turn["turn_id"],
+            "unsupported_session_turn_reference",
+        ),
+    ] {
+        let item = items
+            .iter()
+            .find(|item| item["route"] == route && item["provenance"][id_field] == *identifier)
+            .unwrap();
+        assert_eq!(item["archive_roundtrip"], marker);
+        unknown["used_evidence"] = json!([{
+            "kind":"chunk","id":identifier,"chunk_id":identifier,
+            "asset_id":identifier,"asset_version":1
+        }]);
+        let rejected = peer
+            .call(
+                &token,
+                None,
+                "context_turn_archive",
+                json!({"turn":unknown}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(rejected["message"], "NOT_FOUND: resource not found");
+    }
+    unknown["evidence_use"] = json!("unknown");
+    unknown["used_evidence"] = json!([]);
+    let saved = peer
+        .call(
+            &token,
+            None,
+            "context_turn_archive",
+            json!({"turn":unknown}),
+        )
+        .await
+        .unwrap();
+    let archived_unknown = peer
+        .call(
+            &token,
+            None,
+            "context_turn_get",
+            json!({"turn_id":unknown_turn}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(archived_unknown["evidence_use"], "unknown");
+    assert_eq!(archived_unknown["used_evidence"], json!([]));
+    settle_archive_extraction(&s, &owner, &saved).await;
+    let unknown_feedback = Uuid::new_v4();
+    feedback(&s, &owner, &saved, unknown_feedback).await;
+    let skipped = improve(&s, &owner, session).await;
+    assert_eq!(skipped["feedback_count"], 0);
+    assert_eq!(skipped["skipped_count"], 1);
+    let frozen = snapshot(&s, id(&skipped, "improve_id")).await;
+    assert_eq!(frozen["skipped"][0]["feedback_id"], json!(unknown_feedback));
+    assert_eq!(frozen["skipped"][0]["reason"], "evidence_use_unknown");
+    assert!(frozen["items"].as_array().unwrap().is_empty());
+    drain(&s).await;
+    assert_eq!(fixture.proposals.load(Ordering::SeqCst), 1);
     assert_eq!(recall(&other_workspace).await["memories"], json!([]));
 
     let mut earlier = request.clone();
@@ -869,7 +971,7 @@ async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
         .await
         .unwrap();
     assert_eq!(history["answer"], ANSWER);
-    assert_eq!(history["used_evidence"][0]["reference"], lesson["citation"]);
+    assert_eq!(history["used_evidence"][0]["reference"], learning_reference);
 }
 
 async fn snapshot(s: &Service, run: Uuid) -> Value {
