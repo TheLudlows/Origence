@@ -146,6 +146,49 @@ async function run(binary) {
     secrets.push(nextKey);
     assert.equal((await (await whoami(nextKey)).json()).workspace_id, firstIdentity.workspace_id);
     assert.equal((await whoami(firstKey)).status, 200);
+    const sharedTitle = "Browser team reference";
+    const published = await call("/v1/knowledge", firstKey, {
+      title: sharedTitle, content: "The two members can read this published reference.", format: "text",
+    });
+    assert.ok(published.ok);
+    const shared = await published.json();
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const job = await (await call(`/v1/jobs/${shared.job_id}`, firstKey)).json();
+      if (job.state === "completed") break;
+      assert.ok(!["failed", "cancelled"].includes(job.state), job.state);
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    const members = [
+      { token: firstKey, question: "First member browser archive" },
+      { token: nextKey, question: "Second member browser archive" },
+    ];
+    for (const member of members) {
+      const response = await call("/v1/session", member.token);
+      assert.ok(response.ok);
+      const { session_id: session } = await response.json();
+      const archive = await call(`/v1/sessions/${session}/turns`, member.token, {
+        turn_id: randomUUID(), question: member.question, answer: "Synthetic browser answer.", used_evidence: [],
+      });
+      assert.ok(archive.ok);
+    }
+    for (const member of members) {
+      const memberPage = await browser.newPage();
+      try {
+        await memberPage.goto(base);
+        await memberPage.getByRole("button", { name: "用 Key 登录", exact: true }).click();
+        await memberPage.getByLabel("访问 Key", { exact: true }).fill(member.token);
+        await memberPage.getByRole("button", { name: "使用 Key 登录", exact: true }).click();
+        await memberPage.getByRole("button", { name: "知识管理", exact: true }).click();
+        await memberPage.getByText(sharedTitle, { exact: true }).waitFor();
+        await memberPage.getByRole("button", { name: "会话", exact: true }).click();
+        const thread = memberPage.getByRole("button", { name: /未标注客户端的归档/ });
+        await thread.click();
+        await memberPage.getByText(member.question, { exact: true }).waitFor();
+        assert.equal(await memberPage.getByText(members.find(other => other !== member).question, { exact: true }).count(), 0);
+      } finally {
+        await memberPage.close();
+      }
+    }
     const firstRow = page.locator("div.actions").filter({ has: page.getByText(firstIdentity.id, { exact: true }) });
     page.once("dialog", (dialog) => dialog.accept());
     await firstRow.getByRole("button", { name: "撤销", exact: true }).click();
@@ -192,7 +235,8 @@ async function run(binary) {
     await page.getByRole("button", { name: "撤回来源", exact: true }).click();
     await page.getByRole("heading", { name: "内容已阻断", exact: true }).waitFor();
     await page.getByRole("button", { name: "返回列表", exact: true }).click();
-    await page.getByText("暂无已发布知识", { exact: true }).waitFor();
+    await page.getByText(sharedTitle, { exact: true }).waitFor();
+    assert.equal(await page.getByText("合成正文第一版", { exact: true }).count(), 0);
     await page.getByRole("button", { name: "全局知识审核", exact: true }).click();
     await page.getByRole("heading", { name: "全局知识审核", exact: true }).waitFor();
     await page.getByRole("button", { name: "退出", exact: true }).click();

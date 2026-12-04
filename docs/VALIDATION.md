@@ -11,7 +11,7 @@
 
 基线 `ead454bcdffbd29b25eebd0eb1a3881cadc51598`。同一工作区的两个逻辑成员可并存。成员自己的 Key 轮换保留原档案和幂等身份，单独撤销不影响其他成员。共享知识和经 Retain 确认的记忆可由同空间成员读取，其他成员不能读取原始会话、反馈、私有候选或未发布附件。部署管理员可跨工作区查看原始会话、反馈、提取候选、附件和 Skill 草稿。已审批的固定知识发布也验证了普通 Key 无法跨工作空间直读。确定性模型暂停夹具验证撤销后无迟到交付或发布。
 
-`cargo test --locked --offline --lib --test local -- --test-threads=4` 通过 211 项单元和 197 项集成。格式、默认及仅 SQLite 全目标严格 Clippy 通过。`npm --prefix ui test` 通过 29 项。Chromium 真实宿主脚本 `ui/scripts/check-key-management-browser.cjs` 通过，覆盖签发、选择性撤销、成员自行轮换和管理员查看 Skill 草稿。控制台合成浏览器 5 个场景通过。
+`cargo test --locked --offline --lib --test local -- --test-threads=4` 通过 211 项单元和 197 项集成。格式、默认及仅 SQLite 全目标严格 Clippy 通过。`npm --prefix ui test` 通过 29 项。Chromium 真实宿主脚本 `ui/scripts/check-key-management-browser.cjs` 通过，覆盖签发、选择性撤销、成员自行轮换、两个成员登录同一工作区查看共享知识和各自归档，以及管理员查看 Skill 草稿。控制台合成浏览器 5 个场景通过。
 
 使用真实嵌入式及独立 HTTP AnySeek 的 `tools/mcp_smoke.py` 和 `tools/private_archive_smoke.py` 均通过。成对同版本恢复覆盖旧凭据失效、恢复后的同空间成员隔离和各自会话回读。`tools/anyseek_smoke.py --embedded` 通过。数据、模型和客户端输入均为合成，未执行部署数据迁移、真实客户端试点或本地 Windows 验证。
 
