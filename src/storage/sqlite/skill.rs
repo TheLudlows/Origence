@@ -335,6 +335,24 @@ impl SqliteTx {
         .await?;
         Ok(package)
     }
+    #[cfg(feature = "host")]
+    pub(crate) async fn published_skill_versions(
+        &mut self,
+        limit: usize,
+    ) -> StorageResult<Vec<(Uuid, u32)>> {
+        sqlite_db::query_as(
+            "SELECT skill_id,version FROM oc_skill_packages
+             WHERE tenant_id=? AND workspace_id=? AND NOT withdrawn
+             ORDER BY skill_id DESC,version DESC LIMIT ?",
+        )
+        .bind(self.scope.tenant_id)
+        .bind(self.scope.workspace_id)
+        .bind(limit as i64)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(sqlite_err)
+    }
+
     /// Live-authorized distribution; no private provenance or review basis returned.
     pub async fn skill_package(&mut self, id: Uuid, version: u32) -> StorageResult<SkillPackage> {
         self.check_permission(Permission::Read).await?;

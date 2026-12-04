@@ -21,10 +21,20 @@ Existing command-style mutations need a 1–200 ASCII character `Idempotency-Key
 | `POST /v1/skill-candidates/{id}/reviews/{review}` | Submit the revision, target, and redacted basis to the administrator. |
 | `GET /v1/skill-reviews/{review}` | Selected review packet, decision, and `published` state. |
 | `POST /v1/skill-reviews/{review}/publish` | The candidate owner publishes an administrator-approved package using `{digest}`. |
+| `POST /v1/skills/discover` | Find currently downloadable published Skills by name or task description using `{query,limit?}`. |
 | `GET /v1/skills/{id}/versions/{version}/package` | Verifies scope, version, and source and returns a package containing only approved artifacts. |
 | `DELETE /v1/skills/{id}/versions/{version}` | A Workspace Key withdraws the published Skill version and blocks later package downloads. |
 
 Changing the candidate revision, the review package contents, or the destination requires a new approval. Original sessions and review evidence are not distributed with packages. The caller submits a candidate, or binds a manually drafted method to an exact source using the selected-experience CLI. See the [Skill contract](contracts/skills.md) and [selected-experience CLI](SKILL-CANDIDATE-CLI.md) for package format and boundaries.
+
+Discovery requires workspace read permission. Set `query` to nonempty text up to 1024 bytes and `limit` to 1–20. The default is 10.
+A request matches up to 64 non-withdrawn publication rows in descending Skill ID and version order within its workspace.
+When more rows exist, `scan_exhausted` is `true` and an empty result covers only the scanned range. Each Skill is evaluated at its
+latest non-withdrawn version using the same authorization and source checks as a pinned download. Exact ASCII case-insensitive
+name matches rank first, followed by the number of matched query terms, the name, and the ID. Matching uses the first 24 query terms.
+`hits` includes `skill_id`, `version`, `name`, `description`, `exact_name`, `matched_terms`, and the pinned
+`download_path`. An eligible older version can appear after withdrawal of the latest version. If the sources for the
+latest non-withdrawn version become invalid, discovery omits that Skill. Downloads recheck the requested version and its sources.
 
 ## Retrieval diagnostics
 

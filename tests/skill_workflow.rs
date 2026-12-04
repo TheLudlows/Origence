@@ -55,12 +55,19 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
         .await
         .unwrap();
     let administrator = store.rotate_deployment_admin().await.unwrap();
+    let peer = service
+        .issue_deployment_workspace_key(&administrator, scope.workspace_id)
+        .await
+        .unwrap();
+    let peer = peer["token"].as_str().unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let app = origence::api::router(service.clone());
     let host = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let writer_client = HostClient::new(&base, writer.token.clone()).unwrap();
     let admin_client = HostClient::new(&base, administrator).unwrap();
+    let peer_client = HostClient::new(&base, peer.to_owned()).unwrap();
+    let foreign_client = HostClient::new(&base, other.token.clone()).unwrap();
     let first = writer_client
         .call(
             Method::POST,
@@ -97,6 +104,8 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
         source,
         cli(&base, &writer.token, &["asset-source", asset, "2"], true).await
     );
+    let discover = "/v1/skills/discover";
+    let named = json!({"query":"SYNTHETIC-CHECK","limit":1});
     let candidate = Uuid::new_v4().to_string();
     let skill = Uuid::new_v4().to_string();
     let selection_path = dir.path().join("selection.json");
@@ -142,12 +151,19 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
             1
         );
     }
+    assert_eq!(
+        peer_client
+            .call(Method::POST, discover, Some(&named), None)
+            .await
+            .unwrap()["hits"],
+        json!([])
+    );
     cli(&base, &other.token, &["candidate", &candidate], false).await;
     cli(&base, &writer.token, &["package", &skill, "1"], false).await;
     let tenant = scope.tenant_id.to_string();
     let workspace = scope.workspace_id.to_string();
     let review = Uuid::new_v4().to_string();
-    let submit = |review: &str, revision: &str| {
+    let submit = |review: &str, revision: &str, version: &str| {
         vec![
             "submit".to_string(),
             candidate.clone(),
@@ -161,10 +177,10 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
             "--skill-id".into(),
             skill.clone(),
             "--version".into(),
-            "1".into(),
+            version.into(),
         ]
     };
-    let args = submit(&review, "1");
+    let args = submit(&review, "1", "1");
     let packet = cli(
         &base,
         &writer.token,
@@ -215,7 +231,7 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
     );
     cli(&base, &writer.token, &["publish", &review, digest], false).await;
     let review2 = Uuid::new_v4().to_string();
-    let args = submit(&review2, "2");
+    let args = submit(&review2, "2", "1");
     let packet = cli(
         &base,
         &writer.token,
@@ -236,6 +252,95 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
     let package = cli(&base, &writer.token, &["publish", &review2, digest], true).await;
     assert!(!package.to_string().contains("observation"));
     cli(&base, &writer.token, &["package", &skill, "1"], true).await;
+    let review3 = Uuid::new_v4().to_string();
+    let args = submit(&review3, "2", "2");
+    let packet = cli(
+        &base,
+        &writer.token,
+        &args.iter().map(String::as_str).collect::<Vec<_>>(),
+        true,
+    )
+    .await;
+    let digest = packet["digest"].as_str().unwrap();
+    admin_client
+        .call(
+            Method::POST,
+            &format!("{}/decision", review_path(&review3)),
+            Some(&json!({"digest":digest,"approve":true})),
+            None,
+        )
+        .await
+        .unwrap();
+    cli(&base, &writer.token, &["publish", &review3, digest], true).await;
+
+    let named_result = peer_client
+        .call(Method::POST, discover, Some(&named), None)
+        .await
+        .unwrap();
+    let download = format!("/v1/skills/{skill}/versions/2/package");
+    assert_eq!(
+        named_result,
+        json!({
+            "hits":[{
+                "skill_id":skill,"version":2,"name":"synthetic-check","description":"Verify outputs",
+                "exact_name":true,"matched_terms":["check","synthetic"],"download_path":download,
+            }],
+            "scan_exhausted":false
+        })
+    );
+    let task = json!({"query":"Please verify outputs before reporting"});
+    let task_result = peer_client
+        .call(Method::POST, discover, Some(&task), None)
+        .await
+        .unwrap();
+    let first_hit = &task_result["hits"][0];
+    assert_eq!(first_hit["skill_id"], skill);
+    assert_eq!(first_hit["exact_name"], false);
+    assert_eq!(first_hit["matched_terms"], json!(["outputs", "verify"]));
+    let loaded = peer_client
+        .call(Method::GET, &download, None, None)
+        .await
+        .unwrap();
+    assert_eq!(loaded["manifest"]["version"], 2);
+
+    let unrelated = json!({"query":"astronomy observatory"});
+    for (client, query) in [(&peer_client, &unrelated), (&foreign_client, &named)] {
+        assert_eq!(
+            client
+                .call(Method::POST, discover, Some(query), None)
+                .await
+                .unwrap()["hits"],
+            json!([])
+        );
+    }
+
+    cli(&base, peer, &["withdraw", &skill, "2"], true).await;
+    let remaining = peer_client
+        .call(Method::POST, discover, Some(&named), None)
+        .await
+        .unwrap();
+    assert_eq!(remaining["hits"][0]["version"], 1);
+    assert!(matches!(
+        peer_client.call(Method::GET, &download, None, None).await,
+        Err(origence::error::AppError::NotFound)
+    ));
+    let source_id = first["source_event_id"].as_str().unwrap();
+    writer_client
+        .call(
+            Method::DELETE,
+            &format!("/v1/events/{source_id}"),
+            Some(&json!({})),
+            Some("withdraw-skill-source"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        peer_client
+            .call(Method::POST, discover, Some(&named), None)
+            .await
+            .unwrap()["hits"],
+        json!([])
+    );
     cli(&base, &writer.token, &["withdraw", &skill, "1"], true).await;
     cli(&base, &writer.token, &["package", &skill, "1"], false).await;
     host.abort();
