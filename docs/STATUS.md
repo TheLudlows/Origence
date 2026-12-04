@@ -112,7 +112,7 @@ Blob/PDF 测试不加载元数据库；SQLite authority 单独通过 `--features
 
 已同步 main `f62168b`（#81 SQLite）：内容详情可读取具体版本的当前 logical key 已记录 Run 引用。
 有界索引与事件同事务写入，读取再次核验权威引用、内容条目、来源和所有权，不返回 Run 正文；
-固定 v1 往返、另一管理员隔离、撤回、分页与重开已验证，见 [VALIDATION](VALIDATION.md)。
+固定 v1 往返、另一管理员隔离、撤回、分页与重开已验证，见 [历史验证记录][validation-history]。
 索引保留首条引用证明，不替代完整采集或 trace 可读性；新 schema fresh-only，旧库拒绝而不迁移。
 本切片已合入 #83。随后 #99 实现 PDF 页内文本定位，#100 实现 Run 创建数与趋势。
 
@@ -121,7 +121,7 @@ Blob/PDF 测试不加载元数据库；SQLite authority 单独通过 `--features
 已同步 main `3d474d9`（含 #77 UI、#78 诊断）。已核验分路的排序/融合位于
 `retrieval::rank`，最终发布及返回复核由 SQLite 事务方法负责；Search 与 EvidenceBundle
 保持各自召回、原有快照边界和外部 IO 顺序，同时保留主干诊断采集及 Run 重放保护。
-合并后的验证与各历史提交的结果分别见 [VALIDATION](VALIDATION.md)。
+合并后的验证与各历史提交的结果分别见 [历史验证记录][validation-history]。
 
 ## 检索配置与诊断
 
@@ -137,7 +137,7 @@ CI 保留 Node UI 构建、真实 UI 门禁和固定夹具缓存，缓存与检�
 
 基于 `01d4f82` 的本地改动区分准备成功、服务端观察到准备失败与客户端上报。
 真实 Chromium 已验证 Run → 固定 v1 → 来源撤回、旧引用再次点击及另一个 key 拒绝。
-此处记录当时的本地验证。精确范围见 [VALIDATION](VALIDATION.md)。
+此处记录当时的本地验证。精确范围见 [历史验证记录][validation-history]。
 
 ## 下一步
 
@@ -160,3 +160,5 @@ P2 本地试验显示，原生 Hybrid 少一次引擎评分调用，当前负载
 Linux pwsh 的模拟进程回归和真实服务启动/停止/重开已验证，**真实 Windows 尚未实测**。
 命令、readiness 与停止限制见 [Windows 开发说明](WINDOWS-DEV.md) 和 VALIDATION。
 仅本地交付，不改变部署、生产恢复或现有 CI 范围。
+
+[validation-history]: https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md

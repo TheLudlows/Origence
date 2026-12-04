@@ -1,5 +1,5 @@
 import { api } from "./api.js";
-import { button, el, field, heading, input, message, type ViewContext } from "./components.js";
+import { button, el, heading, message, revealMemberKey, type ViewContext } from "./components.js";
 
 export async function overview(root: HTMLElement, ctx: ViewContext, workspaceId: string) {
   const readiness = el("span", "stat-health", "读取中");
@@ -26,16 +26,7 @@ export async function overview(root: HTMLElement, ctx: ViewContext, workspaceId:
     try {
       const key = await api.request<{ token: string }>("/v1/key/rotate", { method: "POST", signal: ctx.signal });
       if (ctx.signal.aborted) return;
-      const token = input("", key.token);
-      token.readOnly = true;
-      token.autocomplete = "off";
-      token.spellcheck = false;
-      result.replaceChildren(
-        field("新成员 Key", token),
-        el("p", "muted", "请保存新 Key，再用它重新登录并更新 Agent 配置。"),
-      );
-      token.focus();
-      token.select();
+      revealMemberKey(result, key.token, "请保存新 Key，再用它重新登录并更新 Agent 配置。");
     } catch (error) {
       if (!ctx.signal.aborted) {
         message(result, error);

@@ -1,5 +1,5 @@
 // Standalone Chromium regression with the built UI, relay, and loopback HTTP fixture.
-const { createFixtureUiServer, fixtureAccounts, fixtureSignIn } = require("./browser-fixture-accounts.cjs");
+const { signInWithKey, workspaceIdentity } = require("./browser-fixture-workspaces.cjs");
 const assert = require("node:assert/strict");
 const { once } = require("node:events");
 const { createServer } = require("node:http");
@@ -23,7 +23,8 @@ const upstream = createServer((req, res) => {
     res.writeHead(status, { "Content-Type": "application/json" });
     res.end(JSON.stringify(body));
   };
-  if (path === "/v1/whoami") return send({ id: assetId, workspace_id: sourceId, role: "workspace" });
+  const identity = workspaceIdentity(path, sourceId, assetId);
+  if (identity) return send(identity);
   if (path === sourcePath) {
     return deliver({ content: original });
   }
@@ -314,7 +315,7 @@ async function feedbackChecks(page, displayedVersion, measurements) {
   const { createUiServer } = await import("../dist/server.js");
   let relay, browser;
   try {
-    relay = createFixtureUiServer(createUiServer, { apiBaseUrl: await listen(upstream), accounts: fixtureAccounts(sourceId, ["synthetic-workspace"]) });
+    relay = createUiServer({ apiBaseUrl: await listen(upstream) });
     const origin = await listen(relay);
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
     for (const width of [1024, 736, 375, 320]) {
@@ -326,7 +327,7 @@ async function feedbackChecks(page, displayedVersion, measurements) {
           if (request.url().endsWith(`/api${sourcePath}`)) sourceRequests.push(request);
         });
         await page.goto(`${origin}/#asset/${assetId}?version=3`);
-        await fixtureSignIn(page, "synthetic-workspace");
+        await signInWithKey(page);
         await page.getByRole("heading", { name: "合成文档 v3" }).waitFor();
         await page.getByText(contents[3], { exact: true }).waitFor();
         const measurements = {};

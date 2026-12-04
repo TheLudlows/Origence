@@ -9,7 +9,6 @@ import {
   saveCredentials, status, tokenPattern, withoutWorkspaceKey,
 } from "./installer/command.mjs";
 
-const account = "admin";
 const usage = `Usage: origence-deploy install [--endpoint URL] [--token KEY | --from-env]
        origence-deploy uninstall [--json]
 
@@ -104,7 +103,7 @@ async function uninstall(state) {
       if (state.value.accountOwned && existsSync(db)) {
         prepareConsole();
         const accounts = await import("../ui/dist/console-accounts.js");
-        accounts.configureConsoleAccount(db, { kind: "remove-account", username: account });
+        accounts.removeConsoleAdmin(db);
       }
     },
   }, "Stopped the deployment's services and removed any managed console account. Backend data and backups are preserved.");
@@ -190,19 +189,19 @@ async function install(state, args, terminalOutput) {
   if (mode === "workspace") {
     if (state.value.accountOwned) {
       if (existsSync(db)) {
-        accounts.configureConsoleAccount(db, { kind: "remove-account", username: account });
+        accounts.removeConsoleAdmin(db);
       }
       delete state.value.accountOwned;
       delete state.value.accountBinding;
-      delete state.value.accountWorkspace;
       state.save();
     }
   } else if (state.value.accountBinding !== config.binding || !existsSync(db)) {
     accounts.prepareConsoleAccounts(db);
     state.value.accountOwned = true;
     state.save();
-    accounts.configureConsoleAccount(db, { kind: "set-password", username: account,
-      passwordHash: localAdmin ? await accounts.hashLocalAdminPassword() : await accounts.hashConsolePassword(config.password) });
+    accounts.setConsoleAdminPassword(db, localAdmin
+      ? await accounts.hashLocalAdminPassword()
+      : await accounts.hashConsolePassword(config.password));
     state.value.accountBinding = config.binding;
     state.save();
   }
@@ -216,7 +215,7 @@ async function install(state, args, terminalOutput) {
   delete uiEnv.ORIGENCE_UI_ORIGIN;
   progress("Starting or checking the console and verifying sign-in.");
   await ensureConsole(state, config, old, uiEnv);
-  const login = mode === "workspace" ? { workspace_key: token } : { username: account, password: config.password };
+  const login = mode === "workspace" ? { workspace_key: token } : { username: "admin", password: config.password };
   const consoleSession = await consoleLogin(ui, login, config.workspace, config.key, mode);
   try {
     status("console-session", "success", { mode, workspace_id: config.workspace, role: who?.role ?? "deployment_admin" });

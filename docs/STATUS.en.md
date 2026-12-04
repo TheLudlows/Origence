@@ -22,7 +22,7 @@ The administrator sidebar switches workspaces and opens Sessions, Memory, Knowle
 Sessions opens a list of archived client threads. Select one to read its questions, answers, and archive times. Refresh the memory catalog to see newly published memories.
 Administrators and workspace key users can filter loaded memories by text and type. Administrators can read the source question and answer from the details of an extracted memory.
 
-See [VALIDATION](VALIDATION.en.md) for exact environments, commits, and results.
+See [VALIDATION](VALIDATION.md) for exact environments, commits, and results.
 
 ## Publication and experience copies
 
@@ -34,13 +34,13 @@ SQLite stores immutable Learning candidates. Private conversation text is read f
 
 Embedded and standalone modes use the same pinned AnySeek revision. Collection admission validates the query candidate limit without relying on the old record count limit. See [deployment](OPERATIONS.en.md#anyseek-full-text-and-vector-retrieval) for the revision and fresh-directory requirements.
 
-Search shares candidate preflight across summary and body scoring. Vector scoring reuses the identity proof when the request shares the same scoped candidates, generation, and provenance. Exact single-chunk reads can use the verified record ID. Validation and outstanding experiments are tracked under [#202](https://github.com/TheLudlows/Origence/issues/202) and [VALIDATION](VALIDATION.en.md#anyseek-issue-202).
+Search shares candidate preflight across summary and body scoring. Vector scoring reuses the identity proof when the request shares the same scoped candidates, generation, and provenance. Exact single-chunk reads can use the verified record ID. Validation and outstanding experiments are tracked under [#202](https://github.com/TheLudlows/Origence/issues/202) and [VALIDATION](VALIDATION.md#anyseek-issue-202).
 
-Startup validation and each readiness probe request Info once per required AnySeek collection. A missing collection, contract drift, or a mismatch between a local partition and its Catalog configuration blocks startup or readiness. Info still opens a cold collection. [Readiness deduplication](VALIDATION.en.md#anyseek-readiness-p19) · [Cold configuration validation](VALIDATION.en.md#anyseek-cold-config-p19)
+Startup validation and each readiness probe request Info once per required AnySeek collection. A missing collection, contract drift, or a mismatch between a local partition and its Catalog configuration blocks startup or readiness. Info still opens a cold collection. [Readiness deduplication](VALIDATION.md#anyseek-readiness-p19) · [Cold configuration validation](VALIDATION.md#anyseek-cold-config-p19)
 
-Private-turn readback reads the group version, body and projection at one AnySeek cut. Paging reads up to 16 groups per batch in directory order and splits multi-group reads when the engine rejects the batch for its budget. The cursor advances through the last directory entry checked. Origence still verifies provenance, digest, authorization and final authority. [P1.6 verification](VALIDATION.en.md#anyseek-private-page-group-read)
+Private-turn readback reads the group version, body and projection at one AnySeek cut. Paging reads up to 16 groups per batch in directory order and splits multi-group reads when the engine rejects the batch for its budget. The cursor advances through the last directory entry checked. Origence still verifies provenance, digest, authorization and final authority. [P1.6 verification](VALIDATION.md#anyseek-private-page-group-read)
 
-Regular publication recovery and cleanup read the group version and members in one request. Local collections without archiving withdraw selected members at that version and preserve the retained Record versions. Archive-enrolled and S3 collections use whole-group CAS replacement after an explicit pre-admission refusal. Compact proof of current contents remains under evaluation. [Verification](VALIDATION.en.md#anyseek-native-group-withdrawal) [P1.7 verification](VALIDATION.en.md#anyseek-publication-group-cut) [P1 comparison](VALIDATION.en.md#anyseek-202-p1-gains) · [Group protocol design](design/current-implementation.en.md#anyseek-p1-group-protocol)
+Regular publication recovery and cleanup read the group version and members in one request. Local collections without archiving withdraw selected members at that version and preserve the retained Record versions. Archive-enrolled and S3 collections use whole-group CAS replacement after an explicit pre-admission refusal. Compact proof of current contents remains under evaluation. [Verification](VALIDATION.md#anyseek-native-group-withdrawal) [P1.7 verification](VALIDATION.md#anyseek-publication-group-cut) [P1 comparison](VALIDATION.md#anyseek-202-p1-gains) · [Group protocol design](design/current-implementation.en.md#anyseek-p1-group-protocol)
 
 ## Global knowledge content
 
@@ -62,7 +62,7 @@ A directly started loopback console can read the local HTTP API's administrator 
 
 ## Streamable HTTP MCP
 
-The Claude Code and Codex plugins use Origence's `/mcp` endpoint for retrieval and other explicit tool calls without a local Origence executable. The server checks the key and workspace permissions on every request and uses the key's default workspace when none is specified. The two clients share a Node.js hook for optional private session archiving. See [client setup](CLIENTS.en.md#direct-http-mcp) and [verification](VALIDATION.en.md).
+The Claude Code and Codex plugins use Origence's `/mcp` endpoint for retrieval and other explicit tool calls without a local Origence executable. The server checks the key and workspace permissions on every request and uses the key's default workspace when none is specified. The two clients share a Node.js hook for optional private session archiving. See [client setup](CLIENTS.en.md#direct-http-mcp) and [verification](VALIDATION.md).
 
 ## Client session archiving
 
@@ -88,11 +88,11 @@ Local relational data and durable jobs use only rusqlite and bundled SQLite. The
 
 ## Historical #76 Related Runs implementation
 
-Synced with main `f62168b` (#81 SQLite). Content details can read Run references recorded by the current logical key for a specific content item version. The bounded index commits with events. Reads recheck authoritative references, content item, source, and ownership and return no Run body. Pinned v1 round trips, isolation from another administrator, withdrawal, pagination, and reopening are verified in [VALIDATION](VALIDATION.en.md). The index retains proof of the first reference and does not establish complete collection or trace readability. The new schema is fresh-only and rejects legacy databases without migrating them. The change merged in #83. Subsequently #99 added PDF page text locators, and #100 added Run creation counts and trends.
+Synced with main `f62168b` (#81 SQLite). Content details can read Run references recorded by the current logical key for a specific content item version. The bounded index commits with events. Reads recheck authoritative references, content item, source, and ownership and return no Run body. Pinned v1 round trips, isolation from another administrator, withdrawal, pagination, and reopening are verified in [historical validation][validation-history]. The index retains proof of the first reference and does not establish complete collection or trace readability. The new schema is fresh-only and rejects legacy databases without migrating them. The change merged in #83. Subsequently #99 added PDF page text locators, and #100 added Run creation counts and trends.
 
 ## Retrieval module separation (merged in PR #79)
 
-Synced with main `3d474d9` with #77 UI and #78 diagnostics. Ranking and fusion for individual lanes are in `retrieval::rank`. SQLite transaction methods own the final publication and pre-return checks. Search and EvidenceBundle retain their separate retrieval, original snapshot boundaries, and external I/O order, as well as mainline diagnostic collection and Run replay protections. See [VALIDATION](VALIDATION.en.md) for post-merge and historical results.
+Synced with main `3d474d9` with #77 UI and #78 diagnostics. Ranking and fusion for individual lanes are in `retrieval::rank`. SQLite transaction methods own the final publication and pre-return checks. Search and EvidenceBundle retain their separate retrieval, original snapshot boundaries, and external I/O order, as well as mainline diagnostic collection and Run replay protections. See [historical validation][validation-history] for post-merge and historical results.
 
 ## Retrieval configuration and diagnostics
 
@@ -100,11 +100,11 @@ This implementation is based on main `44e06df`. It checks analysis configuration
 
 ## Historical Run UI verification
 
-Local changes based on `01d4f82` distinguish preparation success, server-observed preparation failure, and client reports. Real Chromium verified Run → pinned v1 → source withdrawal, clicking an old reference again, and denial for another key. See [VALIDATION](VALIDATION.en.md) for the scope of that local check.
+Local changes based on `01d4f82` distinguish preparation success, server-observed preparation failure, and client reports. Real Chromium verified Run → pinned v1 → source withdrawal, clicking an old reference again, and denial for another key. See [historical validation][validation-history] for the scope of that local check.
 
 ## Next steps
 
-In the P2 local experiments, native Hybrid saved one engine scoring call. End-to-end p95 did not improve on the measured workload. ANN lost recall on the 1,000-vector fixture, so full-cluster scanning remains in use. Event-time and explicit one-hop entity retrieval passed HTTP and SDK engine checks. Application integration needs trusted projections and final authority checks. [P2 results](VALIDATION.en.md#anyseek-202-p2)
+In the P2 local experiments, native Hybrid saved one engine scoring call. End-to-end p95 did not improve on the measured workload. ANN lost recall on the 1,000-vector fixture, so full-cluster scanning remains in use. Event-time and explicit one-hop entity retrieval passed HTTP and SDK engine checks. Application integration needs trusted projections and final authority checks. [P2 results](VALIDATION.md#anyseek-202-p2)
 
 Freeze clients, models, and task materials under [#91](https://github.com/TheLudlows/Origence/issues/91). Verify private archives, Skill reuse and exact source citations, then obtain independent sign-off.
 
@@ -115,3 +115,5 @@ Normal startup requires the current schema. Same-version durability, restart, re
 ## Local Windows development launcher
 
 Based on main `c70a1aa`, added a PowerShell 7.4+ foreground launcher for AnySeek → Origence → optional Node UI using an initialized directory and existing environment credentials. First-time initialization is documented separately. Linux pwsh mock-process regressions and real service startup, shutdown, and reopening were verified. **Native Windows was not tested.** See [Windows development](WINDOWS-DEV.en.md) and VALIDATION for commands, readiness, and stop limits. This local delivery does not change deployment, production recovery, or existing CI scope.
+
+[validation-history]: https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.en.md

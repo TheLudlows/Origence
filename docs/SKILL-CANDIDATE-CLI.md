@@ -78,7 +78,7 @@ never enter the selected packet or distributed package automatically.
 
 ## Review, approve and explicitly publish
 
-In a single-key workspace, submit the exact saved revision and target to the administrator.
+Submit the exact saved revision and target to the deployment administrator.
 
 ```sh
 origence-skill submit CANDIDATE_UUID REVIEW_UUID --revision 2 \

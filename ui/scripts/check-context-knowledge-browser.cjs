@@ -1,5 +1,5 @@
 // Standalone Chromium regression through the built UI and loopback HTTP relay.
-const { createFixtureUiServer, fixtureAccounts, fixtureSignIn } = require("./browser-fixture-accounts.cjs");
+const { signInWithKey, workspaceIdentity } = require("./browser-fixture-workspaces.cjs");
 const assert = require("node:assert/strict");
 const { once } = require("node:events");
 const { createServer } = require("node:http");
@@ -32,7 +32,8 @@ const upstream = createServer((request, response) => {
     response.writeHead(status, { "Content-Type": "application/json" });
     response.end(JSON.stringify(value));
   };
-  if (path === "/v1/whoami") return send({ id: asset, workspace_id: file, role: "workspace" });
+  const identity = workspaceIdentity(path, file, asset);
+  if (identity) return send(identity);
   if (path === "/v1/context" && request.method === "POST") return send({
     budget: 4000, used_bytes: 120, effective_mode: "keyword", warnings: [], routes: [], rendered_context: quote,
     items: [
@@ -77,7 +78,7 @@ async function listen(server) {
 
 async function openEvidence(page, origin) {
   await page.goto(`${origin}/#contexts`);
-  await fixtureSignIn(page, "synthetic-workspace", "mouse");
+  await signInWithKey(page, undefined, "mouse");
   await page.getByLabel("任务与查询").fill("合成发布手册");
   await page.getByRole("button", { name: "预览上下文" }).click();
   const details = (title) => page.locator("details").filter({ hasText: title });
@@ -162,7 +163,7 @@ async function checkPinnedVersion(page, detail) {
   const { createUiServer } = await import("../dist/server.js");
   let browser, relay;
   try {
-    relay = createFixtureUiServer(createUiServer, { apiBaseUrl: await listen(upstream), accounts: fixtureAccounts(file, ["synthetic-workspace"]) });
+    relay = createUiServer({ apiBaseUrl: await listen(upstream) });
     const origin = await listen(relay);
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
     const writer = await browser.newPage({ viewport: { width: 375, height: 768 } });

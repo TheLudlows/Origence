@@ -6,7 +6,7 @@ import {
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { loadConfiguredConsoleAccounts, loadLocalConsoleAccount, type ConsoleAccount } from "./console-accounts.js";
+import { loadConfiguredConsoleAdmin, loadLocalConsoleAdmin, type ConsoleAdmin } from "./console-accounts.js";
 import { checkedConsoleIdentity, consoleSessionPath, ConsoleSessions, loopbackHosts } from "./console-session.js";
 import { HttpError } from "./http-error.js";
 
@@ -58,7 +58,7 @@ export interface ServerOptions {
   apiBaseUrl: string;
   publicOrigin?: string;
   timeoutMs?: number;
-  accounts?: readonly ConsoleAccount[];
+  administrator?: ConsoleAdmin;
 }
 
 async function body(req: IncomingMessage): Promise<Buffer | undefined> {
@@ -105,7 +105,7 @@ export function createUiServer(options: ServerOptions) {
     ? new URL(options.publicOrigin).origin
     : undefined;
   const localAdmin = isLocalAdminUpstream(upstream, publicOrigin);
-  const sessions = new ConsoleSessions(options.accounts ?? [], async (authorization, signal) => {
+  const sessions = new ConsoleSessions(options.administrator, async (authorization, signal) => {
     const request = { headers: { authorization }, redirect: "manual" as const, signal };
     const [identity, access] = await Promise.all([
       fetch(new URL("/v1/whoami", upstream), request),
@@ -263,7 +263,7 @@ if (
   const upstream = new URL(apiBaseUrl);
   const publicOrigin = env.ORIGENCE_UI_ORIGIN;
   const host = values.host ?? env.ORIGENCE_UI_HOST ?? "127.0.0.1";
-  let accounts = loadConfiguredConsoleAccounts(env);
+  let administrator = loadConfiguredConsoleAdmin(env);
   if (
     env.ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY === undefined &&
     !env.ORIGENCE_UI_ACCOUNTS_DB &&
@@ -271,10 +271,9 @@ if (
     (loopbackAddresses.has(host) || host === "localhost") &&
     (upstream.origin === defaultApiBaseUrl || env.OC_DATA_DIR)
   ) {
-    const admin = await loadLocalConsoleAccount(env.OC_DATA_DIR);
-    if (admin) accounts = [admin];
+    administrator = await loadLocalConsoleAdmin(env.OC_DATA_DIR);
   }
-  const server = createUiServer({ apiBaseUrl, publicOrigin, accounts });
+  const server = createUiServer({ apiBaseUrl, publicOrigin, administrator });
   server.listen(port, host, () => console.log(`Origence UI: http://127.0.0.1:${port}`));
   for (const signal of ["SIGTERM", "SIGINT"] as const)
     process.on(signal, () => server.close());

@@ -33,7 +33,7 @@ npm start
 
 知识发布的审核、驳回和撤回仍从顶部的「全局知识审核」进入。普通成员可按发布 ID 访问自己工作区保留的固定版本。Search、Resolve 和 Context Bundle 默认使用当前工作区。
 
-如需自定义管理员密码，在 `ui` 目录运行 `node scripts/console-accounts.mjs set-password admin`，从标准输入提供至少 15 个字符的密码。账号库默认位于仓库根目录的 `.data/console-accounts.db`，可通过 `ORIGENCE_UI_ACCOUNTS_DB` 指定其他位置。
+如需自定义管理员密码，在 `ui` 目录运行 `node scripts/console-accounts.mjs set-password`，从标准输入提供至少 15 个字符的密码。账号库默认位于仓库根目录的 `.data/console-accounts.db`，可通过 `ORIGENCE_UI_ACCOUNTS_DB` 指定其他位置。
 
 通过 UI 进程的 `ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY` 提供 API 的部署管理员 Key。此配置优先于本机默认账号。设置账号或轮换 Key 后，重启 UI 以加载变更。
 

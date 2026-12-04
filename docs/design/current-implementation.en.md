@@ -2,7 +2,7 @@
 
 **English** · [简体中文](current-implementation.md)
 
-Product and storage boundaries reviewed against main `d4867aa` on 2026-11-27. See [API](../API.en.md) for contracts, [OPERATIONS](../OPERATIONS.en.md) for operation and recovery, [STATUS](../STATUS.en.md) for progress, and [VALIDATION](../VALIDATION.en.md) for acceptance. A1–A6 numbers and explicit anchors are retained for source-code references. Historical designs are in Git. The [architecture plan](agent-data-foundation.en.md) describes first-release goals and acceptance contracts.
+Product and storage boundaries reviewed against main `d4867aa` on 2026-11-27. See [API](../API.en.md) for contracts, [OPERATIONS](../OPERATIONS.en.md) for operation and recovery, [STATUS](../STATUS.en.md) for progress, and [VALIDATION](../VALIDATION.md) for acceptance. A1–A6 numbers and explicit anchors are retained for source-code references. Historical designs are in Git. The [architecture plan](agent-data-foundation.en.md) describes first-release goals and acceptance contracts.
 
 ## 1. Product scope
 
@@ -10,7 +10,7 @@ Origence is the unified data foundation for AI agents, covering memory, knowledg
 
 - Origence stores, delivers, and traces authorized data. Claude Code and Codex handle inference, orchestration, Skill loading, and tool execution. Origence can call configured models for its data processing and record explicitly submitted turns. Agent hosts manage their native chats, tool processes, and working state. Tool calls still require execution-side authorization after Skill publication.
 - New deployments can use the same workspace key for console sign-in and agent access. Private Q&A, feedback, and unpublished candidates are isolated by stable logical key. Rotation preserves ownership of the archive. Deployment administrators can inspect original conversations and published memory and knowledge across all workspaces.
-- Memory, knowledge, Learning, and Skills are published in their original workspace. Publishing original private material requires explicit submission and source validation. A workspace can submit a pinned version of its published knowledge for deployment administrator review. Members can read approved copies by publication ID within their workspace. The knowledge library and default recall use the current workspace.
+- Memory, knowledge, Learning, and Skills are published in their original workspace. Publishing original private material requires explicit submission and source validation. A workspace can submit a pinned version of its published knowledge for deployment administrator review. Members can read approved copies by publication ID within their workspace. The knowledge library and default recall use the current workspace. See the [API](../API.en.md#roles) for member and administrator access.
 - Claude Code and Codex are the initial pilot hosts. Server preparation, client reports, and owner-transcribed external assessments are recorded separately. Uncollected activity stays unknown. The pilot evaluates real task outcomes and independent assessment. [STATUS](../STATUS.en.md) · [P0 pilot #91](https://github.com/TheLudlows/Origence/issues/91)
 
 ## 2. Current architecture
@@ -110,7 +110,7 @@ The pinned SDK and HTTP API expose group replacement, version lookup, and group 
 - **Distinguish an original receipt from proof of current contents.** Replaying the original operation ID and complete request can return the original receipt within its retry window. That receipt alone cannot prove the group still contains the publication. Any compact current-state proof must bind collection generation, group ID, version, record count and a versioned canonical digest of all member identities and stored semantics, including text, vectors, graph fields, and any temporal metadata. Origence verifies that proof against the frozen input before publication. Keep the original CAS in any replay path. An expired or missing receipt leaves the outcome unresolved. A later empty group may be rebuilt under its current CAS when the original plan and job are still valid.
 - **Remove a subset atomically.** A deletion operation should bind the operation ID, expected group version, and exact member IDs. Commit removals, the new version, and the receipt together. Preserve retained records and the graph-anchor rule. A retry with the same request returns the original receipt. A stale CAS, a member owned by another group, or an operation ID reused with different parameters must fail before mutation.
 
-Acceptance covers concurrent withdrawal, missing and duplicate members, wrong group or collection generation, lost response and restart, unchanged retry receipts, and stale CAS. Validate both the SDK and HTTP paths on fresh data through the normal archive, source, evidence, publication, and cleanup callers. [P1 validation](../VALIDATION.en.md#anyseek-202-p1)
+Acceptance covers concurrent withdrawal, missing and duplicate members, wrong group or collection generation, lost response and restart, unchanged retry receipts, and stale CAS. Validate both the SDK and HTTP paths on fresh data through the normal archive, source, evidence, publication, and cleanup callers. [P1 validation](../VALIDATION.md#anyseek-202-p1)
 
 <a id="storage-configuration"></a>
 ### A2.7 Configuration and failure boundaries
@@ -122,7 +122,7 @@ Origence sends SHA-256 encoded terms to AnySeek, preserving AND and term frequen
 <a id="storage-acceptance"></a>
 ### A2.8 Acceptance
 
-Record engineering regressions, actual engine and Streamable HTTP MCP, real Claude Code clients, and real task outcomes separately. Prior passing revisions do not establish the current head. Average quality cannot offset isolation and source validity failures. See [VALIDATION](../VALIDATION.en.md) for entry points and precise results and STATUS for gaps.
+Record engineering regressions, actual engine and Streamable HTTP MCP, real Claude Code clients, and real task outcomes separately. Prior passing revisions do not establish the current head. Average quality cannot offset isolation and source validity failures. See [VALIDATION](../VALIDATION.md) for entry points and precise results and STATUS for gaps.
 
 ## A3. Identity, sessions, and conditional experience
 

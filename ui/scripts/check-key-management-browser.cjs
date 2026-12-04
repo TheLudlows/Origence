@@ -8,12 +8,12 @@ const { tmpdir } = require("node:os");
 const { join, resolve } = require("node:path");
 const { createInterface } = require("node:readline");
 const { chromium } = require("playwright");
-const { seedWorkspace } = require("./browser-fixture-workspaces.cjs");
+const { seedWorkspace, signInWithKey } = require("./browser-fixture-workspaces.cjs");
 
 const password = "console-key-fixture-password";
 
-async function login(page, username) {
-  await page.getByLabel("账号", { exact: true }).fill(username);
+async function loginAdmin(page) {
+  await page.getByLabel("账号", { exact: true }).fill("admin");
   await page.getByLabel("密码", { exact: true }).fill(password);
   await page.getByRole("button", { name: "登录", exact: true }).click();
 }
@@ -54,10 +54,20 @@ async function run(binary) {
       }) },
       body: body && JSON.stringify(body),
     });
+    async function publishKnowledge(token, title, content) {
+      const response = await call("/v1/knowledge", token, { title, content, format: "text" });
+      assert.equal(response.status, 200);
+      const { asset_id: asset, job_id: id } = await response.json();
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const job = await (await call(`/v1/jobs/${id}`, token)).json();
+        if (job.state === "completed") return asset;
+        assert.ok(!["failed", "cancelled"].includes(job.state), job.state);
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      assert.fail("Synthetic knowledge publication did not complete");
+    }
     const passwordHash = await hashConsolePassword(password);
-    ui = createUiServer({ apiBaseUrl: upstream, accounts: [
-      { username: "deployment", passwordHash, deploymentAuthorization: `Bearer ${deploymentKey}` },
-    ] });
+    ui = createUiServer({ apiBaseUrl: upstream, administrator: { passwordHash, deploymentAuthorization: `Bearer ${deploymentKey}` } });
     ui.listen(0, "127.0.0.1");
     await once(ui, "listening");
     const base = `http://127.0.0.1:${ui.address().port}`;
@@ -66,8 +76,7 @@ async function run(binary) {
     await page.goto(base);
     const open = (name) => page.getByRole("dialog", { name, exact: true });
     await page.getByRole("button", { name: "用 Key 登录", exact: true }).click();
-    await page.getByLabel("访问 Key", { exact: true }).fill(a.token);
-    await page.getByRole("button", { name: "使用 Key 登录", exact: true }).click();
+    await signInWithKey(page, a.token, "mouse");
     const nav = page.getByRole("navigation", { name: "主导航" });
     await nav.waitFor();
     assert.equal(await nav.getByRole("button", { name: "API Key" }).count(), 0);
@@ -79,17 +88,7 @@ async function run(binary) {
       return response.status;
     }, b.workspace_id);
     assert.equal(denied, 403);
-    const seed = await call("/v1/knowledge", a.token, {
-      title: "Synthetic Skill basis", content: "Verify the result and retain exact evidence.", format: "text",
-    });
-    assert.ok(seed.ok);
-    const { asset_id: assetId, job_id: jobId } = await seed.json();
-    for (let attempt = 0; attempt < 100; attempt++) {
-      const job = await (await call(`/v1/jobs/${jobId}`, a.token)).json();
-      if (job.state === "completed") break;
-      assert.ok(!["failed", "cancelled"].includes(job.state), job.state);
-      await new Promise(resolve => setTimeout(resolve, 100));
-    }
+    const assetId = await publishKnowledge(a.token, "Synthetic Skill basis", "Verify the result and retain exact evidence.");
     await page.goto(`${base}/#asset/${assetId}?version=1`);
     await page.getByRole("button", { name: "从此版本起草 Skill", exact: true }).click();
     await page.getByLabel("Skill 名称", { exact: true }).fill("verify-synthetic-output");
@@ -106,7 +105,7 @@ async function run(binary) {
     await page.getByRole("button", { name: "提交审阅", exact: true }).click();
     await page.getByText("修订 1 已提交审阅。", { exact: true }).waitFor();
     await page.getByRole("button", { name: "退出", exact: true }).click();
-    await login(page, "deployment");
+    await loginAdmin(page);
     await page.getByRole("heading", { name: "管理员", exact: true }).waitFor();
     await page.getByRole("button", { name: "研发", exact: true }).waitFor();
     await page.getByRole("button", { name: "运营", exact: true }).waitFor();
@@ -147,17 +146,7 @@ async function run(binary) {
     assert.equal((await (await whoami(nextKey)).json()).workspace_id, firstIdentity.workspace_id);
     assert.equal((await whoami(firstKey)).status, 200);
     const sharedTitle = "Browser team reference";
-    const published = await call("/v1/knowledge", firstKey, {
-      title: sharedTitle, content: "The two members can read this published reference.", format: "text",
-    });
-    assert.ok(published.ok);
-    const shared = await published.json();
-    for (let attempt = 0; attempt < 100; attempt++) {
-      const job = await (await call(`/v1/jobs/${shared.job_id}`, firstKey)).json();
-      if (job.state === "completed") break;
-      assert.ok(!["failed", "cancelled"].includes(job.state), job.state);
-      await new Promise(resolve => setTimeout(resolve, 100));
-    }
+    await publishKnowledge(firstKey, sharedTitle, "The two members can read this published reference.");
     const members = [
       { token: firstKey, question: "First member browser archive" },
       { token: nextKey, question: "Second member browser archive" },
@@ -176,8 +165,7 @@ async function run(binary) {
       try {
         await memberPage.goto(base);
         await memberPage.getByRole("button", { name: "用 Key 登录", exact: true }).click();
-        await memberPage.getByLabel("访问 Key", { exact: true }).fill(member.token);
-        await memberPage.getByRole("button", { name: "使用 Key 登录", exact: true }).click();
+        await signInWithKey(memberPage, member.token, "mouse");
         await memberPage.getByRole("button", { name: "知识管理", exact: true }).click();
         await memberPage.getByText(sharedTitle, { exact: true }).waitFor();
         await memberPage.getByRole("button", { name: "会话", exact: true }).click();
@@ -241,8 +229,7 @@ async function run(binary) {
     await page.getByRole("heading", { name: "全局知识审核", exact: true }).waitFor();
     await page.getByRole("button", { name: "退出", exact: true }).click();
     await page.getByRole("button", { name: "用 Key 登录", exact: true }).click();
-    await page.getByLabel("访问 Key", { exact: true }).fill(nextKey);
-    await page.getByRole("button", { name: "使用 Key 登录", exact: true }).click();
+    await signInWithKey(page, nextKey, "mouse");
     await page.getByRole("button", { name: "工作区概览", exact: true }).click();
     page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "轮换我的 Key", exact: true }).click();

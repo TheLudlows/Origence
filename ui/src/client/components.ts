@@ -58,6 +58,15 @@ export function field(label: string, control: HTMLElement) {
 export function panel(title: string, ...children: Child[]) {
   return el("section", "panel", el("h2", "", title), ...children);
 }
+export function revealMemberKey(target: HTMLElement, value: string, note: string) {
+  const token = input("", value);
+  token.readOnly = true;
+  token.autocomplete = "off";
+  token.spellcheck = false;
+  target.replaceChildren(field("新成员 Key", token), el("p", "muted", note));
+  token.focus();
+  token.select();
+}
 export function heading(title: string, subtitle: Child, ...actions: Child[]) {
   return el(
     "header",

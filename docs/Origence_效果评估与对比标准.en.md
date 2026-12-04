@@ -4,7 +4,7 @@
 
 This document sets evaluation methods and thresholds for memory and knowledge in the unified data foundation. Full Agent pilots include private archives, Skill reuse, and Trace verification and are accepted under the product roadmap's P0 conditions. See the [product roadmap](ROADMAP.en.md#milestones) and [P0 acceptance #91](https://github.com/TheLudlows/Origence/issues/91).
 
-S1's 300 questions are specific versions of historical engineering retrieval experiments. Competitor measurements, complete intelligent agent evaluations, and enterprise pilots are still underway. Current results can be found in [STATUS](STATUS.en.md), [VALIDATION](VALIDATION.en.md), and [evals](../evals/README.en.md).
+S1's 300 questions are specific versions of historical engineering retrieval experiments. Competitor measurements, complete intelligent agent evaluations, and enterprise pilots are still underway. Current results can be found in [STATUS](STATUS.en.md), [VALIDATION](VALIDATION.md), and [evals](../evals/README.en.md).
 
 Reading order: [metrics](#3-six-core-metrics) → [governance gates](#4-hard-barriers-for-enterprise-scenarios) → [fair comparisons](#6-three-fair-comparison-trails) → [statistics](#8-experimental-control-and-statistics) → [report template](#10-report-template-for-the-first-round-of-work).
 

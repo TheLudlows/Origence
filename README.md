@@ -52,8 +52,8 @@ npm start
 ```
 
 Open `http://127.0.0.1:3000` and sign in as `admin` with password `123` for a
-default local deployment. For a custom API data directory or address, see the
-[console setup](ui/README.en.md#deployment-administration).
+default local deployment. Members sign in with a [workspace Key](ui/README.en.md#sign-in-and-workspace-access).
+For a custom API data directory or address, see the [console setup](ui/README.en.md#deployment-administration).
 
 ## Rust library and storage
 

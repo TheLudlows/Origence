@@ -31,7 +31,7 @@ The administrator can select any workspace, inspect its full content, and issue 
 
 The deployment administrator can review or withdraw pinned knowledge publications. Ordinary members can read an approved copy by publication ID within their workspace. Search, Resolve and Context Bundle also use the current workspace.
 
-For a custom administrator password, run `node scripts/console-accounts.mjs set-password admin` from `ui` and supply a password of at least 15 characters on standard input. The database defaults to `.data/console-accounts.db` at the repository root. Use `ORIGENCE_UI_ACCOUNTS_DB` to select a different location.
+For a custom administrator password, run `node scripts/console-accounts.mjs set-password` from `ui` and supply a password of at least 15 characters on standard input. The database defaults to `.data/console-accounts.db` at the repository root. Use `ORIGENCE_UI_ACCOUNTS_DB` to select a different location.
 
 Supply the API's deployment administrator key in the UI process environment as `ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY`. This configuration takes precedence over the local default. Restart the UI after setting the account or rotating the key.
 

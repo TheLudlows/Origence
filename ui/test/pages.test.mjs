@@ -81,6 +81,7 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
   const searches = new Map();
   const catalogQueries = [];
   let signedIn = false;
+  const workspaceKey = "oc_" + "a".repeat(64);
   let jobRetries = 0;
   let failMemory = true,
     unauthorized = false,
@@ -100,15 +101,16 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
       });
     if (path.pathname === "/api/console/session") {
       if (options.method === "POST") {
-        assert.deepEqual(body, { username: "fixture-user", password: "disposable-fixture-password" });
+        assert.deepEqual(body, { workspace_key: workspaceKey });
         signedIn = true;
       }
       if (options.method === "DELETE") signedIn = false;
-      return response({ mode: "account", session: signedIn && !unauthorized ? {
-        account: "fixture-user",
+      if (!signedIn || unauthorized) return response({ mode: "account", session: null, setupRequired: true });
+      return response({ mode: "workspace", session: {
+        account: "工作空间 Key",
         binding: "fixture-session-binding",
-        workspaces: [{ id: ids.source, workspace_id: ids.asset, role: "admin", name: ids.asset }],
-      } : null });
+        workspaces: [{ id: ids.source, workspace_id: ids.asset, role: "workspace", name: ids.asset, is_default: true }],
+      } });
     }
     if (unauthorized)
       return response({ error: { message: "authentication required" } }, 401);
@@ -261,8 +263,7 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
   await import("../dist/client/app.js");
   await t.test("login shows the workspace status and no Run or Agent monitoring navigation", async () => {
     await wait(() => document.querySelector("input[type=password]"));
-    control("账号").value = "fixture-user";
-    control("密码").value = "disposable-fixture-password";
+    control("访问 Key").value = workspaceKey;
     document.querySelector("form").requestSubmit();
     await wait(() => document.querySelector(".stat-health.is-ready"));
     assert.equal(document.querySelector("h1").textContent, "工作区概览");
@@ -502,7 +503,7 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
     document.body.append(target.root);
     try {
       await sourcePreview(target, ids.source, { page: 2, byte_start: 0, byte_end: 6 }, {
-        signal: new AbortController().signal, role: "admin", navigate() {},
+        signal: new AbortController().signal, navigate() {},
       });
       assert.ok(target.root.textContent.includes("PDF 第 2 页"));
       assert.ok(target.root.textContent.includes("未提供可核验的页内文本"));
@@ -532,7 +533,7 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
     assert.equal(savedSkill.expected_revision, 0);
   });
   await t.test(
-    "an invalid account session clears private UI and returns to login",
+    "an invalid member session clears private UI and returns to Key login",
     async () => {
       unauthorized = true;
       click("记忆管理");

@@ -5,7 +5,7 @@ import {
   passwordMatches,
   validPasswordInput,
   workspaceIdPattern,
-  type ConsoleAccount,
+  type ConsoleAdmin,
 } from "./console-accounts.js";
 import type { ConsoleSessionResponse, ConsoleWorkspace } from "./client/types.js";
 import { HttpError } from "./http-error.js";
@@ -74,22 +74,19 @@ async function loginPayload(req: IncomingMessage): Promise<Record<string, unknow
 
 export class ConsoleSessions {
   private readonly sessions = new Map<string, Session>();
-  private readonly accounts: ReadonlyMap<string, ConsoleAccount>;
   private readonly attempts = new Map<string, { count: number; expiresAt: number }>();
   private verifying = 0;
   private readonly dummyHash = `scrypt-v1$${randomBytes(16).toString("hex")}$${randomBytes(32).toString("hex")}`;
 
   constructor(
-    accounts: readonly ConsoleAccount[],
+    private readonly admin: ConsoleAdmin | undefined,
     private readonly identify: (authorization: string, signal: AbortSignal) => Promise<ConsoleWorkspace | null>,
     private readonly identifyDeployment: (authorization: string, signal: AbortSignal) => Promise<boolean>,
     private readonly allowsLocalAdmin: (req: IncomingMessage) => boolean,
-  ) {
-    this.accounts = new Map(accounts.map((account) => [account.username, account]));
-  }
+  ) {}
 
   private signedOut(): ConsoleSessionResponse {
-    return this.accounts.size
+    return this.admin
       ? { mode: "account", session: null }
       : { mode: "account", session: null, setupRequired: true };
   }
@@ -98,7 +95,7 @@ export class ConsoleSessions {
     const id = cookieId(req, origin);
     const session = this.sessions.get(id);
     if (session?.origin !== origin.origin) return;
-    if (session.kind === "deployment" && isLocalAdminHash(this.accounts.get(session.account)?.passwordHash) &&
+    if (session.kind === "deployment" && isLocalAdminHash(this.admin?.passwordHash) &&
         !this.allowsLocalAdmin(req)) return;
     if (session.expiresAt <= Date.now()) {
       this.sessions.delete(id);
@@ -195,11 +192,11 @@ export class ConsoleSessions {
     const { username, password } = payload;
     if (Object.keys(payload).length !== 2 || typeof username !== "string" || username.length > 64 || !validPasswordInput(password))
       throw new HttpError(400, "无效的登录请求");
-    if (!this.accounts.size)
+    if (!this.admin)
       throw new HttpError(503, "控制台尚未创建账号，请联系管理员");
-    const configured = this.accounts.get(username);
-    const account = isLocalAdminHash(configured?.passwordHash) && !this.allowsLocalAdmin(req) ? undefined : configured;
-    const bucket = account?.username ?? "";
+    const admin = username === "admin" && (!isLocalAdminHash(this.admin.passwordHash) || this.allowsLocalAdmin(req))
+      ? this.admin : undefined;
+    const bucket = admin ? "admin" : "";
     const now = Date.now();
     const previous = this.attempts.get(bucket);
     const attempts = previous && previous.expiresAt > now
@@ -211,13 +208,13 @@ export class ConsoleSessions {
     this.attempts.set(bucket, attempts);
     this.verifying++;
     try {
-      if (!(await passwordMatches(password, account?.passwordHash ?? this.dummyHash)) || !account)
+      if (!(await passwordMatches(password, admin?.passwordHash ?? this.dummyHash)) || !admin)
         throw new HttpError(401, "账号或密码错误");
       this.attempts.delete(bucket);
-      const authorization = account.deploymentAuthorization;
+      const authorization = admin.deploymentAuthorization;
       if (!await this.identifyDeployment(authorization, signal))
         throw new HttpError(401, "管理员凭据已失效");
-      return this.session(account.username, origin, { kind: "deployment", authorization });
+      return this.session("admin", origin, { kind: "deployment", authorization });
     } finally {
       this.verifying--;
     }

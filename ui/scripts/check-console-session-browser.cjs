@@ -106,9 +106,7 @@ async function run() {
     const apiBaseUrl = await listen(upstream);
     ui = createUiServer({
       apiBaseUrl,
-      accounts: [
-        { username: "fixture", passwordHash, deploymentAuthorization: `Bearer ${deploymentKey}` },
-      ],
+      administrator: { passwordHash, deploymentAuthorization: `Bearer ${deploymentKey}` },
     });
     const base = await listen(ui);
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
@@ -122,7 +120,7 @@ async function run() {
     const switchToKey = page.getByRole("button", { name: "用 Key 登录", exact: true });
     const alternateKeyField = page.getByLabel("访问 Key", { exact: true });
     const focused = (control) => control.evaluate((node) => node === document.activeElement);
-    await username.fill("fixture");
+    await username.fill("admin");
     assert.equal(await alternateKeyField.count(), 0);
     assert.equal(await page.locator(".login form").count(), 1);
     await passwordField.fill(password);
@@ -137,7 +135,7 @@ async function run() {
     await alternateKeyField.fill(workspaceKey);
     await page.getByRole("button", { name: "用账号密码登录", exact: true }).tap();
     assert.equal(await focused(username), true);
-    assert.equal(await username.inputValue(), "fixture");
+    assert.equal(await username.inputValue(), "admin");
     assert.equal(await passwordField.inputValue(), "");
     assert.equal(await alternateKeyField.count(), 0);
     await passwordField.fill(password);
@@ -192,7 +190,7 @@ async function run() {
     await keyPage.getByRole("heading", { name: "暂时无法读取", exact: true }).waitFor();
     await keyPage.getByRole("button", { name: "退出", exact: true }).click();
     await keyPage.goto(base);
-    await keyPage.getByLabel("账号", { exact: true }).fill("fixture");
+    await keyPage.getByLabel("账号", { exact: true }).fill("admin");
     await keyPage.getByLabel("密码", { exact: true }).fill(password);
     await keyPage.getByRole("button", { name: "登录", exact: true }).click();
     await keyPage.getByRole("heading", { name: "管理员", exact: true }).waitFor();
@@ -240,7 +238,7 @@ async function run() {
     await keyPage.waitForURL("**/#knowledge");
     await keyPage.getByRole("button", { name: "退出", exact: true }).click();
     await keyPage.goto(base);
-    await keyPage.getByLabel("账号", { exact: true }).fill("fixture");
+    await keyPage.getByLabel("账号", { exact: true }).fill("admin");
     await keyPage.getByLabel("密码", { exact: true }).fill(password);
     await keyPage.getByRole("button", { name: "登录", exact: true }).click();
     await keyPage.getByRole("button", { name: "全局知识审核", exact: true }).click();

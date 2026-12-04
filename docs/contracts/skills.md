@@ -55,7 +55,7 @@ business tool permissions.
 
 The authorized package endpoint rechecks scope, version, and approved source on each
 download. Callers manage any local files created from the response. See
-[CLIENTS](../CLIENTS.en.md) for supported client entry points. Current results belong in [VALIDATION](../VALIDATION.en.md).
+[CLIENTS](../CLIENTS.en.md) for supported client entry points. Current results belong in [VALIDATION](../VALIDATION.md).
 
 ## Selected-experience drafting entry point
 
