@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, realpathSync, statSync } from "node:fs";
+import { request as requestHttp } from "node:http";
+import { request as requestHttps } from "node:https";
 import { dirname, isAbsolute, join, relative, sep, toNamespacedPath } from "node:path";
 
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -68,13 +70,25 @@ export function host(base, token, workspace, signal) {
       const headers = { Authorization: "Bearer " + token };
       if (workspace) headers["X-Origence-Workspace"] = workspace;
       if (key) headers["Idempotency-Key"] = key;
-      if (body !== undefined) headers["Content-Type"] = "application/json";
-      const response = await fetch(new URL(path, base), {
-        headers, signal, redirect: "error", method: body === undefined ? "GET" : "POST",
-        body: body === undefined ? undefined : JSON.stringify(body),
+      const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
+      if (payload) {
+        headers["Content-Type"] = "application/json";
+        headers["Content-Length"] = payload.length;
+      }
+      const url = new URL(path, base);
+      const request = url.protocol === "https:" ? requestHttps : requestHttp;
+      const response = await new Promise((resolve, reject) => {
+        const outgoing = request(url, { headers, signal, method: payload ? "POST" : "GET" }, resolve);
+        outgoing.once("error", reject);
+        outgoing.end(payload);
       });
-      const result = await boundedJson(response.body, 8 * 1024 * 1024);
-      if (!response.ok) throw new HttpStatus(response.status);
+      const status = response.statusCode;
+      if (status >= 300 && status < 400) {
+        response.destroy();
+        throw new HttpStatus(status);
+      }
+      const result = await boundedJson(response, 8 * 1024 * 1024);
+      if (status < 200 || status >= 300) throw new HttpStatus(status);
       return result;
     },
   };

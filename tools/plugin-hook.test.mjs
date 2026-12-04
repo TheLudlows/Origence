@@ -8,6 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { redact, syncArchive } from "../plugins/origence/hooks/archive.mjs";
+import { host, HttpStatus } from "../plugins/origence/hooks/protocol.mjs";
 import { spool } from "../plugins/origence/hooks/spool.mjs";
 
 const initial = () => ({ pending: [] });
@@ -61,6 +62,41 @@ test("private spans, credentials and key blocks are redacted before persistence"
   assert.match(filtered, /More context \[redacted\]/);
   assert.equal(redact("<private>unfinished", "token"), null);
   assert.equal(redact('{"password":"example"}', "token"), "[redacted]");
+});
+
+test("Hook transport refuses redirects and aborts an incomplete response", { timeout: 5000 }, async t => {
+  const visits = [];
+  let started, closed;
+  const receiving = new Promise(resolve => { started = resolve; });
+  const disconnected = new Promise(resolve => { closed = resolve; });
+  const server = createServer((req, res) => {
+    visits.push(req.url);
+    if (req.url === "/redirect") {
+      res.writeHead(307, { Location: "/unexpected", "Content-Type": "application/json" }).end("{}");
+    } else if (req.url === "/partial") {
+      res.once("close", closed);
+      res.writeHead(200, { "Content-Type": "application/json" }).write("{");
+      started();
+    } else {
+      res.end("{}");
+    }
+  });
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const controller = new AbortController();
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const client = host(base, "fixture-key", undefined, controller.signal);
+  await assert.rejects(client.call("/redirect"), error => error instanceof HttpStatus && error.status === 307);
+  const result = assert.rejects(client.call("/partial"));
+  await receiving;
+  controller.abort();
+  await result;
+  await disconnected;
+  assert.deepEqual(visits, ["/redirect", "/partial"]);
 });
 
 test("all-directory archiving accepts private plugin data under the home directory and rejects Git storage", async t => {

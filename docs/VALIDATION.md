@@ -13,8 +13,8 @@
 
 - `cargo fmt --all -- --check` 与默认、`--no-default-features --features sqlite` 的全目标严格 Clippy 通过。`cargo test --locked --offline --lib --test local --test skill-workflow --no-fail-fast -j 2` 通过 420 项，覆盖退役路由、固定 Skill 来源、版本审批和撤回、权限、备份和恢复。
 - `tools/anyseek_smoke.py` 和 `tools/private_archive_smoke.py` 在真实嵌入式和独立 HTTP AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` 通过。独立 HTTP 还通过 `tools/mcp_smoke.py` 和 `tools/ui_smoke.py`。原生排名期间撤回来源时，正在执行的 Context 请求返回 503，重查只保留仍有效的私有证据。HTTP PDF 测试使用入库后的原文、页号和字节定位核对 Context 引用。
-- 两个插件正式清单里的 Hook 命令均通过合成输入。两种 AnySeek 模式都验证了使用固定模型响应的 MCP 上报、归档、一次提取、重开后由另一会话召回，以及提取失败时仍可读取原问答。Node Hook 三项、Python 工具六项、离线评测 44 项和 pilot 52 项通过。未验真实模型质量或部署负载。
-- Windows 诊断以常规构建和完整本地测试复现首条 Codex prompt 的身份请求超时。`whoami` 已完成，第二条会话身份请求未返回。插件改用一次认证的 `/v1/session` 读取完整范围，保留 2 秒预算和作用域检查。Windows 修复结果以候选 PR 的常规 CI 为准。[脱敏诊断](https://github.com/TheLudlows/Origence/actions/runs/47245766226/job/144748527038)
+- 两个插件正式清单里的 Hook 命令均通过合成输入。两种 AnySeek 模式都验证了使用固定模型响应的 MCP 上报、归档、一次提取、重开后由另一会话召回，以及提取失败时仍可读取原问答。Node Hook 四项、Python 工具六项、离线评测 44 项和 pilot 52 项通过。未验真实模型质量或部署负载。
+- Windows 完整生命周期套件复现首条 Codex prompt 的身份请求超时。改用一次认证的 `/v1/session` 后，服务端完成处理用时 10 毫秒，客户端 `fetch` 在 2,113 毫秒后仍未读到响应头。Hook 使用 Node 原生 HTTP/TLS 请求，保留 2 秒预算、作用域检查、有限响应和禁用重定向。候选结果见 PR 常规 CI。[旧链路诊断](https://github.com/TheLudlows/Origence/actions/runs/47245766226/job/144748527038) · [响应阶段诊断](https://github.com/TheLudlows/Origence/actions/runs/47249512564/job/144761325985)
 
 ## 2026-12-03 · Run 退役前只读盘点（#216）
 

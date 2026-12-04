@@ -515,7 +515,7 @@ def smoke(binary, claude, codex, root, browser):
             require(registry_values()["OC_API_KEY"] == adopted_key,
                     "Agent uninstall must preserve a preconfigured user Key")
         require(not state.exists(), "Both uninstalls left an active journal")
-        print("PASS split deployment and Agent setup, native Claude/Codex MCP, Hook Run, private turn archive, existing data preservation, and isolated rollback")
+        print("PASS split deployment and Agent setup, native Claude/Codex MCP, Hook private turn archive, existing data preservation, and isolated rollback")
     finally:
         try:
             if state.exists():
@@ -531,7 +531,7 @@ if __name__ == "__main__":
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--claude", type=Path, required=True)
     parser.add_argument("--codex", type=Path, required=True)
-    parser.add_argument("--browser", action="store_true", help="Also use Playwright Chromium to inspect the Hook Run.")
+    parser.add_argument("--browser", action="store_true", help="Also use Playwright Chromium to inspect the archived turn.")
     parser.add_argument("--allow-windows-user-env", action="store_true",
                         help="Permit registry writes and restoration in a disposable Windows runner account.")
     args = parser.parse_args()
