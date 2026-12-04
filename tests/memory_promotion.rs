@@ -12,6 +12,7 @@ use std::sync::{
 use std::time::Duration;
 use tokio::{net::TcpListener, sync::Notify};
 use uuid::Uuid;
+mod publication;
 
 const SELECTED_MEMORY: &str = "The release requires two approvals.";
 const PRIVATE_ANSWER: &str =

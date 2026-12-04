@@ -157,7 +157,7 @@ chunk IDs 筛选，返回前再复核权威状态。向量候选核对额外包�
 
 `POST /v1/search`、`/v1/resolve` 和对应的 MCP 工具接受可选的 `knowledge_base_id`，仅召回指定库的知识。该参数与 `memory_identity` 互斥。限定库时，正文、向量和摘要候选按库筛选，工作空间级图扩展关闭。`POST /v1/context` 和 MCP `context_bundle` 仅在请求包含知识路由时接受该参数，其余路由保留各自的授权范围。库限定在排序前生效，返回前再次核验，未知或跨空间库 ID 返回 404。省略库限定时正常检索整个工作空间。
 
-### 记忆晋升草稿
+### 记忆晋升
 
 成员可以明确选定自己有权披露的已发布记忆版本，生成私有知识草稿。目标必须是当前工作空间内已命名的知识库。服务器核对记忆版本、SHA-256 摘要、来源有效性和成员归属。配置的成文模型只接收选定的记忆正文。
 
@@ -168,8 +168,14 @@ chunk IDs 筛选，返回前再复核权威状态。向量候选核对额外包�
 | `GET /v1/memory-promotions/{draft}` | 成文后原逻辑 Key 读取草稿标题、Markdown、修订、目标库及带来源事件 ID 的固定版本。作业未完成或来源失效时返回 404 |
 | `PUT /v1/memory-promotions/{draft}` | 使用 `Idempotency-Key` 提交 `{expected_revision,title,markdown}`，返回新修订。首个修订为 1，过期的预期修订返回 409 |
 | `GET /admin/deployment/workspaces/{workspace}/memory-promotions/{draft}` | 部署管理员在指定工作空间按 ID 查看生成的草稿 |
+| `POST /v1/memory-promotions/{draft}/review` | 草稿所有者发送 `{expected_revision,action}` 和 `Idempotency-Key`。`submit` 提交审阅，`cancel` 取消未入队的审阅，`publish` 将获批修订提交到现有知识入库队列。重复发布同一修订返回原作业和文档 ID |
+| `POST /admin/deployment/workspaces/{workspace}/memory-promotions/{draft}/review` | 部署管理员发送 `{expected_revision,approve}` 批准或拒绝已提交的修订 |
 
-成文输入按序列化后的 32 KiB 限制核对，草稿 Markdown 最多 64 KiB。模型调用在事务外执行，保存结果前复核当前权限、成文作业和来源。作业失败、取消和重试保留原始会话。草稿正文是未经审核的数据，只能从草稿接口回读。知识目录、Search、Resolve 和 Context Bundle 只返回各自合同允许的发布结果。
+成文输入按序列化后的 32 KiB 限制核对，草稿 Markdown 最多 64 KiB。模型调用在事务外执行，保存结果前复核当前权限、成文作业和来源。作业失败、取消和重试保留原始会话。
+
+草稿详情的 `review` 字段展示当前修订的审阅状态。入队前可编辑，编辑后需要重新审阅。入队后的状态从原作业读取，仍可用 `/v1/jobs/{job_id}/cancel` 取消未发布的作业，显式取消后的发布作业不能重试。提交可见版本前复核获批修订、目标库和全部精确来源。只有成功发布的文档进入知识目录和检索。
+
+获批文档是独立的知识快照。源记忆更正或撤回后，已发布文档仍按其所属库的权限读取和召回。原始知识版本的条目详情中，`promotion_sources` 仅列出调用者当前有权读取的有效来源版本，链接继续走普通来源访问检查。撤回文档使用现有知识条目删除入口。
 
 ### 全局知识
 

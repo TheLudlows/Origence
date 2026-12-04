@@ -3,6 +3,16 @@
 本页收录 2026-12-01 起的验证。各节所列提交为对应的验证基线。
 较早的结果见[历史验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md)。当前能力与后续工作见 [STATUS](STATUS.md)。
 
+## 2026-12-04 · 记忆晋升审核与发布（#218 C2）
+
+基于 [#233](https://github.com/TheLudlows/Origence/pull/233) 的 `21bd915d60d69b67d809a25f62a5dadec9db1000`。Linux、Rust 1.98.0、新数据库、真实回环 HTTP 和本机模型替身。
+
+- `cargo test --locked --offline --lib --test local -j 2 -- --test-threads=4` 通过 211 项单元测试和 200 项集成测试。通过 HTTP 与 Rust 服务入口并发提交确认复用同一发布作业，覆盖拒绝、取消、旧审核修订、未经授权审核、目标库归属、普通入库拒绝接管未发布的晋升条目，以及发布、源更正与撤回、独立文档撤回和私有来源隔离。
+- `python3 tools/anyseek_smoke.py --anyseek-binary <anyseek_server> --cargo-tests` 对独立 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` 通过 17 项测试。C2 用例覆盖相同流程，并暂停在 AnySeek 确认索引写入之后、SQLite 可见版本提交之前。此时与撤回来源后，另一个成员都无法读取或召回暂存文档。
+- `cargo fmt --all -- --check`、默认全目标、仅 `host` 的 `anyseek` 目标及仅 SQLite 全目标严格 Clippy 通过。
+
+C2 为叠加在 C1 上的草稿，常规 CI 仅对目标为 main 的 PR 触发。Windows C2、控制台、真实客户端及真实模型专项待验。
+
 ## 2026-12-04 · 记忆晋升草稿（#218 C1）
 
 基线 `57cc76d78096c3de2ef3865dce97bffd44723bb1`。Linux、Rust 1.98.0、合成新库、真实回环 HTTP 和本机模型替身。嵌入式与独立 AnySeek 共用同一套 C1 HTTP 断言。

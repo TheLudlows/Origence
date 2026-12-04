@@ -1,5 +1,7 @@
 use super::*;
 use crate::memory_promotion::{DraftContent, MemoryVersion, PromotionSource};
+#[cfg(feature = "host")]
+mod publication;
 
 pub(crate) struct PromotionSelection {
     pub knowledge_base_id: Uuid,
@@ -19,6 +21,12 @@ impl SqliteTx {
         memory: &MemoryVersion,
     ) -> StorageResult<Uuid> {
         self.require_content_owner("asset", memory.asset_id).await?;
+        let source = self.promotable_memory_source(memory).await?;
+        self.require_content_owner("event", source).await?;
+        Ok(source)
+    }
+
+    async fn promotable_memory_source(&mut self, memory: &MemoryVersion) -> StorageResult<Uuid> {
         let version = self
             .asset_view_inner(memory.asset_id, Some(memory.version))
             .await?;
@@ -27,10 +35,8 @@ impl SqliteTx {
         {
             return Err(StorageError::NotFound);
         }
-        let source = serde_json::from_value(version["source_event_id"].clone())
-            .map_err(|_| StorageError::Unavailable("invalid promotion source identity".into()))?;
-        self.require_content_owner("event", source).await?;
-        Ok(source)
+        serde_json::from_value(version["source_event_id"].clone())
+            .map_err(|_| StorageError::Unavailable("invalid promotion source identity".into()))
     }
 
     pub(crate) async fn recheck_memory_promotion(
@@ -123,7 +129,8 @@ impl SqliteTx {
     ) -> StorageResult<u32> {
         sqlite_db::query_scalar(
             "UPDATE oc_memory_promotion_drafts SET revision=revision+1,title=?,markdown=?
-             WHERE tenant_id=? AND workspace_id=? AND id=? AND revision=? RETURNING revision",
+             WHERE tenant_id=? AND workspace_id=? AND id=? AND revision=?
+             AND publication_job_id IS NULL RETURNING revision",
         )
         .bind(&content.title)
         .bind(&content.markdown)

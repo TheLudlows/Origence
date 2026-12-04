@@ -234,9 +234,23 @@ struct PublicationTraffic {
     last_withdrawal_status: Option<reqwest::StatusCode>,
     withdrawal_rejection: Option<&'static str>,
     lose_withdrawal_receipt: bool,
+    hold_publication: Option<(
+        std::sync::Arc<tokio::sync::Notify>,
+        std::sync::Arc<tokio::sync::Notify>,
+    )>,
 }
 
 async fn lost_write_proxy() -> (
+    String,
+    std::sync::Arc<std::sync::Mutex<PublicationTraffic>>,
+    tokio::task::JoinHandle<()>,
+) {
+    publication_proxy(true).await
+}
+
+async fn publication_proxy(
+    lose_first_write: bool,
+) -> (
     String,
     std::sync::Arc<std::sync::Mutex<PublicationTraffic>>,
     tokio::task::JoinHandle<()>,
@@ -253,7 +267,7 @@ async fn lost_write_proxy() -> (
         atomic::{AtomicBool, Ordering},
     };
     let backend = std::env::var("OC_ANYSEEK_URL").unwrap();
-    let lost = Arc::new(AtomicBool::new(true));
+    let lost = Arc::new(AtomicBool::new(lose_first_write));
     let traffic = Arc::new(Mutex::new(PublicationTraffic::default()));
     let captured = traffic.clone();
     let proxy = Router::new().fallback(any(move |request: Request| {
@@ -328,6 +342,13 @@ async fn lost_write_proxy() -> (
                 .await
                 .unwrap();
             let status = response.status();
+            if path.ends_with("/group/replace") && status.is_success() {
+                let hold = traffic.lock().unwrap().hold_publication.take();
+                if let Some((staged, resume)) = hold {
+                    staged.notify_one();
+                    resume.notified().await;
+                }
+            }
             let lose_withdrawal = if path.ends_with("/group/withdraw") {
                 let mut traffic = traffic.lock().unwrap();
                 traffic.last_withdrawal_status = Some(status);
