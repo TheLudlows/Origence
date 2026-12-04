@@ -34,6 +34,11 @@ async fn cli(base: &str, key: &str, args: &[&str], success: bool) -> Value {
 #[tokio::test]
 async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
     let dir = tempfile::tempdir().unwrap();
+    #[cfg(feature = "embedded-anyseek")]
+    let service = origence::service::Service::open_embedded(dir.path(), Models::disabled())
+        .await
+        .unwrap();
+    #[cfg(not(feature = "embedded-anyseek"))]
     let service = support::open_service(dir.path(), Models::disabled())
         .await
         .unwrap();
@@ -107,7 +112,7 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
     let discover = "/v1/skills/discover";
     let named = json!({"query":"SYNTHETIC-CHECK","limit":1});
     let candidate = Uuid::new_v4().to_string();
-    let skill = Uuid::new_v4().to_string();
+    let skill = Uuid::from_u128(1).to_string();
     let selection_path = dir.path().join("selection.json");
     let input = selection_path.to_str().unwrap();
     let mut selection = json!({"source":source,"name":"synthetic-check","description":"Verify outputs","steps":"Check outputs independently.","selected_basis":"Redacted synthetic observation","disclosure_confirmed":false,"private_notes":"PRIVATE support"});
@@ -302,6 +307,12 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
         .await
         .unwrap();
     assert_eq!(loaded["manifest"]["version"], 2);
+    assert!(matches!(
+        foreign_client
+            .call(Method::GET, &download, None, None)
+            .await,
+        Err(origence::error::AppError::NotFound)
+    ));
 
     let unrelated = json!({"query":"astronomy observatory"});
     for (client, query) in [(&peer_client, &unrelated), (&foreign_client, &named)] {
@@ -313,6 +324,90 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
             json!([])
         );
     }
+
+    let newer_id = Uuid::from_u128(2).to_string();
+    let order_query = json!({"query":"synthetic-check","limit":2});
+    for version in 1..=64 {
+        let review = Uuid::new_v4().to_string();
+        let packet = writer_client
+            .call(
+                Method::POST,
+                &format!("/v1/skill-candidates/{candidate}/reviews/{review}"),
+                Some(&json!({"revision":2,"basis":"Changed redacted observation","target":{
+                    "tenant_id":tenant,"workspace_id":workspace,"skill_id":newer_id,"version":version
+                }})),
+                None,
+            )
+            .await
+            .unwrap();
+        admin_client
+            .call(
+                Method::POST,
+                &format!("{}/decision", review_path(&review)),
+                Some(&json!({"digest":packet["digest"],"approve":true})),
+                None,
+            )
+            .await
+            .unwrap();
+        writer_client
+            .call(
+                Method::POST,
+                &format!("/v1/skill-reviews/{review}/publish"),
+                Some(&json!({"digest":packet["digest"]})),
+                None,
+            )
+            .await
+            .unwrap();
+        if version < 62 {
+            continue;
+        }
+        // The two versions of the smaller ID occupy the last positions at 64 rows.
+        // At 65 rows its old version is past the scan boundary, at 66 both are past it.
+        let expected = match version {
+            62 => vec![(&skill, 2), (&newer_id, 62)],
+            63 => vec![(&skill, 2), (&newer_id, 63)],
+            _ => vec![(&newer_id, 64)],
+        };
+        for _ in 0..2 {
+            let result = peer_client
+                .call(Method::POST, discover, Some(&order_query), None)
+                .await
+                .unwrap();
+            let hits = result["hits"].as_array().unwrap();
+            assert_eq!(result["scan_exhausted"], version > 62, "{version}");
+            assert_eq!(
+                hits.iter()
+                    .map(|hit| (
+                        hit["skill_id"].as_str().unwrap(),
+                        hit["version"].as_u64().unwrap()
+                    ))
+                    .collect::<Vec<_>>(),
+                expected
+                    .iter()
+                    .map(|(id, v)| (id.as_str(), *v))
+                    .collect::<Vec<_>>(),
+                "{version}"
+            );
+        }
+    }
+    for version in [64, 63] {
+        peer_client
+            .call(
+                Method::DELETE,
+                &format!("/v1/skills/{newer_id}/versions/{version}"),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        peer_client
+            .call(Method::POST, discover, Some(&order_query), None)
+            .await
+            .unwrap()["scan_exhausted"],
+        false
+    );
 
     cli(&base, peer, &["withdraw", &skill, "2"], true).await;
     let remaining = peer_client

@@ -3,6 +3,12 @@
 本页收录 2026-12-01 起的验证。各节所列提交为对应的验证基线。
 较早的结果见[历史验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md)。当前能力与后续工作见 [STATUS](STATUS.md)。
 
+## 2026-12-04 · 已发布 Skill 发现边界（#218 D3）
+
+基于 [#234 初版](https://github.com/TheLudlows/Origence/commit/c4f006fab12ff18296d0b1b87cfa914b19d4572c)，Linux Rust 1.98.0。`cargo test --locked --offline --no-default-features --features host --test skill-workflow -j 2` 两项通过。真实环回 HTTP 用例通过候选、审阅和发布接口建立两个 Skill 的多版本记录。未撤回行数为 64、65、66 时，`scan_exhausted` 分别为 `false`、`true`、`true`。逐档核对稳定顺序、固定版本及扫描外排除。撤回两条记录后恢复为 `false`。同空间成员使用发现返回的地址读取固定版本，其他工作区读取同一地址返回 404。撤回包和撤回来源后仍按各自的状态校验。
+
+`cargo test --locked --offline --test skill-workflow -j 2` 的默认特性在同一 HTTP 用例中打开真实嵌入式 AnySeek。MCP Skill 发现与两端真实客户端验收另行验证。
+
 ## 2026-12-04 · Windows CI 精简
 
 基线 `7b09e9a24a262b6148b1c29d182d35dd7b56c16c`。Windows 作业以合并提交第一父提交核对 PR 基线。差异仅涉及 `docs/` 下的 Markdown 或根目录的 `README.md`、`README.zh-CN.md` 时跳过重型步骤。主干推送、代码或配置改动、基线无法确认和空差异走完整验证。构建脚本由选中的 Cargo 构建或测试命令生成所需的库，移除单独的库预构建。

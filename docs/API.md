@@ -34,8 +34,9 @@ Improve 和支持记录的私有指针仅返回给所属逻辑 Key。成员通�
 [Skill 契约](contracts/skills.zh-CN.md)和[选定经历 CLI](SKILL-CANDIDATE-CLI.zh-CN.md)。
 
 发现需要有工作区读取权限，`query` 为 1–1024 字节的非空文本，`limit` 默认 10，取值 1–20。
-每次最多匹配当前工作区按 Skill ID 和版本降序排列的 64 条未撤回发布记录。还有更多记录时，`scan_exhausted` 为
-`true`，此时空结果只覆盖已检查的范围。每个 Skill 只评估最新未撤回版本，且复用固定版本下载的授权和来源校验。
+每次先取当前工作区按 Skill ID、再按版本降序排列的前 64 条未撤回发布记录。同一 Skill 的多个版本分别占用此扫描额度。
+若存在第 65 条，`scan_exhausted` 为 `true`，即使返回不足 `limit` 条或没有命中，仍有记录位于扫描范围之外。
+每个 Skill 只评估扫描范围内最新未撤回版本，且复用固定版本下载的授权和来源校验。
 名称忽略 ASCII 大小写的精确匹配优先，其次按命中的查询词数、名称和 ID 排序。最多使用前 24 个查询词。
 `hits` 返回 `skill_id`、`version`、`name`、`description`、`exact_name`、`matched_terms` 和固定版本的
 `download_path`。撤回最新版本后，仍有效的旧版本可以被发现。最新未撤回版本的来源失效时，该 Skill 从发现结果移除。
