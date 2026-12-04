@@ -111,10 +111,8 @@ jobs:
         run: python3 tools/anyseek_smoke.py --embedded --binary target/debug/origence
       - name: Embedded private archive contract
         run: python3 tools/private_archive_smoke.py --binary target/debug/origence
-      - name: Cloud host uses the remote AnySeek adapter
+      - name: Check the cloud host dependency tree
         run: |
-          cargo test --locked --no-default-features --features host --test anyseek -j 2
-          test -x target/debug/origence
           cargo tree --locked --no-default-features --features host --edges normal,build --prefix none > /tmp/cloud-dependencies.txt
           if grep -Eq '^anyseek v' /tmp/cloud-dependencies.txt; then
             cat /tmp/cloud-dependencies.txt
@@ -145,6 +143,9 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: ${{ env.ANYSEEK_FIXTURE_TOOLCHAIN }}
         run: cargo build --locked --manifest-path .anyseek-fixture/Cargo.toml --no-default-features --bin anyseek_server -j 2
+      - name: AnySeek host tests and HTTP/MCP restart contract (no models)
+        # The host-only test target builds the remote-host binary used by later smokes.
+        run: python3 tools/anyseek_smoke.py --anyseek-binary .anyseek-fixture/target/debug/anyseek_server --cargo-tests --binary target/debug/origence
       - uses: actions/download-artifact@v4
         with:
           name: node-ui-dist
@@ -155,8 +156,6 @@ jobs:
         run: python3 tools/anyseek_smoke.py --anyseek-binary .anyseek-fixture/target/debug/anyseek_server --run python3 tools/mcp_smoke.py --binary target/debug/origence
       - name: Node UI to Origence API contracts (no models)
         run: python3 tools/anyseek_smoke.py --anyseek-binary .anyseek-fixture/target/debug/anyseek_server --run python3 tools/ui_smoke.py --binary target/debug/origence --ui-entry ui/dist/server.js
-      - name: AnySeek public library, HTTP and MCP contracts (no models)
-        run: python3 tools/anyseek_smoke.py --anyseek-binary .anyseek-fixture/target/debug/anyseek_server --cargo-tests --binary target/debug/origence
       - name: Private archive contract against the pinned AnySeek fixture
         run: python3 tools/private_archive_smoke.py --anyseek-binary .anyseek-fixture/target/debug/anyseek_server --binary target/debug/origence
       # Evaluation evidence is run-specific, never part of the Cargo target cache.

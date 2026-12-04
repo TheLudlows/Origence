@@ -68,23 +68,14 @@ def calls(lookup, probe):
             "Pinned get did not return the historical version")
 
 
-def codex_client(cli, project, env, forbidden, default, switched, selected_env, base):
+def codex_client(cli, project, env, forbidden, default, switched, selected_env):
     execute([cli, "plugin", "marketplace", "add", str(REPO)], project, env, forbidden)
     execute([cli, "plugin", "add", PLUGIN], project, env, forbidden)
     config = Path(env["CODEX_HOME"]) / "config.toml"
     require("mcp_servers" not in config.read_text(encoding="utf-8"), "Unexpected standalone MCP config")
-    bundled = base == "http://127.0.0.1:8080"
-    if not bundled:
-        execute([cli, "mcp", "add", "origence", "--url", base + "/mcp", "--bearer-token-env-var",
-                 "OC_API_KEY"], project, env, forbidden)
-        with config.open("a", encoding="utf-8") as stream:
-            stream.write('\n[mcp_servers.origence.env_http_headers]\nX-Origence-Workspace = "OC_WORKSPACE_ID"\n')
-    codex_tools(cli, project, env, forbidden, default, bundled)
-    codex_tools(cli, project, selected_env,
-                forbidden, switched, bundled)
+    codex_tools(cli, project, env, forbidden, default)
+    codex_tools(cli, project, selected_env, forbidden, switched)
     codex_hook_turn(cli, project, selected_env, forbidden)
-    if not bundled:
-        execute([cli, "mcp", "remove", "origence"], project, env, forbidden)
     execute([cli, "plugin", "remove", PLUGIN], project, env, forbidden)
     execute([cli, "plugin", "marketplace", "remove", "origence-tools"], project, env, forbidden)
 
@@ -118,7 +109,7 @@ def codex_session(cli, project, env, forbidden):
         child.check_stderr()
 
 
-def codex_tools(cli, project, env, forbidden, probe, bundled):
+def codex_tools(cli, project, env, forbidden, probe):
     with codex_session(cli, project, env, forbidden) as (rpc, thread):
         hook_entries = rpc("hooks/list", {"threadId": thread})["data"]
         hooks = [hook for entry in hook_entries for hook in entry["hooks"] if hook.get("pluginId") == PLUGIN]
@@ -129,10 +120,8 @@ def codex_tools(cli, project, env, forbidden, probe, bundled):
         require(all(hook["trustStatus"] == "untrusted" for hook in hooks), "Fresh Codex hooks must still require review")
         status = rpc("mcpServerStatus/list", {"threadId": thread})
         servers = [entry for entry in status["data"] if entry["name"] == "origence"]
-        if bundled:
-            require(len(servers) == 1 and set(servers[0]["tools"]) == set(TOOLS),
-                    "Codex did not restrict the bundled server to the retrieval tools")
-        require(len(servers) == 1, "Codex did not discover the plugin's reader tools")
+        require(len(servers) == 1 and set(servers[0]["tools"]) == set(TOOLS),
+                "Codex did not restrict the bundled server to the retrieval tools")
         server = servers[0]["name"]
         calls(lambda name, arguments: tool_value(rpc("mcpServer/tool/call", {
             "server": server, "tool": name, "threadId": thread, "arguments": arguments,
@@ -319,9 +308,8 @@ def main():
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--codex", default="codex")
     parser.add_argument("--claude", default="claude")
-    parser.add_argument("--bind", default="127.0.0.1:8080", help="loopback address for the test host")
     args = parser.parse_args()
-    require(args.bind.startswith("127.0.0.1:"), "Plugin smoke requires an IPv4 loopback address")
+    default_bind = "127.0.0.1:8080"
     check_packages()
     with fixture_directory("origence plugin ") as root:
         binary_dir = root / "Origence binary"
@@ -333,8 +321,10 @@ def main():
         host_env = isolated_env(str(data))
         home = seed_workspace(host_env, "Plugin default workspace")
         alternate = seed_workspace(host_env, "Plugin selected workspace", home["workspace_id"])
-        with Host(str(binary), host_env, home["token"], [home["token"], alternate["token"]],
-                  serve_args=("--local",), bind=args.bind) as host:
+        forbidden = [home["token"], alternate["token"]]
+        with Host(str(binary), host_env, home["token"], forbidden,
+                  serve_args=("--local",), bind=default_bind) as host:
+            require(host.base == "http://" + default_bind, "Host did not listen on the packaged plugin endpoint")
             first_asset = publish_probe(host, "default workspace")
             default = WorkspaceProbe(host.request("/v1/session"), *first_asset)
             selected = alternate["workspace_id"]
@@ -365,9 +355,6 @@ def main():
                     env[variable] = str(path)
                 if "CLAUDE_CODE_GIT_BASH_PATH" in os.environ:
                     env["CLAUDE_CODE_GIT_BASH_PATH"] = os.environ["CLAUDE_CODE_GIT_BASH_PATH"]
-            if host.base != "http://127.0.0.1:8080":
-                env["OC_SERVER_URL"] = host.base
-            forbidden = [home["token"], alternate["token"]]
             diagnostics(host.base, forbidden)
             for label, cli, run in (("Codex", args.codex, codex_client), ("Claude Code", args.claude, claude_client)):
                 project = root / f"{label} project"
@@ -378,16 +365,23 @@ def main():
                 client_env = dict(env, CODEX_HOME=str(config), CLAUDE_CONFIG_DIR=str(config))
                 print(execute([cli, "--version"], project, client_env, forbidden).strip(), flush=True)
                 selected_env = dict(client_env, OC_API_KEY=alternate["token"], OC_WORKSPACE_ID=selected)
-                if label == "Codex":
-                    run(cli, project, client_env, forbidden, default, switched, selected_env, host.base)
-                else:
-                    run(cli, project, client_env, forbidden, default, switched, selected_env)
+                run(cli, project, client_env, forbidden, default, switched, selected_env)
                 require(not (project / ".mcp.json").exists() and not (project / ".codex/config.toml").exists(),
                         "Client project contains standalone MCP registration")
                 require(not (project / ".claude/settings.local.json").exists() and not (project / ".codex/hooks.json").exists(),
                         "Client project contains standalone Hook registration")
                 print(f"PASS {label}: installation, workspace isolation, pinned lookup, uninstall", flush=True)
             print("PASS startup diagnostics, packaged hooks, and workspace isolation", flush=True)
+
+        with Host(str(binary), host_env, home["token"], forbidden, serve_args=("--local",)) as host:
+            port = int(host.base.rsplit(":", 1)[1])
+            require(0 < port <= 65535 and host.base != "http://" + default_bind,
+                    "Host did not report an assigned loopback port")
+            client = Mcp(host.base, home["token"], forbidden)
+            client.initialize("2025-11-25", "2025-11-25")
+            require(client.tool("context_session", {}) == default.session,
+                    "MCP could not read the workspace session on the assigned port")
+            print("PASS dynamic loopback port and authenticated MCP connection", flush=True)
 
 
 if __name__ == "__main__":

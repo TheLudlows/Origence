@@ -13,6 +13,15 @@
 
 GitHub runner 的耗时待该分支触发工作流后测量。
 
+## 2026-12-04 · 插件和 AnySeek CI 去重
+
+基线 `03d812f`。Windows 只运行一轮完整的 Codex 和 Claude Code 插件验收。随后以 `127.0.0.1:0` 启动 Origence，验证系统分配端口和带鉴权的 MCP 会话读取。安装器验收仍覆盖显式配置的非默认端口。Linux 在固定 AnySeek 服务就绪后，用一次 `cargo test --locked --no-default-features --features host --test anyseek -j 2 -- --include-ignored --nocapture --test-threads=1` 执行普通和真实引擎用例，并将产出的 host 二进制交给后续远程冒烟步骤。
+
+- 工作流 YAML 结构、Python 语法、6 项工具测试和 host 依赖树检查通过。核对了原有作业、安装器入口和远程冒烟的执行顺序。
+- Windows Rust 1.98.0 MSVC 的 `cargo fmt --all -- --check` 和 `cargo clippy --locked --offline --all-targets -j 2 -- -D warnings` 通过。
+- Windows 本地 `tools/plugin_smoke.py --binary <origence> --codex <codex> --claude <claude>` 通过完整插件验收和动态端口 MCP 探针。由于 8080 已被占用，在隔离副本中把固定端口和插件配置一起换成 53680。使用本机 Codex 0.174.0 和 Claude Code 2.1.336。此次本地验证未运行写入 Windows 用户环境的安装器验收。
+- Linux 容器使用 Rust 1.98.0，从固定提交 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` 构建 AnySeek 服务。`tools/anyseek_smoke.py --anyseek-binary <anyseek_server> --cargo-tests --binary <host>` 一次通过 15 项测试，0 项忽略，HTTP/MCP 检索、历史版本、撤回和真实服务重启检查通过。GitHub runner 使用 Rust 1.99.1 构建独立服务。
+
 ## 2026-12-04 · 本机控制台默认管理员登录
 
 基线为 `ead454b`。Windows 上用 Node.js 24.15.0 执行 `npm --prefix ui run check` 和 `npm --prefix ui test`，全部 30 项测试通过。新增的进程测试覆盖直接启动时读取指定实例的 Key、用固定密码登录并保留无账号库的启动方式，以及显式关闭自动配置。既有测试覆盖通配监听、公开 origin 和远程 API 拒绝固定密码。

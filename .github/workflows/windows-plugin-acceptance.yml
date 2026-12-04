@@ -83,6 +83,4 @@ jobs:
           }
           python tools/plugin_smoke.py --binary $binary --claude $claude --codex $codex
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/plugin_smoke.py --binary $binary --claude $claude --codex $codex --bind '127.0.0.1:0'
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/installer_smoke.py --binary $binary --claude $claude --codex $codex --allow-windows-user-env
