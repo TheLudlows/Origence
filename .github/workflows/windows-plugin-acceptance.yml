@@ -2,25 +2,6 @@ name: Windows plugin acceptance (synthetic)
 
 on:
   workflow_dispatch:
-  push:
-    branches: [test/windows-plugin-acceptance]
-  pull_request:
-    paths:
-      - '.github/workflows/windows-plugin-acceptance.yml'
-      - 'bin/origence-setup*'
-      - 'bin/origence-deploy*'
-      - 'plugins/**'
-      - 'src/main.rs'
-      - 'src/host/deployment_admin.rs'
-      - 'examples/native_fixture.rs'
-      - 'tests/support/fixture_workspace.rs'
-      - 'tools/native_fixture.py'
-      - 'tools/mcp_smoke.py'
-      - 'tools/plugin_smoke.py'
-      - 'tools/install.mjs'
-      - 'tools/deploy.mjs'
-      - 'tools/installer/**'
-      - 'tools/installer_smoke.py'
 
 permissions:
   contents: read

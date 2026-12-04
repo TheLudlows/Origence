@@ -17,6 +17,8 @@ GitHub runner 的耗时待该分支触发工作流后测量。
 
 基线 `03d812f`。Windows 只运行一轮完整的 Codex 和 Claude Code 插件验收。随后以 `127.0.0.1:0` 启动 Origence，验证系统分配端口和带鉴权的 MCP 会话读取。安装器验收仍覆盖显式配置的非默认端口。Linux 在固定 AnySeek 服务就绪后，用一次 `cargo test --locked --no-default-features --features host --test anyseek -j 2 -- --include-ignored --nocapture --test-threads=1` 执行普通和真实引擎用例，并将产出的 host 二进制交给后续远程冒烟步骤。
 
+原生 Windows 插件验收现在由有权限的操作员从 Actions 手动运行。以 `dce5f64` 为基线解析 YAML，确认事件只剩 `workflow_dispatch`，作业和步骤配置一致。本次触发配置核验未派发 Windows 验收。
+
 - 工作流 YAML 结构、Python 语法、6 项工具测试和 host 依赖树检查通过。核对了原有作业、安装器入口和远程冒烟的执行顺序。
 - Windows Rust 1.98.0 MSVC 的 `cargo fmt --all -- --check` 和 `cargo clippy --locked --offline --all-targets -j 2 -- -D warnings` 通过。
 - Windows 本地 `tools/plugin_smoke.py --binary <origence> --codex <codex> --claude <claude>` 通过完整插件验收和动态端口 MCP 探针。由于 8080 已被占用，在隔离副本中把固定端口和插件配置一起换成 53680。使用本机 Codex 0.174.0 和 Claude Code 2.1.336。此次本地验证未运行写入 Windows 用户环境的安装器验收。
