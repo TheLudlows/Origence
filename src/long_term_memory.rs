@@ -244,10 +244,7 @@ impl Service {
                     session_id,
                     improve,
                 }),
-            ) => {
-                self.admit_improve(auth, key, RETAIN_SOURCE_KIND, session_id, improve)
-                    .await
-            }
+            ) => self.admit_improve(auth, key, session_id, improve).await,
             (None, Some(ExperienceSource::Direct(input))) => {
                 self.retain_experience(auth, key, input).await
             }

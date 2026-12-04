@@ -50,9 +50,10 @@ call(feedback_path, {'feedback_id': feedback_id, 'target': {'type': 'turn'},
 print('Archived turn and feedback readback:', call(feedback_path))
 if os.environ.get('OC_EXAMPLE_IMPROVE') == '1':
     improve_id = str(uuid.uuid5(turn, 'improve'))
-    print('Improve acceptance:', call(f'/v1/sessions/{session}/improve',
-        {'improve_id': improve_id, 'conditions': ['synthetic example only'],
-         'max_feedback': 1}, f'example-improve-{turn}'))
+    print('Retain acceptance:', call('/v1/memories/retain',
+        {'experience': {'session_id': session, 'improve': {
+            'improve_id': improve_id, 'conditions': ['synthetic example only'],
+            'max_feedback': 1}}}, f'example-improve-{turn}'))
     print('Improve status:', call(f'/v1/improvements/{improve_id}'))
 PY
 ```
@@ -61,7 +62,7 @@ The same `/v1/session` lookup resolves the session of a turn archived through MC
 use its actual `turn_id` to post feedback without re-archiving different content.
 Use the server-assigned `evidence_ref_id` with `target.type="evidence"` to rate an
 archived evidence reference. Retain IDs and full payloads on retry. Changed payloads
-conflict. An accepted Improve response is not completion; read its status and
-existing job endpoint. No automatic retry, local conversation capture or background
+conflict. After Retain accepts the request, read the Improve status and job endpoint
+to track publication. No automatic retry, local conversation capture or background
 Improve invocation is added. Source withdrawal and current ownership apply to all
 reads and replays.

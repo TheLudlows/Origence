@@ -80,7 +80,7 @@ impl ContextMcp {
     }
 
     #[tool(
-        description = "Submit a source for workspace long-term memory. Requires writer access. Supply exactly one of content (fact source text) or experience (statement, why, conditions and an asset_version or human_confirmation basis, or an owned session_id and explicit improve request). A direct experience publishes the supplied conclusion under the writer's authority. Reuse the same idempotency_key and identical inputs on retry."
+        description = "Submit an explicitly chosen source for workspace long-term memory. Requires writer access and exactly one of content (fact source text) or experience. For direct experience, supply statement, why, conditions and a pinned asset_version or human_confirmation basis. To request Learning from feedback, supply experience.session_id for your private archive and experience.improve with improve_id and explicit conditions. The worker verifies supporting evidence before publication. Reuse the same idempotency_key and identical inputs on retry."
     )]
     async fn context_memory_retain(
         &self,
