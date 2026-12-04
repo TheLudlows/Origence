@@ -24,6 +24,10 @@ GitHub runner 的耗时待该分支触发工作流后测量。
 
 同一 PR 移除独立的 `fast-check` 作业。无默认特性和仅 SQLite 的全套测试、旧存储依赖禁用检查、Rust 格式检查及 Python 工具与评测单元测试随该作业退出自动运行。Windows 作业仍编译仅 SQLite 的库，Linux 和 Windows 原生作业仍执行严格 Clippy 和默认特性测试。[删除前的 GitHub Actions 作业](https://github.com/TheLudlows/Origence/actions/runs/47362146425/job/145142251955) 通过，耗时约 3 分 20 秒，包含并行于其他作业的运行时间。
 
+## 2026-12-04 · Windows local 测试范围
+
+基线 `997e137`。Windows CI 通过 `tools/build.ps1 -Action Validate -Jobs 2 -SkipFormatCheck -LocalTestFilter` 筛选 `local` 的 11 项原生回归，覆盖 SQLite 锁与释放、失败恢复与幂等、备份重开、宿主启动与关闭，以及不兼容数据库拒绝。Linux 继续执行完整 `local` 目标。Windows 仍编译完整测试目标，筛选只影响执行。本次变更按要求未在本机运行构建或测试。[GitHub Actions 检查](https://github.com/TheLudlows/Origence/pull/230/checks)
+
 ## 2026-12-04 · 本机控制台默认管理员登录
 
 基线为 `ead454b`。Windows 上用 Node.js 24.15.0 执行 `npm --prefix ui run check` 和 `npm --prefix ui test`，全部 30 项测试通过。新增的进程测试覆盖直接启动时读取指定实例的 Key、用固定密码登录并保留无账号库的启动方式，以及显式关闭自动配置。既有测试覆盖通配监听、公开 origin 和远程 API 拒绝固定密码。

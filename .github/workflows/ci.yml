@@ -165,10 +165,20 @@ jobs:
         if: steps.scope.outputs.docs_only != 'true'
         with:
           node-version: 24
-      - name: Build tools, lint, and all local lifecycle tests
+      - name: Lint and run Windows lifecycle tests
         if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
-        run: ./tools/build.ps1 -Action Validate -Jobs 2 -SkipFormatCheck
+        run: |
+          $localTests = @(
+            'sqlite_lock::reopen_in_process_is_reentrant'
+            'sqlite_lock::lock_is_exclusive_across_processes'
+            'storage_recovery::'
+            'sqlite_identity::same_format_backup_reopens_with_identity_history_sources_and_tombstones'
+            'local_app::serve_bootstraps_one_administrator_before_accepting_requests'
+            'local_app::graceful_host_shutdown_stops_worker_and_closes_store'
+            'workspace_schema_rejection::'
+          )
+          ./tools/build.ps1 -Action Validate -Jobs 2 -SkipFormatCheck -LocalTestFilter $localTests
       - name: Authority contracts without host features
         if: steps.scope.outputs.docs_only != 'true'
         run: cargo check --locked --no-default-features --features sqlite --lib -j 1

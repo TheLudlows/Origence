@@ -2,7 +2,8 @@ param(
     [ValidateSet('Build', 'Test', 'Validate')][string]$Action = 'Validate',
     [int]$Jobs = 1,
     [int]$NativeJobs = 4,
-    [switch]$SkipFormatCheck
+    [switch]$SkipFormatCheck,
+    [string[]]$LocalTestFilter
 )
 $ErrorActionPreference = 'Stop'
 $buildRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -40,6 +41,13 @@ try {
     }
     if ($Action -eq 'Build') {
         & cargo build --locked -j $Jobs
+    } elseif ($LocalTestFilter) {
+        # Libtest filters apply to every selected executable. Run the local target separately.
+        & cargo test --locked -j $Jobs --no-fail-fast --lib --bins --test anyseek --test core `
+            --test identity-layout --test memory-consolidation --test skill-workflow
+        $otherTestsExitCode = $LASTEXITCODE
+        & cargo test --locked -j $Jobs --test local -- @LocalTestFilter
+        if ($otherTestsExitCode -ne 0 -or $LASTEXITCODE -ne 0) { throw 'Cargo tests failed.' }
     } else {
         & cargo test --locked -j $Jobs --no-fail-fast
     }
