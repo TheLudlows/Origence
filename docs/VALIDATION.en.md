@@ -4,6 +4,14 @@
 
 The latest local verification was 2026-12-04. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
 
+## 2026-12-04 · Default administrator sign-in for the local console
+
+Baseline `ead454b`. On Windows with Node.js 24.15.0, `npm --prefix ui run check` and `npm --prefix ui test` passed, including all 30 tests. The new process test covers loading the selected instance key on direct startup, signing in with the fixed password without an account database, and opting out of automatic configuration. Existing tests cover rejection of the fixed password on wildcard listeners, public origins, and remote APIs.
+
+On Windows, the rebuilt UI connected to a real embedded Origence instance and passed administrator sign-in, session reload, and the proxied readiness check. An isolated `origence-deploy` smoke test with synthetic data verified administrator and workspace-Key-only sign-in and uninstalled both test deployments. Rust 1.98.0 MSVC passed `cargo fmt --all -- --check` and `cargo clippy --locked --offline --all-targets -j 4 -- -D warnings`. This verification did not cover Linux or the installer's Agent flows.
+
+After rebasing onto `599e46d`, Rust formatting, strict all-target Clippy, `npm run check`, and all 30 UI tests passed again on Windows. The UI checks ran against a temporary copy.
+
 ## 2026-12-04 · Workspace member Keys and deployment administration (#225)
 
 Baseline `ead454bcdffbd29b25eebd0eb1a3881cadc51598`. Two independent members coexist in one workspace. Rotation retains the member archive and idempotency identity. Revoking one member leaves other members active. They share published knowledge and explicitly retained memory, with private archives, feedback, candidates and unpublished attachments separated. The deployment administrator can inspect archives, feedback, extraction candidates, attachments and Skill drafts. Ordinary Keys cannot fetch an approved release from a different workspace by ID. A deterministic model pause verifies that a revocation blocks in-flight delivery and publication.

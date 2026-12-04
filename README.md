@@ -51,9 +51,9 @@ npm run build
 npm start
 ```
 
-Open `http://127.0.0.1:3000` and sign in with a [workspace key](ui/README.en.md#workspace-key-sign-in)
-or an [existing console account](ui/README.en.md#existing-account-sign-in). Set
-`ORIGENCE_API_BASE_URL` when Origence is not at `http://127.0.0.1:8080`.
+Open `http://127.0.0.1:3000` and sign in as `admin` with password `123` for a
+default local deployment. For a custom API data directory or address, see the
+[console setup](ui/README.en.md#deployment-administration).
 
 ## Rust library and storage
 
