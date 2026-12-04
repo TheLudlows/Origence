@@ -27,7 +27,6 @@ const pages = [
   ["overview", "工作区概览"],
   ["memory", "记忆管理"],
   ["knowledge", "知识管理"],
-  ["global-knowledge", "全局知识"],
   ["contexts", "上下文工作台"],
   ["sessions", "会话"],
 ] as const;
@@ -195,7 +194,7 @@ async function render() {
     focusRoute(error);
     return;
   }
-  const title = pages.find(([key]) => key === page)?.[1] ?? "内容详情";
+  const title = page === "global-knowledge" ? "共享发布" : pages.find(([key]) => key === page)?.[1] ?? "内容详情";
   const nav = el("nav");
   nav.setAttribute("aria-label", "主导航");
   for (const [key, label] of pages) {
@@ -266,7 +265,7 @@ async function render() {
     if (page === "overview") await overview(content, ctx, activeWorkspace.workspace_id);
     else if (page === "memory" || page === "knowledge")
       await assetsPage(content, page, ctx);
-    else if (page === "global-knowledge")
+    else if (page === "global-knowledge" && id)
       await globalKnowledgePage(content, ctx, id);
     else if (page === "contexts") contextPage(content, ctx);
     else if (page === "sessions") sessionsPage(content, "/v1", ctx.signal);

@@ -1,18 +1,12 @@
 //! Submission and moderation of independent, immutable knowledge releases.
 use super::*;
-use crate::{
-    storage::{
-        ChunkPayload, FullTextEntry, FullTextQuery, SourceVersion,
-        anyseek::{MAX_GROUP, operation_epoch},
-        sqlite::global_knowledge::{GlobalChunkRef, GlobalRelease, release_value},
-    },
-    types::SearchHit,
+use crate::storage::{
+    ChunkPayload, FullTextEntry, SourceVersion,
+    anyseek::operation_epoch,
+    sqlite::global_knowledge::{GlobalChunkRef, GlobalRelease, release_value},
 };
 use serde::Deserialize;
-use std::{collections::HashMap, sync::Arc};
 
-// Rank bounded groups of approved IDs using one collection’s lexical scores.
-const GLOBAL_QUERY_BATCH: usize = 4 * MAX_GROUP;
 const GLOBAL_GENERATION: i64 = 1;
 
 pub(crate) const GLOBAL_SCOPE: Scope = Scope {
@@ -184,108 +178,6 @@ impl Service {
             return Err(unavailable_release());
         }
         Ok(content)
-    }
-
-    pub(crate) async fn find_global_keywords(
-        &self,
-        headers: Vec<GlobalRelease>,
-        terms: &str,
-        limit: usize,
-    ) -> Result<Vec<(Arc<GlobalRelease>, SearchHit)>> {
-        if terms.trim().is_empty() || limit == 0 {
-            return Ok(Vec::new());
-        }
-        let headers = headers.into_iter().map(Arc::new).collect::<Vec<_>>();
-        let mut approved = HashMap::new();
-        for (index, header) in headers.iter().enumerate() {
-            for chunk in header.chunks()? {
-                if approved.insert(chunk.id, (index, chunk)).is_some() {
-                    return Err(unavailable_release());
-                }
-            }
-        }
-        if approved.is_empty() {
-            return Ok(Vec::new());
-        }
-        let sources = approved
-            .iter()
-            .map(|(id, (index, _))| {
-                (
-                    *id,
-                    SourceVersion {
-                        source_id: headers[*index].id,
-                        version: headers[*index].version,
-                    },
-                )
-            })
-            .collect::<HashMap<_, _>>();
-        let limit = limit.min(100);
-        let mut ids = sources.keys().copied().collect::<Vec<_>>();
-        ids.sort_unstable();
-        let mut hits = Vec::new();
-        for batch in ids.chunks(GLOBAL_QUERY_BATCH) {
-            hits.extend(
-                self.engine
-                    .vector()
-                    .search_full_text_authorized(
-                        FullTextQuery {
-                            scope: GLOBAL_SCOPE,
-                            artifact_ids: Some(batch.to_vec()),
-                            generation: GLOBAL_GENERATION,
-                            search_terms: terms.to_owned(),
-                            limit,
-                        },
-                        &sources,
-                    )
-                    .await?,
-            );
-            // All batches query the same index. Keep only the merged top-k,
-            // preserving native order among equal scores in each batch.
-            hits.sort_by(|left, right| right.score.total_cmp(&left.score));
-            hits.truncate(limit);
-        }
-        let mut payloads = if let [hit] = hits.as_slice() {
-            let source = *sources.get(&hit.id).ok_or_else(unavailable_release)?;
-            let payload = self
-                .engine
-                .vector()
-                .read_payload(GLOBAL_SCOPE, hit.id, source, GLOBAL_GENERATION)
-                .await?;
-            HashMap::from([(hit.id, payload)])
-        } else {
-            self.engine
-                .vector()
-                .read_payloads(
-                    GLOBAL_SCOPE,
-                    &hits.iter().map(|hit| hit.id).collect::<Vec<_>>(),
-                )
-                .await?
-        };
-        hits.into_iter()
-            .enumerate()
-            .map(|(rank, hit)| {
-                let (index, chunk) = approved.remove(&hit.id).ok_or_else(unavailable_release)?;
-                let header = &headers[index];
-                let payload = payloads.remove(&hit.id).ok_or_else(unavailable_release)?;
-                let payload = checked_chunk(header.id, &chunk, payload)?;
-                Ok((
-                    header.clone(),
-                    SearchHit {
-                        asset_id: header.id,
-                        version: header.version,
-                        chunk_id: hit.id,
-                        kind: "knowledge".to_owned(),
-                        title: header.title.clone(),
-                        content: payload.content,
-                        content_hash: chunk.hash,
-                        locator: payload.locator,
-                        source_event_id: header.id,
-                        score: 1.0 / (61 + rank) as f64,
-                        identity: None,
-                    },
-                ))
-            })
-            .collect()
     }
 
     pub async fn global_review_catalog(

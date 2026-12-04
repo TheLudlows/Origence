@@ -7,6 +7,14 @@
 最新本地检查见首节；后续历史结果只适用于各自注明的提交，不代表本次 CI 状态。
 当前能力和后续工作见 [STATUS](STATUS.md)，本文只登记证据与限制。
 
+## 2026-12-04 · 知识库与普通检索按工作区隔离（#216 P2）
+
+基线为 `535a7a9a47adbc263c00d157fceb34eec1226257`。同租户两个工作区使用各自的 Key。批准共享版本后，Search、Resolve 和 Context Bundle 仍只返回当前工作区的内容。列表与发布 ID 直读继续检查审核状态，已批准副本可通过固定发布 ID 读取。并发下架阻断正在回读的共享副本。损坏的共享正文拒绝直读，本工作区检索仍可用。
+
+`cargo test --locked --offline --lib --test local -- --test-threads=4` 通过 211 项单元和 197 项集成。格式、默认及仅 SQLite 全目标严格 Clippy 通过。`npm --prefix ui test` 通过 29 项。Chromium 合成验收检查了工作区知识侧栏、共享链接、管理员审核和下架。嵌入式与独立 HTTP AnySeek 上的 `tools/mcp_smoke.py` 均通过，验证显式共享读取和三种普通检索的隔离。
+
+在 `5597c81` 上扩充同一合成夹具，加入另一租户的空工作区。该工作区的 Key 通过 HTTP 显式读取已批准发布得到 200 和固定 v1，撤回后得到 404。发布仍有效时，Search、Resolve 和 Context Bundle 均无命中；原同租户验收继续验证有内容的工作区只命中本地条目。`cargo test --locked --offline --test local global_knowledge:: -- --test-threads=4` 通过 1 项。
+
 ## 2026-12-04 · 收口记忆写入入口（#216 P1）
 
 基线为 `b507f7a633436afd4d637da049d190ae19d7c44c`。真实嵌入式与独立 HTTP AnySeek 的合成验收中，三个退役写入路由均返回 404。按身份写入、确认语义事实、语义提取从 HTTP 完成。Retain 从 MCP 完成。语义提取保留独立冲突证据，原事实仍为版本 1。Resolve 返回已发布条目的对应来源。

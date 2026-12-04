@@ -40,17 +40,11 @@ function catalog(
   );
 }
 
-export async function globalKnowledgePage(root: HTMLElement, ctx: ViewContext, id?: string) {
-  if (!id) {
-    const list = el("div");
-    root.append(heading("全局知识", "当前部署已批准的知识。"), list);
-    catalog(list, publicPath, ctx.signal, (publication) => ctx.navigate("global-knowledge", publication));
-    return;
-  }
+export async function globalKnowledgePage(root: HTMLElement, ctx: ViewContext, id: string) {
   const item = await api.get<GlobalKnowledge>(`${publicPath}/${encodeURIComponent(id)}`, ctx.signal);
   if (ctx.signal.aborted) return;
   root.replaceChildren(
-    heading(item.title, `全局知识 · v${item.version}`, button("返回全局知识", () => ctx.navigate("global-knowledge"))),
+    heading(item.title, `共享发布 · v${item.version}`, button("返回知识管理", () => ctx.navigate("knowledge"))),
     panel("正文", el("p", "plain-text", item.content ?? "")),
   );
 }
