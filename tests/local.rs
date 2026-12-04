@@ -15,6 +15,8 @@ mod initialization;
 mod learning_loop;
 mod local_app;
 mod local_ledger;
+#[cfg(feature = "embedded-anyseek")]
+mod memory_promotion;
 mod message_batches;
 mod production_storage;
 mod semantic_capture;

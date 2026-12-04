@@ -13,6 +13,7 @@ use std::{sync::atomic::Ordering, time::Duration};
 use uuid::Uuid;
 mod consolidation;
 mod improve;
+mod memory_promotion;
 mod semantic_capture;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -146,7 +147,11 @@ async fn guard(tx: &mut SqliteTx, claim: &ClaimedJob, payload: &JobPayload) -> R
     }
     if !matches!(
         payload.kind(),
-        JobKind::Extract | JobKind::SemanticExtract | JobKind::Improve | JobKind::ConsolidateMemory
+        JobKind::Extract
+            | JobKind::SemanticExtract
+            | JobKind::Improve
+            | JobKind::ConsolidateMemory
+            | JobKind::MemoryPromotion
     ) {
         let current = tx
             .asset_current_version(claim.asset.ok_or(AppError::NotFound)?)
@@ -343,6 +348,9 @@ async fn process_claim(service: &Service, claim: &mut ClaimedJob) -> Result<()> 
     if matches!(payload, JobPayload::ConsolidateMemory { .. }) {
         return Box::pin(consolidation::process(service, claim, payload, tx)).await;
     }
+    if matches!(payload, JobPayload::MemoryPromotion { .. }) {
+        return Box::pin(memory_promotion::process(service, claim, payload, tx)).await;
+    }
     if let JobPayload::ArchiveExtract {
         session_id,
         archive_turn,
@@ -463,6 +471,7 @@ async fn process_claim(service: &Service, claim: &mut ClaimedJob) -> Result<()> 
             | JobPayload::SemanticExtract { .. }
             | JobPayload::Improve { .. }
             | JobPayload::ConsolidateMemory { .. }
+            | JobPayload::MemoryPromotion { .. }
             | JobPayload::Cleanup { .. } => {
                 return Err(AppError::Invalid("invalid publication operation".into()));
             }
