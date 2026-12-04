@@ -58,7 +58,7 @@ The default build includes the full host and embedded SDK. The cloud image disab
 
 `origence` exposes `serve`. First startup registers a deployment administrator. The administrator creates workspaces in the console or through HTTP. `origence-deploy` manages the local API and console, and `origence-setup` connects an Agent with a workspace key. Interactive setup offers to reuse or replace an existing key and prompts for a new key after an HTTP 401. Each installer rolls back its own changes and preserves data. [Installation guide](INSTALLER.en.md)
 
-A loopback administrator console connected to a local HTTP API uses a fixed password. The installer generates a random password for remote APIs. [Administrator sign-in](INSTALLER.en.md#deploy-the-local-api-and-console)
+A directly started loopback console can read the local HTTP API's administrator key from its data directory for `admin` / `123` sign-in. The installer generates a random password for remote APIs. [Direct startup](../ui/README.en.md#deployment-administration) · [Installation guide](INSTALLER.en.md#deploy-the-local-api-and-console)
 
 ## Streamable HTTP MCP
 

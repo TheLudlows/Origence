@@ -25,11 +25,19 @@ npm start
 
 ### 部署管理员
 
-通过现有 `admin` 账号登录。部署管理员可以创建工作区、签发或撤销成员 Key，并查看部署内各工作区的完整内容，包括问答归档、反馈、私有候选、来源、附件和 Skill 草稿。侧栏选择工作区，打开 **API Key** 管理成员凭据。签发和轮换响应只显示一次明文。
+本机 API 使用默认地址 `http://127.0.0.1:8080` 和仓库根目录的 `.data` 时，先启动 API，再运行 `npm start`。UI 会读取数据目录中的 `deployment-admin.key`，可以用用户名 `admin`、密码 `123` 登录。API 使用其他数据目录时，将 `OC_DATA_DIR` 设为同一个绝对路径或相对仓库根目录的路径。API 使用其他回环地址或端口时，同时设置 `ORIGENCE_API_BASE_URL` 和 `OC_DATA_DIR`。
+
+固定密码只适用于连接本机 HTTP API 的回环控制台。将 `ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY` 设为空字符串可关闭自动配置，并保留工作空间 Key 登录。通过 `origence-deploy install` 启动时，使用安装器提供的登录方式。
+
+部署管理员可以创建工作区、签发或撤销成员 Key，并查看部署内各工作区的完整内容，包括问答归档、反馈、私有候选、来源、附件和 Skill 草稿。侧栏选择工作区，打开 **API Key** 管理成员凭据。签发和轮换响应只显示一次明文。
 
 知识发布的审核、驳回和撤回仍从顶部的「全局知识审核」进入。普通成员可按发布 ID 访问自己工作区保留的固定版本。Search、Resolve 和 Context Bundle 默认使用当前工作区。
 
-账号库默认位于 `.data/console-accounts.db`，可通过 `ORIGENCE_UI_ACCOUNTS_DB` 指定。使用 `node scripts/console-accounts.mjs set-password admin` 从标准输入更新管理员密码。浏览器会话使用 HttpOnly Cookie，部署重启或凭据失效后需重新登录。
+如需自定义管理员密码，在 `ui` 目录运行 `node scripts/console-accounts.mjs set-password admin`，从标准输入提供至少 15 个字符的密码。账号库默认位于仓库根目录的 `.data/console-accounts.db`，可通过 `ORIGENCE_UI_ACCOUNTS_DB` 指定其他位置。
+
+通过 UI 进程的 `ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY` 提供 API 的部署管理员 Key。此配置优先于本机默认账号。设置账号或轮换 Key 后，重启 UI 以加载变更。
+
+浏览器会话使用 HttpOnly Cookie，部署重启或凭据失效后需重新登录。
 
 ## 页面
 

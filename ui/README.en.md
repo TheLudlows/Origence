@@ -23,11 +23,19 @@ Members use their workspace Key in the console and the Agent. The console shows 
 
 ### Deployment administration
 
-Sign in with the existing `admin` account. The administrator can select any workspace, inspect its full content, and issue or revoke member credentials from **API Key**. Administrative views include original turns, feedback, private candidates, sources, attachments and Skill drafts. A plaintext credential is returned once on issuance or rotation.
+With the local API at `http://127.0.0.1:8080` and its data in the repository's `.data` directory, start the API and run `npm start`. The UI reads `deployment-admin.key` from that directory, and you can sign in as `admin` with password `123`. If the API uses a different data directory, set `OC_DATA_DIR` to the same absolute path or to a path relative to the repository root. For a different loopback API address or port, set both `ORIGENCE_API_BASE_URL` and `OC_DATA_DIR`.
+
+The fixed password works only on a loopback console connected to a local HTTP API. Set `ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY` to an empty string to disable automatic configuration and keep workspace Key sign-in available. If you use `origence-deploy install`, use the sign-in method provided by the installer.
+
+The administrator can select any workspace, inspect its full content, and issue or revoke member credentials from **API Key**. Administrative views include original turns, feedback, private candidates, sources, attachments and Skill drafts. A plaintext credential is returned once on issuance or rotation.
 
 The deployment administrator can review or withdraw pinned knowledge publications. Ordinary members can read an approved copy by publication ID within their workspace. Search, Resolve and Context Bundle also use the current workspace.
 
-The account database defaults to `.data/console-accounts.db`. Use `ORIGENCE_UI_ACCOUNTS_DB` to override its path. Set the administrator password with `node scripts/console-accounts.mjs set-password admin`, which reads the password from standard input. The browser uses an HttpOnly session cookie and must sign in again after a restart or credential revocation.
+For a custom administrator password, run `node scripts/console-accounts.mjs set-password admin` from `ui` and supply a password of at least 15 characters on standard input. The database defaults to `.data/console-accounts.db` at the repository root. Use `ORIGENCE_UI_ACCOUNTS_DB` to select a different location.
+
+Supply the API's deployment administrator key in the UI process environment as `ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY`. This configuration takes precedence over the local default. Restart the UI after setting the account or rotating the key.
+
+The browser uses an HttpOnly session cookie and must sign in again after a restart or credential revocation.
 
 ## Pages
 
