@@ -227,16 +227,6 @@ impl SqliteTx {
         Ok(row)
     }
 
-    pub(crate) async fn approved_global_knowledge(&mut self) -> StorageResult<Vec<GlobalRelease>> {
-        let sql = format!(
-            "SELECT {RELEASE_FIELDS} FROM oc_global_knowledge WHERE state='approved' ORDER BY id"
-        );
-        sqlite_db::query_as(&sql)
-            .fetch_all(&mut *self.tx)
-            .await
-            .map_err(sqlite_err)
-    }
-
     pub(crate) async fn moderate_global_snapshot(
         &mut self,
         id: Uuid,

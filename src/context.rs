@@ -123,22 +123,6 @@ impl Service {
             None
         };
         let mut tx = self.read(auth, permission).await?;
-        let mut global = Vec::new();
-        if let Some(knowledge) = bundle
-            .routes
-            .iter()
-            .find(|r| r.route == EvidenceRoute::Knowledge)
-            && !query.terms.is_empty()
-        {
-            let releases = tx.approved_global_knowledge().await?;
-            if !releases.is_empty() {
-                tx.commit().await?;
-                global = self
-                    .find_global_keywords(releases, &query.terms, knowledge.candidate_limit)
-                    .await?;
-                tx = self.read(auth, permission).await?;
-            }
-        }
         tx.verify_native_candidates(&ranked_native).await?;
         let mut items = Vec::new();
         let mut memory_accounting = bundle
@@ -207,34 +191,6 @@ impl Service {
                 accounting.candidates += 1;
             }
             items.push(item);
-        }
-        if let Some(accounting) = bundle
-            .routes
-            .iter_mut()
-            .find(|r| r.route == EvidenceRoute::Knowledge)
-        {
-            let mut shared = Vec::new();
-            for (header, hit) in global {
-                if tx.global_header(header.id).await? == *header {
-                    shared.push(hit);
-                }
-            }
-            if !shared.is_empty() {
-                if query.effective_mode != "keyword" {
-                    bundle
-                        .warnings
-                        .push("Global knowledge uses keyword matching.".into());
-                }
-                let (local, other): (Vec<_>, Vec<_>) = items
-                    .into_iter()
-                    .partition(|item| item.route == EvidenceRoute::Knowledge);
-                let shared = shared.into_iter().map(global_item).collect::<Result<_>>()?;
-                let knowledge =
-                    crate::retrieval::merge_global_hits(local, shared, accounting.candidate_limit);
-                accounting.candidates = knowledge.len();
-                items = other;
-                items.extend(knowledge);
-            }
         }
         for candidate in turns {
             match candidate.deliver(&mut tx).await {
@@ -335,34 +291,6 @@ fn asset_item(
     })
 }
 
-fn global_item(hit: crate::types::SearchHit) -> Result<EvidenceItem> {
-    Ok(EvidenceItem {
-        evidence_id: format!("global:{}", hit.chunk_id),
-        route: EvidenceRoute::Knowledge,
-        retrieval_routes: vec!["global_keyword".into()],
-        title: hit.title,
-        content: hit.content,
-        provenance: EvidenceProvenance::GlobalKnowledge {
-            publication_id: hit.asset_id,
-            version: hit.version,
-            chunk_id: hit.chunk_id,
-            byte_start: crate::service::decode(hit.locator["byte_start"].clone())?,
-            byte_end: crate::service::decode(hit.locator["byte_end"].clone())?,
-        },
-        identity: None,
-        normalization_status: "not_applicable".into(),
-        semantic_status: None,
-        semantic_value: None,
-        conditions: Vec::new(),
-        learning: None,
-        applicability: "not_applicable".into(),
-        score: hit.score,
-        score_kind: "global_keyword_rank".into(),
-        conflict_id: None,
-        archive_roundtrip: "unsupported_global_knowledge_reference".into(),
-        single_valued: false,
-    })
-}
 fn session_item(turn: ContextSessionTurn, mode: &str) -> EvidenceItem {
     EvidenceItem {
         evidence_id: format!("turn:{}:{}", turn.session_id, turn.turn_id),

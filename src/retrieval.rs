@@ -286,7 +286,7 @@ impl Service {
             vector_ms,
             vector_batches,
             vector_dimension,
-            mut warnings,
+            warnings,
             effective,
             terms,
             native_hits,
@@ -379,15 +379,7 @@ impl Service {
             (Vec::new(), Vec::new())
         };
         let hits = fuse(branches, effective == "hybrid");
-        let global = if input.memory_identity.is_none() && !terms.is_empty() {
-            tx.approved_global_knowledge().await?
-        } else {
-            Vec::new()
-        };
         tx.commit().await?;
-        let shared = self
-            .find_global_keywords(global, &terms, input.limit)
-            .await?;
         let branches_ms = branches_started.elapsed().as_secs_f64() * 1000.0;
         let verification_started = std::time::Instant::now();
         let mut verify = self.read(a, Permission::Read).await?;
@@ -432,18 +424,6 @@ impl Service {
             }
         }
         let relations = live_relations;
-        let mut visible_shared = Vec::new();
-        for (header, hit) in shared {
-            if verify.global_header(header.id).await? == *header {
-                visible_shared.push(hit);
-            }
-        }
-        if !visible_shared.is_empty() {
-            if effective != "keyword" {
-                warnings.push("Global knowledge uses keyword matching.");
-            }
-            hits = merge_global_hits(hits, visible_shared, input.limit);
-        }
         verify.commit().await?;
         let verification_ms = verification_started.elapsed().as_secs_f64() * 1000.0;
         let hits: Vec<Value> = hits
@@ -451,7 +431,7 @@ impl Service {
             .map(|hit| {
                 let mut value = json!(hit);
                 value["normalization_status"] = json!(hit.normalization_status());
-                value["scope"] = json!(hit_scope(&hit));
+                value["scope"] = json!("workspace");
                 value
             })
             .collect();
@@ -512,30 +492,6 @@ impl Service {
         Ok(
             json!({"rendered_context":rendered,"sources":all_sources,"budget_tokens":input.budget_tokens,"count":rendered.len(),"tokenizer":"utf8-bytes-upper-bound-v1","context_policy":"identity-provenance-v1","memory_identity":search["memory_identity"],"count_is_estimate":true,"effective_mode":search["effective_mode"],"warnings":search["warnings"],"active_components":search["active_components"],"graph":search["graph"]}),
         )
-    }
-}
-
-/// Interleave local and shared rankings without comparing different score
-/// scales. A local hit wins when there is only one available response slot.
-pub(crate) fn merge_global_hits<T>(local: Vec<T>, global: Vec<T>, limit: usize) -> Vec<T> {
-    let mut local = local.into_iter();
-    let mut global = global.into_iter();
-    (0..limit)
-        .map_while(|rank| {
-            if rank % 2 == 0 {
-                local.next().or_else(|| global.next())
-            } else {
-                global.next().or_else(|| local.next())
-            }
-        })
-        .collect()
-}
-
-fn hit_scope(hit: &SearchHit) -> &'static str {
-    if hit.locator["parser"] == "global-knowledge-snapshot:v1" {
-        "global"
-    } else {
-        "workspace"
     }
 }
 
@@ -759,9 +715,6 @@ pub fn render(hits: &[SearchHit], budget: usize) -> (String, Vec<Value>) {
     for hit in hits {
         let marker = format!("[{}:{}:{}]", hit.asset_id, hit.version, hit.chunk_id);
         let mut identity = json!({"kind":hit.kind,"identity":hit.identity,"normalization_status":hit.normalization_status()});
-        if hit_scope(hit) == "global" {
-            identity["scope"] = json!("global");
-        }
         if hit.locator["parser"] == crate::memory_semantics::PARSER {
             identity["semantic_status"] = hit.locator["semantic_status"].clone();
             identity["suggested_identity"] = hit.locator["suggested_identity"].clone();
@@ -775,7 +728,7 @@ pub fn render(hits: &[SearchHit], budget: usize) -> (String, Vec<Value>) {
             continue;
         }
         rendered.push_str(&block);
-        sources.push(json!({"citation":marker,"asset_id":hit.asset_id,"version":hit.version,"chunk_id":hit.chunk_id,"source_event_id":hit.source_event_id,"locator":hit.locator,"kind":hit.kind,"scope":hit_scope(hit),"identity":hit.identity,"normalization_status":hit.normalization_status()}));
+        sources.push(json!({"citation":marker,"asset_id":hit.asset_id,"version":hit.version,"chunk_id":hit.chunk_id,"source_event_id":hit.source_event_id,"locator":hit.locator,"kind":hit.kind,"scope":"workspace","identity":hit.identity,"normalization_status":hit.normalization_status()}));
     }
     (rendered, sources)
 }

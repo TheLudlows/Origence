@@ -9,14 +9,15 @@ fn id(receipt: &Value, name: &str) -> Uuid {
 }
 
 #[tokio::test]
-async fn global_publication_is_pinned_moderated_and_recalled_across_tenants() {
+async fn direct_global_release_and_workspace_retrieval_have_separate_scope() {
     let dir = tempfile::tempdir().unwrap();
     let service = open_service(dir.path(), Models::disabled()).await.unwrap();
     let store = service.engine.relational();
+    let tenant_id = Uuid::new_v4();
     let owner = store
         .create_key_workspace(
             Scope {
-                tenant_id: Uuid::new_v4(),
+                tenant_id,
                 workspace_id: Uuid::new_v4(),
             },
             "Origin",
@@ -26,10 +27,10 @@ async fn global_publication_is_pinned_moderated_and_recalled_across_tenants() {
     let reader = store
         .create_key_workspace(
             Scope {
-                tenant_id: Uuid::new_v4(),
+                tenant_id,
                 workspace_id: Uuid::new_v4(),
             },
-            "Another tenant",
+            "Another workspace",
         )
         .await
         .unwrap();
@@ -60,6 +61,19 @@ async fn global_publication_is_pinned_moderated_and_recalled_across_tenants() {
         )
         .await
         .unwrap();
+    let local_doc = service
+        .knowledge(
+            &reader,
+            "local-knowledge",
+            serde_json::from_value(json!({
+                "title":"Workspace runbook","content":"Cascade reader workspace runbook."
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let mut local_ids = [id(&memory, "asset_id"), id(&local_doc, "asset_id")];
+    local_ids.sort_unstable();
     while origence::worker::process_next(&service).await.unwrap() {}
 
     assert!(matches!(
@@ -133,7 +147,7 @@ async fn global_publication_is_pinned_moderated_and_recalled_across_tenants() {
             .as_array()
             .unwrap()
             .len(),
-        1
+        2
     );
     service.knowledge(&author, "new-version", serde_json::from_value(json!({
         "asset_id":asset,"expected_version":1,"title":"Cascade revised","content":"Cascade now deploys on Fridays."
@@ -207,11 +221,13 @@ async fn global_publication_is_pinned_moderated_and_recalled_across_tenants() {
         1
     );
     let hits = service.search(&reader, search.clone()).await.unwrap();
-    assert_eq!(hits["hits"][0]["asset_id"], memory["asset_id"]);
-    assert_eq!(hits["hits"][0]["scope"], "workspace");
-    assert_eq!(hits["hits"][1]["asset_id"], json!(publication));
-    assert_eq!(hits["hits"][1]["scope"], "global");
-    assert_eq!(hits["hits"][1]["content"], text);
+    let mut hit_ids = Vec::new();
+    for hit in hits["hits"].as_array().unwrap() {
+        assert_eq!(hit["scope"], "workspace");
+        hit_ids.push(id(hit, "asset_id"));
+    }
+    hit_ids.sort_unstable();
+    assert_eq!(hit_ids, local_ids);
     let resolve = service
         .resolve(
             &reader,
@@ -222,14 +238,40 @@ async fn global_publication_is_pinned_moderated_and_recalled_across_tenants() {
         )
         .await
         .unwrap();
-    assert_eq!(resolve["sources"][1]["scope"], "global");
-    let query: origence::evidence::EvidenceInput =
-        serde_json::from_value(json!({"query":"Cascade"})).unwrap();
+    let mut resolved_ids = Vec::new();
+    for source in resolve["sources"].as_array().unwrap() {
+        assert_eq!(source["scope"], "workspace");
+        resolved_ids.push(id(source, "asset_id"));
+    }
+    resolved_ids.sort_unstable();
+    assert_eq!(resolved_ids, local_ids);
+    let query: origence::evidence::EvidenceInput = serde_json::from_value(json!({
+        "query":"Cascade","routes":[{"route":"knowledge","limit":8,"max_bytes":2048}]
+    }))
+    .unwrap();
     let context = service
         .evidence_bundle(&reader, query.clone())
         .await
         .unwrap();
-    assert!(context.rendered_context.contains(text));
+    assert_eq!(context.workspace_id, reader.workspace_id);
+    let [item] = context.items.as_slice() else {
+        panic!("expected only the reader's knowledge item");
+    };
+    assert!(matches!(item.provenance,
+        origence::evidence::EvidenceProvenance::AssetChunk { asset_id, .. }
+        if asset_id == id(&local_doc, "asset_id")
+    ));
+    assert!(
+        context
+            .rendered_context
+            .contains("Cascade reader workspace runbook.")
+    );
+    let owner_results = service.search(&author, search.clone()).await.unwrap();
+    let [hit] = owner_results["hits"].as_array().unwrap().as_slice() else {
+        panic!("expected only the author's knowledge item");
+    };
+    assert_eq!(id(hit, "asset_id"), asset);
+    assert_eq!(hit["version"], 2);
     // The published copy remains readable when the source workspace changes its content.
     service
         .delete(&author, "remove-private-source", asset, "asset")
@@ -255,10 +297,13 @@ async fn global_publication_is_pinned_moderated_and_recalled_across_tenants() {
         service.global_knowledge(&reader, publication).await,
         Err(AppError::Unavailable(_))
     ));
-    assert!(matches!(
-        service.search(&reader, search.clone()).await,
-        Err(AppError::Unavailable(_))
-    ));
+    assert_eq!(
+        service.search(&reader, search.clone()).await.unwrap()["hits"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
     backend.mutate_payload(chunk, |payload| {
         *payload = native_chunk["document"]["payload"].clone()
     });
@@ -266,8 +311,7 @@ async fn global_publication_is_pinned_moderated_and_recalled_across_tenants() {
     let concurrent = tokio::spawn({
         let service = service.clone();
         let reader = reader.clone();
-        let search = search.clone();
-        async move { service.search(&reader, search).await }
+        async move { service.global_knowledge(&reader, publication).await }
     });
     tokio::time::timeout(std::time::Duration::from_secs(10), gate.entered.notified())
         .await
@@ -277,12 +321,7 @@ async fn global_publication_is_pinned_moderated_and_recalled_across_tenants() {
         .await
         .unwrap();
     gate.resume.notify_one();
-    let returned = concurrent.await.unwrap().unwrap();
-    assert_eq!(returned["hits"].as_array().unwrap().len(), 1);
-    assert_eq!(
-        id(&returned["hits"][0], "asset_id"),
-        id(&memory, "asset_id")
-    );
+    assert!(matches!(concurrent.await.unwrap(), Err(AppError::NotFound)));
     assert!(matches!(
         service.global_knowledge(&reader, publication).await,
         Err(AppError::NotFound)
@@ -292,96 +331,10 @@ async fn global_publication_is_pinned_moderated_and_recalled_across_tenants() {
             .as_array()
             .unwrap()
             .len(),
-        1
+        2
     );
     let context = service.evidence_bundle(&reader, query).await.unwrap();
     assert!(!context.rendered_context.contains(text));
     host.abort();
-    service.engine.shutdown().await.unwrap();
-}
-
-#[tokio::test]
-async fn global_search_merges_top_hits_across_candidate_batches() {
-    let dir = tempfile::tempdir().unwrap();
-    let service = open_service(dir.path(), Models::disabled()).await.unwrap();
-    let store = service.engine.relational();
-    let workspace = |name| async move {
-        let issued = store
-            .create_key_workspace(
-                Scope {
-                    tenant_id: Uuid::new_v4(),
-                    workspace_id: Uuid::new_v4(),
-                },
-                name,
-            )
-            .await
-            .unwrap();
-        issued.token
-    };
-    let writer = service.auth(&workspace("writer").await).await.unwrap();
-    let reader = service.auth(&workspace("reader").await).await.unwrap();
-    let admin = store.rotate_deployment_admin().await.unwrap();
-    let mut matching = Vec::new();
-    // Four 64-chunk versions and one more chunk cross the native query batch
-    // boundary. Both matching chunks compete for the same response limit.
-    for n in 0..5 {
-        let content = match n {
-            0 => {
-                let first = format!("{:<2400}", "reviewboundary filler filler filler");
-                first + &format!("{:<2400}", "filler").repeat(63)
-            }
-            4 => "reviewboundary reviewboundary".into(),
-            _ => format!("{:<2400}", "filler").repeat(64),
-        };
-        let accepted = service
-            .knowledge(
-                &writer,
-                &format!("batch-{n}"),
-                serde_json::from_value(json!({
-                    "title":format!("Bulk {n}"), "format":"text", "content":content
-                }))
-                .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert!(origence::worker::process_next(&service).await.unwrap());
-        let release = service
-            .submit_global_knowledge(&writer, id(&accepted, "asset_id"), 1)
-            .await
-            .unwrap();
-        let publication = id(&release, "publication_id");
-        service
-            .review_global_knowledge(&admin, publication, GlobalKnowledgeDecision::Approve)
-            .await
-            .unwrap();
-        if n == 0 || n == 4 {
-            matching.push(publication);
-        }
-    }
-    let peer = crate::support::fixture(dir.path(), None);
-    peer.clear_queries();
-    let hits = service
-        .search(
-            &reader,
-            serde_json::from_value(json!({
-                "query":"reviewboundary", "mode":"keyword", "limit":2
-            }))
-            .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(hits["hits"].as_array().unwrap().len(), 2);
-    assert_eq!(id(&hits["hits"][0], "asset_id"), matching[1]);
-    assert_eq!(id(&hits["hits"][1], "asset_id"), matching[0]);
-    let keyword_queries = peer
-        .queries()
-        .into_iter()
-        .filter(|query| {
-            query["query"]
-                .as_str()
-                .is_some_and(|terms| !terms.is_empty())
-        })
-        .count();
-    assert_eq!(keyword_queries, 2);
     service.engine.shutdown().await.unwrap();
 }

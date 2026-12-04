@@ -59,7 +59,7 @@ export async function assetsPage(
       hits.replaceChildren(el("p", "muted", "正在检索…"));
       try {
         const result = await api.post<{
-          hits: (Asset & { scope: "workspace" | "global"; locator: Record<string, unknown> })[];
+          hits: (Asset & { locator: Record<string, unknown> })[];
           warnings?: string[];
           effective_mode?: string;
         }>(
@@ -86,34 +86,23 @@ export async function assetsPage(
             ),
           );
         for (const item of matches) {
-          const global = item.scope === "global";
-          const source = !global ? sourcePreviewTarget() : null;
+          const source = sourcePreviewTarget();
           hits.append(
             panel(
               item.kind === "memory" ? memoryTitle(item) : item.title || short(item.asset_id),
-              global ? badge("全局知识") : null,
               code(item.content),
               code(item.locator),
               button(
                 item.normalization_status === "unnormalized"
                   ? "查看命中证据"
                   : `查看命中版本 v${item.version}`,
-                () => global
-                  ? ctx.navigate("global-knowledge", item.asset_id)
-                  : ctx.navigate("asset", item.asset_id, item.version),
+                () => ctx.navigate("asset", item.asset_id, item.version),
                 "link",
               ),
-              source
-                ? button("核验原始引用", () =>
-                    sourcePreview(
-                      source,
-                      item.source_event_id,
-                      item.locator,
-                      ctx,
-                    ),
-                  )
-                : null,
-              source?.root,
+              button("核验原始引用", () =>
+                sourcePreview(source, item.source_event_id, item.locator, ctx),
+              ),
+              source.root,
             ),
           );
         }

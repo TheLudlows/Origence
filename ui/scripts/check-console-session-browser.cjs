@@ -84,15 +84,14 @@ async function run() {
       if (path === "/v1/workspaces") return send({ workspaces: [{ workspace_id: singleWorkspace, name: "Alpha space", role: "workspace", is_default: true }] });
       if (path === `/v1/assets/${alpha}`) return send(knowledge);
       if (path === "/v1/assets") return send({ items: [knowledge], next_after: null });
-      if (path === "/v1/search" && submission?.state === "approved")
-        return send({ hits: [{ ...knowledge, asset_id: publication, scope: "global", locator: { byte_start: 0 } }] });
+      if (path === "/v1/search")
+        return send({ hits: [{ ...knowledge, scope: "workspace", locator: { byte_start: 0 } }] });
       if (path === "/v1/global-knowledge" && req.method === "POST") {
         assert.deepEqual(await readJson(), { asset_id: alpha, version: 1 });
         submission ??= { publication_id: publication, workspace_id: singleWorkspace, title: knowledge.title,
           version: knowledge.version, content: knowledge.content, state: "pending" };
         return send(submission);
       }
-      if (path === "/v1/global-knowledge") return send({ items: submission?.state === "approved" ? [submission] : [], next_after: null });
       if (path === `/v1/global-knowledge/${publication}` && submission?.state === "approved") return send(submission);
       if (path === "/v1/session-threads") return send(threads);
       if (path === `/v1/${threadPath}`)
@@ -189,8 +188,8 @@ async function run() {
     await keyPage.goto(`${keyBase}/#asset/${alpha}?version=1`);
     await keyPage.getByRole("button", { name: "提交到全局知识审核" }).click();
     await keyPage.getByText("全局知识 v1 · 待审核", { exact: true }).waitFor();
-    await keyPage.getByRole("button", { name: "全局知识", exact: true }).click();
-    await keyPage.getByRole("heading", { name: "暂无记录", exact: true }).waitFor();
+    await keyPage.goto(`${keyBase}/#global-knowledge/${publication}`);
+    await keyPage.getByRole("heading", { name: "暂时无法读取", exact: true }).waitFor();
     await keyPage.getByRole("button", { name: "退出", exact: true }).click();
     await keyPage.goto(base);
     await keyPage.getByLabel("账号", { exact: true }).fill("fixture");
@@ -232,11 +231,13 @@ async function run() {
     await keyPage.getByLabel("查询", { exact: true }).fill("运维");
     await keyPage.getByRole("button", { name: "检索预览", exact: true }).click();
     await keyPage.getByRole("button", { name: "查看命中版本 v1", exact: true }).click();
-    await keyPage.waitForURL(`**/#global-knowledge/${publication}`);
+    await keyPage.waitForURL(`**/#asset/${alpha}?version=1`);
+    assert.equal(await keyPage.getByRole("navigation", { name: "主导航" })
+      .getByRole("button", { name: "全局知识", exact: true }).count(), 0);
+    await keyPage.goto(`${keyBase}/#global-knowledge/${publication}`);
     await keyPage.getByText(knowledge.content, { exact: true }).waitFor();
-    await keyPage.getByRole("button", { name: "全局知识", exact: true }).click();
-    await keyPage.getByRole("button", { name: "查看 共享运维手册", exact: true }).click();
-    await keyPage.getByText(knowledge.content, { exact: true }).waitFor();
+    await keyPage.getByRole("button", { name: "返回知识管理", exact: true }).click();
+    await keyPage.waitForURL("**/#knowledge");
     await keyPage.getByRole("button", { name: "退出", exact: true }).click();
     await keyPage.goto(base);
     await keyPage.getByLabel("账号", { exact: true }).fill("fixture");
@@ -247,7 +248,7 @@ async function run() {
     await keyPage.getByRole("button", { name: "查看 共享运维手册", exact: true }).click();
     await keyPage.getByRole("button", { name: "下架", exact: true }).click();
     await keyPage.getByText(/v1 · 已下架/).waitFor();
-    console.log("PASS global knowledge submission, deployment review, browsing, and withdrawal (synthetic HTTP, Chromium)");
+    console.log("PASS workspace knowledge navigation, explicit shared release, deployment review, and withdrawal (synthetic HTTP, Chromium)");
     console.log("PASS deployment administrator sign-in, workspace browsing, archive provenance, and retained source withdrawal (synthetic HTTP, Chromium)");
     console.log("PASS console login, administrator account reload, scoped workspace Key mode, keyboard focus and sign-out (synthetic HTTP, Chromium)");
   } finally {

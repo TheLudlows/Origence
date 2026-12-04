@@ -528,7 +528,7 @@ def exercise(mcp, asset_id, workspace_id):
             "MCP session failed to recover after invalid tool calls")
 
 
-def exercise_global_knowledge(host, mcp, admin):
+def exercise_global_knowledge(host, mcp, other, admin):
     content = "MCPGLOBALPOLICY requires independent review. Café 审批."
     host.forbidden.append(content)
     asset = host.wait_for_publication(host.request("/v1/knowledge", {
@@ -546,6 +546,15 @@ def exercise_global_knowledge(host, mcp, admin):
         release = mcp.tool("context_get", args)
         require(release["content"] == content and release["version"] == 1 and release["scope"] == "global",
                 "MCP get lost the global release's pinned version")
+        shared = other.tool("context_get", args)
+        require(shared["content"] == content, "Workspace Key lost explicit access to a shared release")
+        query = {"query": "MCPGLOBALPOLICY"}
+        require(not other.tool("context_search", query)["hits"],
+                "Default Search included another workspace's knowledge")
+        require(not other.tool("context_resolve", {**query, "budget_tokens": 4000})["sources"],
+                "Default Resolve cited another workspace's knowledge")
+        require(not other.tool("context_bundle", query)["items"],
+                "Default Context Bundle included another workspace's knowledge")
         mcp.error("context_get", {**args, "version": 2}, -32600, "NOT_FOUND: resource not found")
         host.request(review_path, {"decision": "withdraw"})
         mcp.error("context_get", args, -32600, "NOT_FOUND: resource not found")
@@ -674,7 +683,7 @@ def main():
             for peer in (mcp, other_mcp):
                 peer.initialize("2025-11-25", "2025-11-25")
             exercise(mcp, asset_id, workspace_id)
-            exercise_global_knowledge(host, mcp, admin)
+            exercise_global_knowledge(host, mcp, other_mcp, admin)
             writer_session = exercise_private_archive(mcp, other_mcp, turn)
             host.token = admin
             token = host.request(f"/admin/deployment/workspaces/{workspace_id}/keys/rotate", {})["token"]
