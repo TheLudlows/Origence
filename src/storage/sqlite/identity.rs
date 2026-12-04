@@ -66,55 +66,6 @@ impl SqliteTx {
             .map(Option::flatten)
     }
 
-    pub(super) async fn slot_inner(
-        &mut self,
-        fact_key: &str,
-    ) -> StorageResult<(Uuid, Option<i32>)> {
-        let existing = sqlite_db::query(
-            "SELECT id,current_version,deleted,kind,identity_key,identity_json FROM oc_assets \
-             WHERE tenant_id=? AND workspace_id=? AND kind='memory' AND fact_key=?",
-        )
-        .bind(self.scope.tenant_id)
-        .bind(self.scope.workspace_id)
-        .bind(fact_key)
-        .fetch_optional(&mut *self.tx)
-        .await
-        .map_err(sqlite_err)?;
-        if let Some(row) = existing {
-            let id = row.try_get("id").map_err(sqlite_err)?;
-            let version = row.try_get("current_version").map_err(sqlite_err)?;
-            let deleted: bool = row.try_get("deleted").map_err(sqlite_err)?;
-            // This endpoint never renders or reuses structured identities. Keep
-            // its established conflict before tombstone/hash checks.
-            if identity_body(&row)?.is_some() {
-                return Err(StorageError::Conflict(
-                    "structured memory identity requires the identified memory endpoint".into(),
-                ));
-            }
-            if deleted {
-                return Err(StorageError::Conflict(
-                    "fact slot was deleted; use a new fact key".to_string(),
-                ));
-            }
-            return Ok((id, version));
-        }
-        let id = Uuid::new_v4();
-        sqlite_db::query(
-            "INSERT INTO oc_assets(tenant_id, workspace_id, id, kind, title, fact_key, created_at) \
-             VALUES (?, ?, ?, 'memory', ?, ?, ?)",
-        )
-        .bind(self.scope.tenant_id)
-        .bind(self.scope.workspace_id)
-        .bind(id)
-        .bind(fact_key)
-        .bind(fact_key)
-        .bind(now_ms())
-        .execute(&mut *self.tx)
-        .await
-        .map_err(sqlite_err)?;
-        Ok((id, None))
-    }
-
     pub(super) async fn identity_view_inner(
         &mut self,
         identity: &MemoryIdentity,

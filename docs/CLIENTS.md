@@ -82,6 +82,8 @@ codex mcp add origence --url "$env:OC_SERVER_URL/mcp" --bearer-token-env-var OC_
 `context_search` 的 `keyword` 模式搜索管理员已发布的已知资料，再用命中结果的
 `asset_id` 和 `version` 调用 `context_get`。两端均可使用这三个工具完成验证。
 
+给 Agent 准备上下文用 `context_resolve`。混合检索可用一跳图调整候选排序。需要候选列表用 `context_search`，需要固定来源和版本的证据包用 `context_bundle`。
+
 需要为工作区保留明确选定的事实或经验时，调用 `context_memory_retain`。提交会话反馈提炼经验时，提供自己的私有会话 ID、稳定的 `improve_id` 和明确适用条件。重试沿用原 `idempotency_key` 及负载。记录反馈后，提炼须单独发起。[长期记忆契约](contracts/memory-consolidation.md)
 
 | 现象 | 检查方式 |
@@ -96,7 +98,7 @@ codex mcp add origence --url "$env:OC_SERVER_URL/mcp" --bearer-token-env-var OC_
 
 插件只上报配对后的问答，不创建 Run，也不上报工具和子 Agent 事件。
 
-归档完成后，服务端自动生成仅原逻辑 Key 可查看的记忆候选。用 `context_turn_get` 并设置 `include_memory_candidates: true` 查看，然后用 `context_memory_retain` 的 `archive_candidate` 提交你选中的 `job_id` 和 `candidate_id`。发布后，工作区可检索这条选中的正文。[Retain 契约](contracts/memory-consolidation.md#写入)
+归档完成后，服务端自动生成仅原逻辑 Key 可查看的记忆候选。用 `context_turn_get` 并设置 `include_memory_candidates: true` 查看，然后用 `context_memory_retain` 的 `archive_candidate` 提交你选中的 `job_id` 和 `candidate_id`。发布后，工作区可检索这条选中的正文。确认发布不会按身份或生效时间自动归纳事实。[Retain 契约](contracts/memory-consolidation.md#写入)
 
 使用可写 Key 首次接入时，`origence-setup install` 默认归档任意目录的新问答，包括用户主目录，并显示接收问答的工作区名称。
 重新安装时沿用保存的归档范围。可用 `--turn-sync-project <目录>` 限定到一个项目，或用 `--turn-sync-all-projects` 切换到不限目录。

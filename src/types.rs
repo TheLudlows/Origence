@@ -29,15 +29,6 @@ impl AuthContext {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct MemoryInput {
-    pub fact_key: String,
-    pub content: String,
-    #[serde(default)]
-    pub publish_if_authorized: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct IdentifiedMemoryInput {
     pub identity: crate::memory_identity::MemoryIdentity,
     pub content: String,

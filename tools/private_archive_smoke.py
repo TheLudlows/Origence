@@ -304,7 +304,11 @@ def run_contract(binary, root, model, anyseek):
                 found = host.request("/v1/context", dict(context, query=query, mode=mode))
                 assert found["items"][0]["provenance"]["turn_id"] == turn["turn_id"]
                 assert len({item["provenance"]["turn_id"] for item in found["items"]}) == len(found["items"])
-            shared = host.request("/v1/memories", {"fact_key": "isolated.shared", "content": "Workspace shared fixture banana. Café."})
+            shared = host.request("/v1/memories/identified", {
+                "identity": {"subject": {"kind": "service", "stable_id": "session-smoke"},
+                             "predicate": "fixture.shared", "context": {}},
+                "content": "Workspace shared fixture banana. Café.",
+            })
             wait_for(lambda: host.request(f"/v1/jobs/{shared['job_id']}")["state"] == "completed")
             assert host.request("/v1/search", {"query": "banana"})["hits"]
             empty = host.request("/v1/search", {"query": MARKER})

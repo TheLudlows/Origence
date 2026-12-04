@@ -80,8 +80,11 @@ async fn normalization_status_does_not_claim_semantic_truth() {
     let dir = tempfile::tempdir().unwrap();
     let store = SqliteStore::open(dir.path().join("oc.db")).await.unwrap();
     let auth = provision(&store).await;
+    let legacy = store
+        .seed_legacy_memory(auth.scope, "legacy")
+        .await
+        .unwrap();
     let mut tx = store.begin(auth).await.unwrap();
-    let legacy = tx.slot("legacy").await.unwrap().0;
     let identity = serde_json::from_value(json!({"subject":{"kind":"service","stable_id":"billing"},"predicate":"release.approval","context":{}})).unwrap();
     let explicit = tx.identity_slot(&identity).await.unwrap().0;
     let knowledge = tx.insert_knowledge_asset("knowledge").await.unwrap();

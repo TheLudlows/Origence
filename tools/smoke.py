@@ -99,7 +99,11 @@ def main():
                 created = request("/admin/deployment/workspaces/" + str(uuid.uuid4()),
                                   {"name": "smoke"}, method="PUT")
                 token = created["key"]["token"]
-                accepted = request("/v1/memories", {"fact_key": "smoke.policy", "content": "SMOKEPOLICY requires approval"})
+                accepted = request("/v1/memories/identified", {
+                    "identity": {"subject": {"kind": "service", "stable_id": "http-smoke"},
+                                 "predicate": "fixture.policy", "context": {}},
+                    "content": "SMOKEPOLICY requires approval",
+                })
                 def published(accepted):
                     deadline = time.monotonic() + 120
                     while True:

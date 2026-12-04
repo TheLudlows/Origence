@@ -37,7 +37,6 @@ pub fn router_with_mcp(service: Service, config: super::McpHttpConfig) -> Router
         )
         .route("/admin/memory-properties", post(register_memory_property))
         .route("/v1/memory-properties/{predicate}", get(memory_property))
-        .route("/v1/memories", post(memory))
         .route("/v1/memories/identified", post(identified_memory))
         .route("/v1/memories/semantic", post(semantic_memory))
         .route("/v1/memories/lookup", post(lookup_memory))
@@ -55,8 +54,6 @@ pub fn router_with_mcp(service: Service, config: super::McpHttpConfig) -> Router
             get(recall_long_term_memory_by_id),
         )
         .route("/v1/captures/semantic", post(semantic_capture))
-        .route("/v1/captures", post(capture))
-        .route("/v1/captures/identified", post(identified_capture))
         .route("/v1/knowledge", post(knowledge))
         .merge(super::global_knowledge::routes())
         .route(
@@ -164,13 +161,6 @@ async fn memory_property(
         s.memory_property(&auth(&s, &h).await?, &predicate).await?,
     ))
 }
-async fn memory(
-    State(s): State<Service>,
-    h: HeaderMap,
-    Json(i): Json<MemoryInput>,
-) -> Result<Json<Value>> {
-    Ok(Json(s.memory(&auth(&s, &h).await?, key(&h)?, i).await?))
-}
 async fn semantic_memory(
     State(s): State<Service>,
     h: HeaderMap,
@@ -247,23 +237,6 @@ async fn semantic_capture(
         s.semantic_capture(&auth(&s, &h).await?, key(&h)?, i)
             .await?,
     ))
-}
-async fn identified_capture(
-    State(s): State<Service>,
-    h: HeaderMap,
-    Json(i): Json<IdentifiedMemoryInput>,
-) -> Result<Json<Value>> {
-    Ok(Json(
-        s.identified_capture(&auth(&s, &h).await?, key(&h)?, i)
-            .await?,
-    ))
-}
-async fn capture(
-    State(s): State<Service>,
-    h: HeaderMap,
-    Json(i): Json<CaptureInput>,
-) -> Result<Json<Value>> {
-    Ok(Json(s.capture(&auth(&s, &h).await?, key(&h)?, i).await?))
 }
 async fn knowledge(
     State(s): State<Service>,

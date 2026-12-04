@@ -433,7 +433,10 @@ async fn sqlite_file_interoperability_and_derived_version_hash_survive_reopen() 
     let content = "中文、emoji 🌍 与 e\u{301} 保留原始字节。";
     let mut tx = store.begin(p.auth.clone()).await.unwrap();
     let source = tx.create_event("memory", content, None).await.unwrap();
-    let (asset, _) = tx.slot("fact").await.unwrap();
+    let (asset, _) = tx
+        .identity_slot(&crate::fixture_keys::fixture_identity("fact"))
+        .await
+        .unwrap();
     tx.insert_version(asset, 1, content, source, None, None)
         .await
         .unwrap();

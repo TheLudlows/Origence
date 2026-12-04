@@ -37,7 +37,7 @@ fn identity() -> MemoryIdentity {
 async fn reuse_publish_and_isolate_identity() {
     let dir = tempfile::tempdir().unwrap();
     let store = SqliteStore::open(dir.path().join("oc.db")).await.unwrap();
-    let (auth, scope) = provision(&store).await;
+    let (auth, _) = provision(&store).await;
     let i = identity();
     let mut tx = store.begin(auth.clone()).await.unwrap();
     let (asset, version) = tx.identity_slot(&i).await.unwrap();
@@ -56,10 +56,6 @@ async fn reuse_publish_and_isolate_identity() {
     assert_eq!(tx.identity_slot(&i).await.unwrap(), (asset, Some(1)));
     let view = tx.asset_view(asset, None).await.unwrap();
     assert_eq!(view["identity"], serde_json::to_value(&i).unwrap());
-    assert!(matches!(
-        tx.slot(&i.key(scope).unwrap()).await,
-        Err(StorageError::Conflict(_))
-    ));
     let mut different = i.clone();
     different.subject.stable_id = "shipping".into();
     assert_ne!(tx.identity_slot(&different).await.unwrap().0, asset);
@@ -214,16 +210,21 @@ async fn legacy_collision_is_not_reinterpreted() {
     let dir = tempfile::tempdir().unwrap();
     let store = SqliteStore::open(dir.path().join("oc.db")).await.unwrap();
     let (auth, scope) = provision(&store).await;
-    let mut tx = store.begin(auth).await.unwrap();
     let i = identity();
     let key = i.key(scope).unwrap();
-    let legacy = tx.slot(&key).await.unwrap();
+    let legacy = store.seed_legacy_memory(scope, &key).await.unwrap();
+    let mut tx = store.begin(auth).await.unwrap();
     assert!(matches!(
         tx.identity_slot(&i).await,
         Err(StorageError::Conflict(_))
     ));
-    assert_eq!(tx.slot(&key).await.unwrap(), legacy);
     tx.rollback().await.unwrap();
+    let binding: Option<String> = db::query_scalar("SELECT identity_key FROM oc_assets WHERE id=?")
+        .bind(legacy)
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(binding, None);
 }
 
 #[tokio::test]
@@ -234,7 +235,10 @@ async fn vector_candidate_ids_are_filtered_by_exact_identity_before_native_top_k
     let i = identity();
     let mut tx = store.begin(auth.clone()).await.unwrap();
     let (target, _) = tx.identity_slot(&i).await.unwrap();
-    let (decoy, _) = tx.slot("legacy-decoy").await.unwrap();
+    let (decoy, _) = tx
+        .identity_slot(&crate::fixture_keys::fixture_identity("decoy"))
+        .await
+        .unwrap();
     let mut records = Vec::new();
     for asset in [decoy, target] {
         let source = tx.create_event("memory", "approval", None).await.unwrap();
@@ -288,12 +292,15 @@ async fn incomplete_database_is_rejected_without_implicit_repair() {
     let store = SqliteStore::open(&path).await.unwrap();
     let (auth, _) = provision(&store).await;
     let principal_id = auth.principal_id;
+    let asset = store
+        .seed_legacy_memory(auth.scope, "legacy.fact")
+        .await
+        .unwrap();
     let mut tx = store.begin(auth).await.unwrap();
     let source = tx
         .create_event("structured", "source must remain", None)
         .await
         .unwrap();
-    let (asset, _) = tx.slot("legacy.fact").await.unwrap();
     tx.commit().await.unwrap();
     db::query("DROP INDEX oc_memory_identity_slot")
         .execute(store.pool())
@@ -644,8 +651,8 @@ async fn deleted_legacy_collision_does_not_allocate_a_replacement() {
     let (auth, scope) = provision(&store).await;
     let requested = identity();
     let key = requested.key(scope).unwrap();
+    let asset = store.seed_legacy_memory(scope, &key).await.unwrap();
     let mut tx = store.begin(auth.clone()).await.unwrap();
-    let (asset, _) = tx.slot(&key).await.unwrap();
     tx.delete_asset(asset).await.unwrap();
     tx.commit().await.unwrap();
     let mut tx = store.begin(auth).await.unwrap();

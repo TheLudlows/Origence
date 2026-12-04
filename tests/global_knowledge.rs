@@ -50,13 +50,13 @@ async fn global_publication_is_pinned_moderated_and_recalled_across_tenants() {
         .unwrap();
     let asset = id(&source, "asset_id");
     let memory = service
-        .memory(
+        .identified_memory(
             &reader,
             "local-memory",
-            serde_json::from_value(json!({
-                "fact_key":"local","content":"Cascade is also configured in this workspace."
-            }))
-            .unwrap(),
+            crate::support::memory_fixture(
+                "local",
+                "Cascade is also configured in this workspace.",
+            ),
         )
         .await
         .unwrap();

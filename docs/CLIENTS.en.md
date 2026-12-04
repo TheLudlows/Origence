@@ -87,6 +87,8 @@ same key to confirm the workspace UUID. Use `context_search` in `keyword` mode
 to find a known published item. Pass the hit's `asset_id` and `version` to
 `context_get`. Both clients can run these three checks.
 
+Use `context_resolve` to prepare context for an Agent. Hybrid retrieval can rerank hits using one-hop graph relationships. Use `context_search` for a hit list and `context_bundle` for an evidence bundle with pinned sources and versions.
+
 Use `context_memory_retain` to keep an explicitly selected fact or experience in the workspace. To derive Learning from feedback, supply your own private session ID, a stable `improve_id`, and explicit applicability conditions. Reuse the same `idempotency_key` and payload on retry. Submit Retain separately after recording feedback. [Long-term memory contract](contracts/memory-consolidation.md)
 
 | Symptom | Check |
@@ -101,7 +103,7 @@ Use `context_memory_retain` to keep an explicitly selected fact or experience in
 
 The plugin submits paired questions and answers only. It does not create Runs or report tool and subagent events.
 
-The server automatically generates private memory candidates after a turn is archived. Use `context_turn_get` with `include_memory_candidates: true` to review them as the owning logical key. To share your chosen candidate, supply its `job_id` and `candidate_id` as `archive_candidate` to `context_memory_retain`. Workspace search can find the selected content after publication. [Retain contract](contracts/memory-consolidation.md#写入)
+The server automatically generates private memory candidates after a turn is archived. Use `context_turn_get` with `include_memory_candidates: true` to review them as the owning logical key. To share your chosen candidate, supply its `job_id` and `candidate_id` as `archive_candidate` to `context_memory_retain`. Workspace search can find the selected content after publication. Confirmation publishes the selected content without scheduling fact consolidation by identity or effective date. [Retain contract](contracts/memory-consolidation.md#写入)
 
 With a writable key, a fresh `origence-setup install` archives new turns from any directory by default, including your home directory, and shows the destination workspace name.
 Setup reruns reuse the saved scope. Use `--turn-sync-project <directory>` to limit archiving to one project or `--turn-sync-all-projects` to switch to all directories.

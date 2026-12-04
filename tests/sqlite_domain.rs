@@ -45,7 +45,10 @@ async fn memory_lifecycle_publishes_an_asset() {
         let mut tx = store.begin(p.auth.clone()).await.unwrap();
         tx.check_permission(Permission::Write).await.unwrap();
         source = tx.create_event("structured", content, None).await.unwrap();
-        let (a, version) = tx.slot("fact.release").await.unwrap();
+        let (a, version) = tx
+            .identity_slot(&crate::fixture_keys::fixture_identity("fact.release"))
+            .await
+            .unwrap();
         assert!(version.is_none());
         tx.insert_version(a, 1, content, source, None, None)
             .await
@@ -225,7 +228,7 @@ async fn valid_targets_rejects_deleted_or_retracted() {
 
 /// Fact slots are scoped: the same key resolves to different assets per tenant.
 #[tokio::test]
-async fn fact_slots_are_scoped() {
+async fn memory_identity_slots_are_scoped() {
     let dir = tempfile::tempdir().unwrap();
     let store = SqliteStore::open(dir.path().join("oc.db")).await.unwrap();
     let a = provision(&store, "tenant-a").await;
@@ -235,13 +238,21 @@ async fn fact_slots_are_scoped() {
     {
         let mut tx = store.begin(a.auth.clone()).await.unwrap();
         tx.check_permission(Permission::Write).await.unwrap();
-        asset_a = tx.slot("fact.shared").await.unwrap().0;
+        asset_a = tx
+            .identity_slot(&crate::fixture_keys::fixture_identity("fact.shared"))
+            .await
+            .unwrap()
+            .0;
         tx.commit().await.unwrap();
     }
     {
         let mut tx = store.begin(b.auth.clone()).await.unwrap();
         tx.check_permission(Permission::Write).await.unwrap();
-        asset_b = tx.slot("fact.shared").await.unwrap().0;
+        asset_b = tx
+            .identity_slot(&crate::fixture_keys::fixture_identity("fact.shared"))
+            .await
+            .unwrap()
+            .0;
         tx.commit().await.unwrap();
     }
     assert_ne!(asset_a, asset_b);
@@ -261,7 +272,10 @@ async fn cancellation_only_touches_transaction_scope() {
         .create_event("structured", "evidence", None)
         .await
         .unwrap();
-    let (asset, _) = tx.slot("fact").await.unwrap();
+    let (asset, _) = tx
+        .identity_slot(&crate::fixture_keys::fixture_identity("fact"))
+        .await
+        .unwrap();
     let job = Uuid::new_v4();
     tx.enqueue(WorkItem {
         job_id: job,

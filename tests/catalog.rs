@@ -167,14 +167,14 @@ async fn catalog_pages_preserve_visibility_ownership_and_rotation() {
         "identity":{"subject":{"kind":"service","stable_id":"Atlas-1"},"predicate":"release.rule","context":{"env":"staging"}},
         "content":"staging evidence", "expected_version":0
     })).unwrap()).await.unwrap();
-    s.memory(
+    s.semantic_memory(
         &admin,
-        "legacy",
-        MemoryInput {
-            fact_key: "legacy".into(),
-            content: "unknown identity".into(),
-            publish_if_authorized: true,
-        },
+        "unidentified-evidence",
+        serde_json::from_value(json!({
+            "identity":null,"operation":"ambiguous","expected_version":0,"content":"unknown identity",
+            "statements":[{"value":"unknown","quote":"unknown identity","byte_start":0,"byte_end":16}]
+        }))
+        .unwrap(),
     )
     .await
     .unwrap();
@@ -286,14 +286,10 @@ async fn catalog_pages_preserve_visibility_ownership_and_rotation() {
     // Pending rows also count against the fixed work budget. No worker/model IO
     // is needed to prove empty-page continuation beyond the 100-candidate cap.
     for n in 0..101 {
-        s.memory(
+        s.identified_memory(
             &admin,
             &format!("pending-{n}"),
-            MemoryInput {
-                fact_key: format!("pending-{n}"),
-                content: "pending".into(),
-                publish_if_authorized: true,
-            },
+            crate::support::memory_fixture(format!("pending-{n}"), "pending"),
         )
         .await
         .unwrap();

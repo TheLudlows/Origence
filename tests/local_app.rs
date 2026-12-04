@@ -78,20 +78,10 @@ async fn extract(Json(v): Json<Value>) -> Json<Value> {
         v["messages"][0]["content"].as_str().unwrap_or(""),
         v["messages"][1]["content"].as_str().unwrap_or("")
     );
-    let content = if prompt.contains("one explicit identity") {
-        let input: Value =
-            serde_json::from_str(v["messages"][1]["content"].as_str().unwrap()).unwrap();
-        let source = input["source"].as_str().unwrap();
-        if source == "CAPTURECONFLICT" {
-            json!({"memories":[{"quote":"CAPTURE","byte_start":0,"byte_end":7},{"quote":"CONFLICT","byte_start":7,"byte_end":15}]}).to_string()
-        } else {
-            json!({"memories":[{"quote":source,"byte_start":0,"byte_end":source.len()}]})
-                .to_string()
-        }
-    } else if prompt.contains("Summarize") {
+    let content = if prompt.contains("Summarize") {
         "Atlas summary evidence".to_string()
     } else if prompt.contains("GRAPH-CHAIN-FIXTURE") {
-        json!({"memories":[],"entities":[
+        json!({"entities":[
             {"name":"seedalpha","entity_type":"node","description":"seed"},
             {"name":"neighborbeta","entity_type":"node","description":"outgoing"},
             {"name":"secondgamma","entity_type":"node","description":"second hop"},
@@ -103,14 +93,9 @@ async fn extract(Json(v): Json<Value>) -> Json<Value> {
         ]})
         .to_string()
     } else if prompt.contains("EMPTY-EXTRACT") {
-        json!({"memories":[],"entities":[],"relations":[]}).to_string()
+        json!({"entities":[],"relations":[]}).to_string()
     } else {
-        json!({"memories":[
-            {"fact_key":"model.claim","content":"Model proposal requires review","publish_if_authorized":true},
-            {"fact_key":"model.second","content":"Second extracted fact","publish_if_authorized":true},
-            {"fact_key":"model.claim","content":"A different claim under the same key","publish_if_authorized":true},
-            {"fact_key":"model.claim","content":"Model proposal requires review","publish_if_authorized":true}
-        ],"entities":[{"name":"Atlas","entity_type":"service","description":"payments"},{"name":"Team","entity_type":"team","description":"owner"}],"relations":[{"source":"Atlas","predicate":"owned_by","target":"Team"}]}).to_string()
+        json!({"entities":[{"name":"Atlas","entity_type":"service","description":"payments"},{"name":"Team","entity_type":"team","description":"owner"}],"relations":[{"source":"Atlas","predicate":"owned_by","target":"Team"}]}).to_string()
     };
     Json(json!({"choices":[{"message":{"content":content}}]}))
 }
@@ -340,8 +325,18 @@ async fn local_host_http_mcp_models_and_recovery() {
         .timeout(Duration::from_secs(15))
         .build()
         .unwrap();
-    let input = json!({"fact_key":"policy","content":"Release approval required","publish_if_authorized":true});
-    let published = post(&http, &base, token, "/v1/memories", input.clone()).await;
+    let input = json!(crate::support::memory_fixture(
+        "policy",
+        "Release approval required"
+    ));
+    let published = post(
+        &http,
+        &base,
+        token,
+        "/v1/memories/identified",
+        input.clone(),
+    )
+    .await;
     let complete = job(&http, &base, token, id(&published, "job_id"), "completed").await;
     assert_eq!(
         complete["result"]["index_capabilities"],
@@ -386,88 +381,11 @@ async fn local_host_http_mcp_models_and_recovery() {
             .await
             .is_err()
     );
-    // Extraction publishes under the capture creator's own write authority.
-    let capture = post(
-        &http,
-        &base,
-        token,
-        "/v1/captures",
-        json!({"content":"Proposed policy"}),
-    )
-    .await;
-    let extracted = job(&http, &base, token, id(&capture, "job_id"), "completed").await;
-    assert_eq!(extracted["outcome"], "published");
-    assert_eq!(extracted["result"]["readiness"], "ready");
-    assert_eq!(
-        extracted["result"]["index_capabilities"],
-        json!(["keyword", "vector"])
-    );
-    let claim = &extracted["result"]["memories"][0];
-    assert_eq!(claim["fact_key"], "model.claim");
-    assert_eq!(claim["version"], 1);
-    let recall = post(
-        &http,
-        &base,
-        token,
-        "/v1/search",
-        json!({"query":"proposal","mode":"keyword"}),
-    )
-    .await;
-    assert_eq!(recall["hits"][0]["asset_id"], claim["asset_id"]);
-    let second = &extracted["result"]["memories"][1];
-    assert_eq!(second["fact_key"], "model.second");
-    assert_eq!(second["version"], 1);
-    // Distinct facts sharing a key are retained. Exact repeats within the
-    // same extraction collapse to one candidate.
-    assert_eq!(extracted["result"]["memories"].as_array().unwrap().len(), 3);
-    let alternative = &extracted["result"]["memories"][2];
-    assert!(alternative["fact_key"].is_null());
-    assert_ne!(alternative["asset_id"], claim["asset_id"]);
-    let repeated = post(
-        &http,
-        &base,
-        token,
-        "/v1/captures",
-        json!({"content":"More evidence"}),
-    )
-    .await;
-    let repeated = job(&http, &base, token, id(&repeated, "job_id"), "completed").await;
-    let repeated_first = &repeated["result"]["memories"][0];
-    assert!(repeated_first["fact_key"].is_null());
-    assert_ne!(repeated_first["asset_id"], claim["asset_id"]);
-    let standalone = request(
-        &http,
-        &base,
-        token,
-        reqwest::Method::GET,
-        &format!(
-            "/v1/assets/{}?version=1",
-            repeated_first["asset_id"].as_str().unwrap()
-        ),
-        Value::Null,
-    )
-    .await;
-    assert_eq!(standalone["version"], 1);
-    assert_eq!(standalone["normalization_status"], "unnormalized");
-    let original_claim = request(
-        &http,
-        &base,
-        token,
-        reqwest::Method::GET,
-        &format!("/v1/assets/{}", claim["asset_id"].as_str().unwrap()),
-        Value::Null,
-    )
-    .await;
-    assert_eq!(original_claim["version"], 1);
-    assert_eq!(
-        original_claim["normalization_status"],
-        "legacy_unidentified"
-    );
     let identity = json!({"subject":{"kind":"service","stable_id":"billing"},"predicate":"release.approval","context":{"environment":"production"}});
     let first_key = Uuid::new_v4().to_string();
     let first_body = json!({"identity":identity,"content":"生产发布需要审批","expected_version":0});
     let first = http
-        .post(format!("{base}/v1/captures/identified"))
+        .post(format!("{base}/v1/memories/identified"))
         .bearer_auth(token)
         .header("Idempotency-Key", &first_key)
         .json(&first_body)
@@ -477,23 +395,7 @@ async fn local_host_http_mcp_models_and_recovery() {
     assert!(first.status().is_success());
     let first: Value = first.json().await.unwrap();
     let identity_job = job(&http, &base, token, id(&first, "job_id"), "completed").await;
-    assert_eq!(identity_job["result"]["memories"][0]["identity"], identity);
-    let second = post(
-        &http,
-        &base,
-        token,
-        "/v1/captures/identified",
-        json!({"identity":identity,"content":"生产发布需要双人审批","expected_version":1}),
-    )
-    .await;
-    assert_ne!(first["asset_id"], second["asset_id"]);
-    let appended = job(&http, &base, token, id(&second, "job_id"), "completed").await;
-    assert_eq!(
-        appended["result"]["memories"][0]["asset_id"],
-        second["asset_id"]
-    );
-    assert!(appended["result"]["memories"][0]["identity"].is_null());
-    assert_eq!(appended["result"]["memories"][0]["version"], 1);
+    assert_eq!(identity_job["result"]["asset_id"], first["asset_id"]);
     let view = request(
         &http,
         &base,
@@ -506,7 +408,7 @@ async fn local_host_http_mcp_models_and_recovery() {
     assert_eq!(view["version"], 1);
     assert_eq!(view["identity"], identity);
     let replay: Value = http
-        .post(format!("{base}/v1/captures/identified"))
+        .post(format!("{base}/v1/memories/identified"))
         .bearer_auth(token)
         .header("Idempotency-Key", &first_key)
         .json(&first_body)
@@ -517,45 +419,19 @@ async fn local_host_http_mcp_models_and_recovery() {
         .await
         .unwrap();
     assert_eq!(replay, first);
-    for path in ["/v1/memories/identified", "/v1/captures/identified"] {
-        for (expected, status) in [(0, 409), (2, 409), (-1, 422)] {
-            let rejected = http
-                .post(format!("{base}{path}"))
-                .bearer_auth(token)
-                .header("Idempotency-Key", Uuid::new_v4().to_string())
-                .json(&json!({"identity":identity,"content":"stale","expected_version":expected}))
-                .send()
-                .await
-                .unwrap();
-            assert_eq!(rejected.status(), status);
-        }
+    for (expected, status) in [(0, 409), (2, 409), (-1, 422)] {
+        let rejected = http
+            .post(format!("{base}/v1/memories/identified"))
+            .bearer_auth(token)
+            .header("Idempotency-Key", Uuid::new_v4().to_string())
+            .json(&json!({"identity":identity,"content":"stale","expected_version":expected}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rejected.status(), status);
     }
 
-    let ambiguous = post(
-        &http,
-        &base,
-        token,
-        "/v1/captures/identified",
-        json!({"identity":identity,"content":"CAPTURECONFLICT"}),
-    )
-    .await;
-    let failed = job(&http, &base, token, id(&ambiguous, "job_id"), "failed").await;
-    assert_eq!(failed["error_code"], "INVALID_ARGUMENT");
-    let unchanged = request(
-        &http,
-        &base,
-        token,
-        reqwest::Method::GET,
-        &format!("/v1/assets/{}", first["asset_id"].as_str().unwrap()),
-        Value::Null,
-    )
-    .await;
-    assert_eq!(unchanged["version"], 1);
-    assert_eq!(unchanged["normalization_status"], "explicit_identity");
-    let source_path = format!(
-        "/v1/events/{}",
-        ambiguous["source_event_id"].as_str().unwrap()
-    );
+    let source_path = format!("/v1/events/{}", id(&first, "source_event_id"));
     let source = request(
         &http,
         &base,
@@ -565,7 +441,7 @@ async fn local_host_http_mcp_models_and_recovery() {
         Value::Null,
     )
     .await;
-    assert_eq!(source["content"], "CAPTURECONFLICT");
+    assert_eq!(source["content"], "生产发布需要审批");
     assert_eq!(
         http.get(format!("{base}{source_path}"))
             .bearer_auth(other_key.token.as_str())
@@ -586,7 +462,6 @@ async fn local_host_http_mcp_models_and_recovery() {
     let lookup: Value = lookup.json().await.unwrap();
     assert_eq!(lookup["asset_id"], first["asset_id"]);
     assert_eq!(lookup["version"], 1);
-    // Both evidence records contain these terms, so both qualify for keyword AND.
     let shared_query = "生产发布";
     let recalled = post(
         &http,
@@ -604,17 +479,6 @@ async fn local_host_http_mcp_models_and_recovery() {
         .unwrap();
     assert_eq!(hit["identity"], identity);
     assert_eq!(hit["normalization_status"], "explicit_identity");
-    let appended_hit = recalled["hits"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|hit| hit["asset_id"] == second["asset_id"])
-        .unwrap();
-    assert!(appended_hit["identity"].is_null());
-    assert_eq!(appended_hit["normalization_status"], "unnormalized");
-    assert_eq!(appended_hit["locator"]["suggested_identity"], identity);
-    assert_eq!(appended_hit["content"], "生产发布需要双人审批");
-    assert_eq!(appended_hit["source_event_id"], second["source_event_id"]);
     let context = post(
         &http,
         &base,
@@ -647,32 +511,13 @@ async fn local_host_http_mcp_models_and_recovery() {
             .status(),
         404
     );
-    request(
-        &http,
-        &base,
-        token,
-        reqwest::Method::DELETE,
-        &source_path,
-        Value::Null,
-    )
-    .await;
-    assert_eq!(
-        http.get(format!("{base}{source_path}"))
-            .bearer_auth(token)
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        404
-    );
-
     let mut other_identity = identity.clone();
     other_identity["context"]["environment"] = json!("staging");
     let other = post(
         &http,
         &base,
         token,
-        "/v1/captures/identified",
+        "/v1/memories/identified",
         json!({"identity":other_identity,"content":"测试发布免审批"}),
     )
     .await;
@@ -710,20 +555,10 @@ async fn local_host_http_mcp_models_and_recovery() {
     assert_eq!(filtered_context["graph"]["entities"], json!([]));
     assert_eq!(filtered_context["graph"]["relations"], json!([]));
 
-    // Zero extracted memories still completes with an empty published list.
-    let empty = post(
-        &http,
-        &base,
-        token,
-        "/v1/captures",
-        json!({"content":"EMPTY-EXTRACT"}),
-    )
-    .await;
-    let none = job(&http, &base, token, id(&empty, "job_id"), "completed").await;
-    assert_eq!(none["outcome"], "published");
-    assert_eq!(none["result"]["memories"], json!([]));
-    // The removed candidate-review surface no longer resolves.
     for (method, path) in [
+        (reqwest::Method::POST, "/v1/memories"),
+        (reqwest::Method::POST, "/v1/captures"),
+        (reqwest::Method::POST, "/v1/captures/identified"),
         (reqwest::Method::GET, "/v1/candidates"),
         (
             reqwest::Method::GET,
@@ -975,8 +810,11 @@ async fn local_host_http_mcp_models_and_recovery() {
         &http,
         &base,
         token,
-        "/v1/memories",
-        json!({"fact_key":"cancel","content":"Cancelled evidence","publish_if_authorized":true}),
+        "/v1/memories/identified",
+        json!(crate::support::memory_fixture(
+            "cancel",
+            "Cancelled evidence"
+        )),
     )
     .await;
     job(&http, &base, token, id(&pending, "job_id"), "processing").await;
@@ -1019,8 +857,11 @@ async fn local_host_http_mcp_models_and_recovery() {
         &http,
         &base,
         token,
-        "/v1/memories",
-        json!({"fact_key":"doomed","content":"Deleted work evidence","publish_if_authorized":true}),
+        "/v1/memories/identified",
+        json!(crate::support::memory_fixture(
+            "doomed",
+            "Deleted work evidence"
+        )),
     )
     .await;
     job(&http, &base, token, id(&doomed, "job_id"), "processing").await;
@@ -1062,8 +903,8 @@ async fn local_host_http_mcp_models_and_recovery() {
         &http,
         &base,
         token,
-        "/v1/memories",
-        json!({"fact_key":"crash","content":"Restart evidence","publish_if_authorized":true}),
+        "/v1/memories/identified",
+        json!(crate::support::memory_fixture("crash", "Restart evidence")),
     )
     .await;
     job(&http, &base, token, id(&crashed, "job_id"), "processing").await;
@@ -1231,7 +1072,10 @@ async fn identity_filter_survives_top_100_distractors_and_stale_versions() {
         .unwrap();
     let mut full_text = Vec::new();
     for i in 0..130 {
-        let (asset, _) = tx.slot(&format!("decoy-{i}")).await.unwrap();
+        let (asset, _) = tx
+            .identity_slot(&crate::fixture_keys::fixture_identity(format!("decoy-{i}")))
+            .await
+            .unwrap();
         let source = tx.create_event("memory", "approval", None).await.unwrap();
         tx.insert_version(asset, 1, "approval", source, None, None)
             .await
@@ -1466,14 +1310,10 @@ async fn local_transactions_versions_retraction_and_idempotency() {
 
     let writer = a.clone();
     let proposal = s
-        .memory(
+        .identified_memory(
             &writer,
             "writer",
-            MemoryInput {
-                fact_key: "writer".into(),
-                content: "Writer proposal".into(),
-                publish_if_authorized: true,
-            },
+            crate::support::memory_fixture("writer", "Writer proposal"),
         )
         .await
         .unwrap();
@@ -1530,29 +1370,34 @@ async fn local_transactions_versions_retraction_and_idempotency() {
         .await
         .unwrap();
     assert_eq!(zh["hits"][0]["asset_id"], chinese["asset_id"]);
-    let input = MemoryInput {
-        fact_key: "preference".into(),
-        content: "Release approval required".into(),
-        publish_if_authorized: true,
-    };
-    let first = s.memory(&a, "once", input.clone()).await.unwrap();
-    assert_eq!(first, s.memory(&a, "once", input.clone()).await.unwrap());
+    let input = crate::support::memory_fixture("preference", "Release approval required");
+    let first = s
+        .identified_memory(&a, "once", input.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        first,
+        s.identified_memory(&a, "once", input.clone())
+            .await
+            .unwrap()
+    );
     assert_eq!(first["conflict"], false);
     assert!(first["source_event_id"].is_string());
     let mut different = input.clone();
     different.content = "different".into();
-    assert!(s.memory(&a, "once", different).await.is_err());
+    assert!(s.identified_memory(&a, "once", different).await.is_err());
     assert!(origence::worker::process_next(&s).await.unwrap());
     assert_eq!(
         s.get(&a, id(&first, "asset_id"), None).await.unwrap()["version"],
         1
     );
     let update = s
-        .memory(
+        .identified_memory(
             &a,
             "update",
-            MemoryInput {
+            IdentifiedMemoryInput {
                 content: "Release review required".into(),
+                expected_version: Some(1),
                 ..input
             },
         )
@@ -1632,12 +1477,11 @@ async fn racing_expected_versions_supersede_the_loser() {
         .unwrap();
     let key = store.seed_workspace_key(scope).await.unwrap();
     let a = s.auth(&key.token).await.unwrap();
-    let input = MemoryInput {
-        fact_key: "racer".into(),
-        content: "Race base".into(),
-        publish_if_authorized: true,
-    };
-    let base = s.memory(&a, "base", input.clone()).await.unwrap();
+    let input = crate::support::memory_fixture("racer", "Race base");
+    let base = s
+        .identified_memory(&a, "base", input.clone())
+        .await
+        .unwrap();
     assert!(origence::worker::process_next(&s).await.unwrap());
     assert_eq!(
         s.get(&a, id(&base, "asset_id"), None).await.unwrap()["version"],
@@ -1646,23 +1490,25 @@ async fn racing_expected_versions_supersede_the_loser() {
     // Both updates accept against the same current version; the first commit
     // passes the recheck, the loser settles superseded without a new version.
     let left = s
-        .memory(
+        .identified_memory(
             &a,
             "left",
-            MemoryInput {
+            IdentifiedMemoryInput {
                 content: "Race left".into(),
+                expected_version: Some(1),
                 ..input.clone()
             },
         )
         .await
         .unwrap();
     let right = s
-        .memory(
+        .identified_memory(
             &a,
             "right",
-            MemoryInput {
+            IdentifiedMemoryInput {
                 content: "Race right".into(),
-                ..input.clone()
+                expected_version: Some(1),
+                ..input
             },
         )
         .await
@@ -1735,21 +1581,20 @@ async fn malformed_durable_jobs_settle_and_leave_the_worker_available() {
             json!({"schema_version":1,"target_version":"invalid","expected_version":null,"embedding_profile":null}),
         ),
         (
-            "present null identity",
+            "missing archive turn",
             "extract",
-            json!({"schema_version":1,"identity":null,"expected_version":null,"embedding_profile":null}),
+            json!({"schema_version":1,"session_id":Uuid::from_u128(1)}),
         ),
     ];
     for (case, operation, payload) in cases {
         let malformed = s
-            .memory(
+            .identified_memory(
                 &a,
                 &format!("malformed {case}"),
-                MemoryInput {
-                    fact_key: format!("malformed {case}"),
-                    content: "Malformed job source stays available".into(),
-                    publish_if_authorized: true,
-                },
+                crate::support::memory_fixture(
+                    format!("malformed {case}"),
+                    "Malformed job source stays available",
+                ),
             )
             .await
             .unwrap();
@@ -1764,14 +1609,13 @@ async fn malformed_durable_jobs_settle_and_leave_the_worker_available() {
             .await
             .unwrap();
         let valid = s
-            .memory(
+            .identified_memory(
                 &a,
                 &format!("valid after {case}"),
-                MemoryInput {
-                    fact_key: format!("valid after {case}"),
-                    content: "The following valid job publishes".into(),
-                    publish_if_authorized: true,
-                },
+                crate::support::memory_fixture(
+                    format!("valid after {case}"),
+                    "The following valid job publishes",
+                ),
             )
             .await
             .unwrap();
@@ -1845,14 +1689,10 @@ async fn saved_publication_checks_generation_before_decoding() {
         ),
     ] {
         let accepted = s
-            .memory(
+            .identified_memory(
                 &a,
                 case,
-                MemoryInput {
-                    fact_key: case.into(),
-                    content: "Fresh source evidence".into(),
-                    publish_if_authorized: true,
-                },
+                crate::support::memory_fixture(case, "Fresh source evidence"),
             )
             .await
             .unwrap();
@@ -2220,13 +2060,10 @@ async fn host_search_crosses_authority_batch_boundaries_after_reopen() {
     // injecting the large authority fixture; this also pins the analysis binding.
     let auth = service.auth(&admin.token).await.unwrap();
     service
-        .memory(
+        .identified_memory(
             &auth,
             "offline-binding",
-            serde_json::from_value(
-                json!({"fact_key":"offline.binding", "content":"initialize workspace collection"}),
-            )
-            .unwrap(),
+            crate::support::memory_fixture("offline.binding", "initialize workspace collection"),
         )
         .await
         .unwrap();
@@ -2241,7 +2078,12 @@ async fn host_search_crosses_authority_batch_boundaries_after_reopen() {
     // Use the same durable native publication protocol as the worker, without
     // invoking a model or depending on the test executable's CLI behavior.
     for index in 0..130 {
-        let (asset, _) = tx.slot(&format!("offline-batch-{index}")).await.unwrap();
+        let (asset, _) = tx
+            .identity_slot(&crate::fixture_keys::fixture_identity(format!(
+                "offline-batch-{index}"
+            )))
+            .await
+            .unwrap();
         let source = tx.create_event("memory", "approval", None).await.unwrap();
         tx.insert_version(asset, 1, "approval", source, None, None)
             .await

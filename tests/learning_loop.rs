@@ -310,13 +310,10 @@ async fn drain(s: &Service) {
 
 async fn publish(s: &Service, a: &AuthContext) -> Value {
     let receipt = s
-        .memory(
+        .identified_memory(
             a,
             &Uuid::new_v4().to_string(),
-            serde_json::from_value(json!({
-                "fact_key":Uuid::new_v4().to_string(),"content":ANSWER,"publish_if_authorized":true
-            }))
-            .unwrap(),
+            crate::support::memory_fixture(Uuid::new_v4().to_string(), ANSWER),
         )
         .await
         .unwrap();
