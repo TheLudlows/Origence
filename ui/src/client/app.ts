@@ -19,6 +19,7 @@ import {
   type ViewContext,
 } from "./components.js";
 import { contextPage } from "./context.js";
+import { memoryPromotionPage } from "./memory-promotion.js";
 import { overview } from "./overview.js";
 import type { ConsoleSession, ConsoleSessionResponse, ConsoleWorkspace } from "./types.js";
 
@@ -194,7 +195,8 @@ async function render() {
     focusRoute(error);
     return;
   }
-  const title = page === "global-knowledge" ? "共享发布" : pages.find(([key]) => key === page)?.[1] ?? "内容详情";
+  const title = page === "global-knowledge" ? "共享发布" : page === "memory-promotion" ? "晋升草稿"
+    : pages.find(([key]) => key === page)?.[1] ?? "内容详情";
   const nav = el("nav");
   nav.setAttribute("aria-label", "主导航");
   for (const [key, label] of pages) {
@@ -271,6 +273,8 @@ async function render() {
     else if (page === "sessions") sessionsPage(content, "/v1", ctx.signal);
     else if (page === "asset" && id)
       await assetDetail(content, id, version, ctx);
+    else if (page === "memory-promotion" && id)
+      await memoryPromotionPage(content, id, ctx);
     else content.append(heading("页面不存在", "请使用左侧导航选择功能。"));
   } catch (error) {
     if (ctx.signal.aborted) return;

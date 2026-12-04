@@ -506,6 +506,21 @@ impl Service {
         {
             v["promotion_sources"] = json!(sources);
         }
+        if v["kind"] == "memory"
+            && matches!(access, ReadAccess::Workspace(_))
+            && self.models.extraction_enabled()
+        {
+            let memory = crate::memory_promotion::MemoryVersion {
+                asset_id: id,
+                version: decode(v["version"].clone())?,
+                content_sha256: decode(v["content_hash"].clone())?,
+            };
+            match verify.check_promotable_memory(&memory).await {
+                Ok(_) => v["can_promote"] = json!(true),
+                Err(StorageError::NotFound | StorageError::Forbidden) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
         verify.commit().await?;
         v["content"] = json!(content);
         Ok(v)

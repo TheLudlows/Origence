@@ -52,11 +52,14 @@ export async function trackJob(
         receipt.asset_id ??
         job.result?.asset_id ??
         job.result?.memories?.[0]?.asset_id;
+      const promotionPublication = receipt.draft_id && receipt.asset_id;
+      if (receipt.draft_id && job.state === "completed" && job.outcome === "draft_ready")
+        state.append(button("查看晋升草稿", () => ctx.navigate("memory-promotion", receipt.draft_id), "link"));
       if (asset && job.state === "completed")
         state.append(
-          button("查看内容 →", () => ctx.navigate("asset", asset), "link"),
+          button("查看内容 →", () => ctx.navigate("asset", asset, promotionPublication ? job.result?.version : undefined), "link"),
         );
-      if (asset && ["failed", "cancelled", "superseded"].includes(job.state)) {
+      if (asset && !promotionPublication && ["failed", "cancelled", "superseded"].includes(job.state)) {
         const current = el("div");
         state.append(
           el(
@@ -82,7 +85,7 @@ export async function trackJob(
           current,
         );
       }
-      if (["failed", "cancelled"].includes(job.state))
+      if (job.state === "failed" || (job.state === "cancelled" && !promotionPublication))
         state.append(button("重试任务", () => action("retry")));
       if (!terminal.has(job.state))
         state.append(button("取消任务", () => action("cancel")));

@@ -129,6 +129,8 @@ Search, Resolve, and their MCP tools accept an optional `knowledge_base_id` to r
 
 A member can explicitly select published versions of memory they own for a private knowledge draft. The target is a named knowledge base in the same workspace. The server verifies the version, SHA-256 digest, live source, and ownership of each selection. The configured drafting model receives only the selected memory text.
 
+The memory detail includes `can_promote: true` when a drafting model is configured and the current member can disclose that exact version. In the console, start from the version, select a target base, and confirm disclosure. The draft page supports editing, submitting, refreshing the review, and explicit publication. Deployment administrators open a draft by ID under promotion review in the selected workspace.
+
 | Method and path | Request and result |
 | --- | --- |
 | `POST /v1/memory-promotions` | Submit `{knowledge_base_id,disclosure_confirmed:true,sources:[{asset_id,version,content_sha256}]}` with an `Idempotency-Key` and 1–8 distinct exact versions. Returns `{draft_id,job_id}`. A retry of the same command returns the original receipt |

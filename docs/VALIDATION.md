@@ -9,7 +9,13 @@
 
 在 Linux 用真实控制台代理、Origence HTTP、临时库和本机模型替身分别验证嵌入式和独立 AnySeek。A 成文并提交修订，管理员登录后审批，A 发布。B 在发布后重新登录并按库查询，Search 和 Context Bundle 返回相同的文档版本、分块、来源事件和定位信息。源更正、撤回后 B 仍可复查文档，失效原引用被排除。文档单独撤回后，两条检索及固定版本读取均排除结果。原 C2 集成夹具补验两条召回结果的引用一致性，保留原审核、撤回竞态和幂等断言。嵌入式 C2 定向和固定版本独立 AnySeek 的 17 项 host smoke 通过。格式检查和两种模式对应测试目标的严格 Clippy 通过。
 
-本轮覆盖控制台会话和转发。成员成文表单、管理员审核视图、浏览器点击流程及真实 Agent 的 D4 组合验收仍待完成。
+转发补丁 `b82fd9f` 的证据仅覆盖控制台会话和 HTTP。后续 Chromium 验收使用现有页面和合成模型。成员 A 从固定版本选库、确认披露、编辑并提交修订 2。管理员在另一工作空间查不到该草稿，切到正确空间后审核修订 2。A 刷新后显式发布。成员 B 新登录后按库打开固定文档版本和获准的原记忆引用，但共享读权限不显示晋升入口。源撤回后文档保持可查，原记忆引用消失，单独撤回文档后新检索无命中。
+
+- 本机安装 Playwright 和 Chromium 后，`npm --prefix ui test` 构建控制台并运行 30 项 UI 测试。通过 `CHROMIUM=<chromium> NODE_PATH=<含 Playwright 的 node_modules> python3 tools/promotion_browser_smoke.py --binary <origence>` 运行嵌入式 Chromium 旅程。
+- 用 `python3 tools/anyseek_smoke.py --anyseek-binary <pinned-anyseek_server> --cargo-tests --run python3 tools/promotion_browser_smoke.py --binary <host-only-origence>` 运行独立 AnySeek 的 host suite 与相同 Chromium 旅程，17 项 host 测试和浏览器旅程均通过。复用相同的 `CHROMIUM` 和 `NODE_PATH`。
+- `cargo test --locked --offline --lib --test local -j 2 -- --test-threads=4` 通过 211 项单元测试和 200 项集成测试。默认和仅 SQLite 全目标严格 Clippy 通过。
+
+真实 Agent、真实模型和 D4 中其余发布后召回组合仍待验收。
 
 ## 2026-12-04 · 记忆晋升审核与发布（#218 C2）
 
