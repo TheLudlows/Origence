@@ -715,6 +715,11 @@ async fn administrator_restores_valid_history_and_withdraws_only_scoped_content_
 #[tokio::test]
 async fn member_long_term_memory_is_versioned_and_scoped_through_http() {
     let root = tempfile::tempdir().unwrap();
+    #[cfg(feature = "embedded-anyseek")]
+    let service = origence::service::Service::open_embedded(root.path(), Models::disabled())
+        .await
+        .unwrap();
+    #[cfg(not(feature = "embedded-anyseek"))]
     let service = open_service(root.path(), Models::disabled()).await.unwrap();
     let store = service.engine.relational();
     let scope = Scope {
@@ -773,6 +778,16 @@ async fn member_long_term_memory_is_versioned_and_scoped_through_http() {
         first
     );
 
+    let mut changed_replay = input.clone();
+    changed_replay["expected_version"] = json!(1);
+    changed_replay["content"] = json!("Atlas window is an unrelated replacement.");
+    assert!(matches!(
+        alice
+            .call(Method::POST, save, Some(&changed_replay), Some("write"))
+            .await,
+        Err(AppError::Conflict(_))
+    ));
+
     let question = json!({"query":"Atlas window"});
     let found = alice
         .call(Method::POST, recall, Some(&question), None)
@@ -821,6 +836,21 @@ async fn member_long_term_memory_is_versioned_and_scoped_through_http() {
         .await
         .unwrap();
     assert_eq!(ordinary["hits"], json!([]));
+    let bundle = alice
+        .call(
+            Method::POST,
+            "/v1/context",
+            Some(&json!({"query":"Atlas window","routes":[{"route":"memory"}]})),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(bundle["items"], json!([]));
+    let resolved = alice
+        .call(Method::POST, "/v1/resolve", Some(&question), None)
+        .await
+        .unwrap();
+    assert_eq!(resolved["sources"], json!([]));
 
     input["content"] = json!("Atlas window is night.");
     let peer_saved = bob
@@ -828,6 +858,13 @@ async fn member_long_term_memory_is_versioned_and_scoped_through_http() {
         .await
         .unwrap();
     assert_ne!(peer_saved["memory_id"], id);
+    let decoy_biased_query = json!({"query":"Atlas window night","limit":1});
+    let capped = alice
+        .call(Method::POST, recall, Some(&decoy_biased_query), None)
+        .await
+        .unwrap();
+    assert_eq!(capped["memories"][0]["memory_id"], id);
+
     let base = format!(
         "/admin/deployment/workspaces/{}/memories/private",
         scope.workspace_id
@@ -902,18 +939,24 @@ async fn member_long_term_memory_is_versioned_and_scoped_through_http() {
         Err(AppError::Conflict(_))
     ));
     input["expected_version"] = json!(1);
-    let next = alice
-        .call(Method::POST, save, Some(&input), Some("correct"))
+    let mut competing = input.clone();
+    competing["content"] = json!("Atlas window is evening.");
+    let (first_write, second_write) = tokio::join!(
+        alice.call(Method::POST, save, Some(&input), Some("correct-first")),
+        alice.call(Method::POST, save, Some(&competing), Some("correct-second")),
+    );
+    let (winner, content) = match (first_write, second_write) {
+        (Ok(winner), Err(AppError::Conflict(_))) => (winner, &input["content"]),
+        (Err(AppError::Conflict(_)), Ok(winner)) => (winner, &competing["content"]),
+        outcome => panic!("expected one successful correction and one conflict: {outcome:?}"),
+    };
+    assert_eq!(winner, json!({"memory_id":id,"version":2}));
+    let recalled = alice
+        .call(Method::POST, recall, Some(&question), None)
         .await
         .unwrap();
-    assert_eq!(next, json!({"memory_id":id,"version":2}));
-    assert_eq!(
-        alice
-            .call(Method::POST, recall, Some(&question), None)
-            .await
-            .unwrap()["memories"][0]["content"],
-        input["content"]
-    );
+    assert_eq!(&recalled["memories"][0]["content"], content);
+    assert_eq!(recalled["memories"][0]["version"], 2);
     let history = format!("{detail}?version=1");
     assert_eq!(
         alice.call(Method::GET, &history, None, None).await.unwrap()["content"],
@@ -969,12 +1012,38 @@ async fn member_long_term_memory_is_versioned_and_scoped_through_http() {
             .unwrap()["memories"][0]["content"],
         "Atlas window is night."
     );
+    let remaining = admin.call(Method::GET, &base, None, None).await.unwrap();
+    let remaining = remaining["items"].as_array().unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0]["memory_id"], peer_saved["memory_id"]);
+    let peer_member = remaining[0]["owner_logical_key_id"].as_str().unwrap();
+    let revoke = format!(
+        "/admin/deployment/workspaces/{}/keys/{peer_member}",
+        scope.workspace_id
+    );
+    let revoked = admin
+        .call(Method::DELETE, &revoke, None, None)
+        .await
+        .unwrap();
+    assert_eq!(revoked, json!({"member_id":peer_member,"revoked":true}));
+    let peer_detail = format!("{save}/{}", peer_saved["memory_id"].as_str().unwrap());
+    assert!(matches!(
+        bob.call(Method::GET, &peer_detail, None, None).await,
+        Err(AppError::Unauthorized)
+    ));
+    assert!(matches!(
+        bob.call(Method::POST, recall, Some(&question), None).await,
+        Err(AppError::Unauthorized)
+    ));
     assert_eq!(
-        admin.call(Method::GET, &base, None, None).await.unwrap()["items"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
+        admin.call(Method::GET, &base, None, None).await.unwrap()["items"][0]["memory_id"],
+        peer_saved["memory_id"]
+    );
+    assert!(
+        alice
+            .call(Method::GET, "/v1/whoami", None, None)
+            .await
+            .is_ok()
     );
     host.abort();
     service.engine.shutdown().await.unwrap();

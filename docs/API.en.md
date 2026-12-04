@@ -260,6 +260,8 @@ Members can save explicit facts through HTTP or Rust. A memory belongs to the au
 
 Rust callers use `Service::{save_member_memory,recall_member_memories,member_memory,withdraw_member_memory}`. Other members are denied and version conflicts return 409. These interfaces return versions a member explicitly saved. Published Retain, workspace Identified, and the ordinary Search and Bundle keep their existing scope. A private revision uses its own identifier, separate from publication source events.
 
+Recall checks member scope, active state, the current version, and content in one authorized SQLite read snapshot. New requests use the authorization in effect after Key rotation or revocation.
+
 ## Explicit memory identity
 
 `POST /v1/memories/identified` example.

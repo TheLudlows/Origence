@@ -307,6 +307,8 @@ search/resolve 可选 `components:{summaries:true,graph:true}`，两个字段默
 
 Rust 入口见 `Service::{save_member_memory,recall_member_memories,member_memory,withdraw_member_memory}`。同空间其他成员无权读取或撤回，版本冲突返回 409。此入口交付成员明确保存的版本。公开 Retain、工作区 Identified 和普通 Search / Bundle 继续使用各自既有范围。私有记忆版本标识独立于发布来源事件。
 
+召回的成员范围、有效状态、当前版本和正文在同一个 SQLite 授权读取快照中核对。Key 轮换或撤销后的新请求按当时的授权处理。
+
 ## 显式记忆身份
 
 `POST /v1/memories/identified` 示例：
