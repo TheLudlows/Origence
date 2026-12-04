@@ -3,6 +3,15 @@
 本页收录 2026-12-01 起的验证。各节所列提交为对应的验证基线。
 较早的结果见[历史验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md)。当前能力与后续工作见 [STATUS](STATUS.md)。
 
+## 2026-12-04 · 成员私有长期记忆（#218 D2）
+
+基线 `57cc76d78096c3de2ef3865dce97bffd44723bb1`，Linux Rust 1.98.0 和全新合成库。成员私有条目复用长期记忆主题、版本表和有界词项选择。管理员通过既有部署鉴权分页检查选定工作空间。普通工作区召回、已发布的 Retain 和工作区 Identified 继续使用原有范围。
+
+- `cargo test --locked --offline --no-default-features --features host --test local workspace_access::member_long_term_memory_is_versioned_and_scoped_through_http -- --exact` 通过。现有 `workspace_access::workspace_archive_extracts_once_across_restart_and_rotation` 和 `learning_loop::unified_long_term_memory_reuses_evidence_permissions_and_recall` 各一项通过。
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline --no-default-features --features host --lib --bin origence --test local -j 3 -- -D warnings` 和仅 `sqlite` 的库 Clippy 通过。
+- 独立 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` 的环回 HTTP 合成复验通过。两个成员分别写同一事实身份，另一成员及外空间读取返回 404，已发布召回零命中。部署管理员分页取得两条，仅持成员 Key 访问管理员目录返回 401。轮换后原 Key 返回 401，新 Key 保有归属。更正到 v2、指定版本读取和同版本宿主重开通过。旧版本写入返回 409。撤回生成 v3，历史读取返回 404，另一成员的条目仍可召回。
+- 同一候选重放 [D2 基线夹具](https://github.com/TheLudlows/Origence/issues/218#issuecomment-7416785014)，七条结果保持一致，覆盖工作区 Retain、私有问答/反馈及公开更正。现有 MCP 启动检查在基线和候选都因 #229 的知识库参数未进入旧夹具字段清单而失败。D2 暂未接入原生客户端与 MCP，未进行生产部署、历史库迁移或嵌入式 D2 验收。
+
 ## 2026-12-04 · Windows CI 精简
 
 基线 `7b09e9a24a262b6148b1c29d182d35dd7b56c16c`。Windows 作业以合并提交第一父提交核对 PR 基线。差异仅涉及 `docs/` 下的 Markdown 或根目录的 `README.md`、`README.zh-CN.md` 时跳过重型步骤。主干推送、代码或配置改动、基线无法确认和空差异走完整验证。构建脚本由选中的 Cargo 构建或测试命令生成所需的库，移除单独的库预构建。

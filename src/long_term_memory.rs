@@ -25,9 +25,9 @@ use crate::{
     types::{AuthContext, CaptureInput},
 };
 
-const FACT_SCAN_LIMIT: usize = 512;
+pub(crate) const FACT_SCAN_LIMIT: usize = 512;
 const MAX_FACT_QUERY_TERMS: usize = 32;
-const MAX_RECALL_PER_KIND: usize = 20;
+pub(crate) const MAX_RECALL_PER_KIND: usize = 20;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged, deny_unknown_fields)]
@@ -165,16 +165,24 @@ impl SqliteTx {
     }
 }
 
-fn rank_facts(rows: Vec<FactSearchRow>, terms: &str) -> Vec<(Uuid, FactMatch)> {
-    let query: BTreeSet<_> = terms
+pub(crate) fn fact_query_terms(terms: &str) -> BTreeSet<&str> {
+    terms
         .split_whitespace()
         .take(MAX_FACT_QUERY_TERMS)
-        .collect();
+        .collect()
+}
+
+pub(crate) fn matched_fact_terms(query: &BTreeSet<&str>, lexical: &str) -> usize {
+    let words: BTreeSet<_> = lexical.split_whitespace().collect();
+    query.intersection(&words).count()
+}
+
+fn rank_facts(rows: Vec<FactSearchRow>, terms: &str) -> Vec<(Uuid, FactMatch)> {
+    let query = fact_query_terms(terms);
     let mut matches = BTreeMap::<Uuid, FactMatch>::new();
     for row in rows {
         let lexical = parsing::lexical(&row.quote);
-        let words: BTreeSet<_> = lexical.split_whitespace().collect();
-        let score = query.intersection(&words).count();
+        let score = matched_fact_terms(&query, &lexical);
         if score > 0 {
             let matched = matches.entry(row.memory_id).or_default();
             matched.score = matched.score.max(score);

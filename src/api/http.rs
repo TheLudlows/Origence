@@ -1,5 +1,6 @@
 use crate::{
     error::{AppError, Result},
+    member_memory::{MemberMemoryInput, MemberMemoryQuery, MemberMemoryWithdrawal},
     service::Service,
     types::*,
 };
@@ -42,6 +43,12 @@ pub fn router_with_mcp(service: Service, config: super::McpHttpConfig) -> Router
         .route("/v1/memories/semantic", post(semantic_memory))
         .route("/v1/memories/lookup", post(lookup_memory))
         .route("/v1/memories/retain", post(retain_memory))
+        .route("/v1/memories/private", post(save_member_memory))
+        .route("/v1/memories/private/recall", post(recall_member_memories))
+        .route(
+            "/v1/memories/private/{id}",
+            get(member_memory).delete(withdraw_member_memory),
+        )
         .route(
             "/v1/memories/long-term/recall",
             post(recall_long_term_memories),
@@ -212,6 +219,49 @@ async fn retain_memory(
             .await?,
     ))
 }
+async fn save_member_memory(
+    State(s): State<Service>,
+    h: HeaderMap,
+    Json(input): Json<MemberMemoryInput>,
+) -> Result<impl IntoResponse> {
+    Ok(uncached_json(
+        s.save_member_memory(&auth(&s, &h).await?, key(&h)?, input)
+            .await?,
+    ))
+}
+async fn recall_member_memories(
+    State(s): State<Service>,
+    h: HeaderMap,
+    Json(input): Json<MemberMemoryQuery>,
+) -> Result<impl IntoResponse> {
+    Ok(uncached_json(json!(
+        s.recall_member_memories(&auth(&s, &h).await?, input)
+            .await?
+    )))
+}
+async fn member_memory(
+    State(s): State<Service>,
+    h: HeaderMap,
+    Path(id): Path<Uuid>,
+    Query(query): Query<Version>,
+) -> Result<impl IntoResponse> {
+    Ok(uncached_json(json!(
+        s.member_memory(&auth(&s, &h).await?, id, query.version)
+            .await?
+    )))
+}
+async fn withdraw_member_memory(
+    State(s): State<Service>,
+    h: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(input): Json<MemberMemoryWithdrawal>,
+) -> Result<impl IntoResponse> {
+    Ok(uncached_json(
+        s.withdraw_member_memory(&auth(&s, &h).await?, key(&h)?, id, input)
+            .await?,
+    ))
+}
+
 async fn recall_long_term_memories(
     State(s): State<Service>,
     h: HeaderMap,
