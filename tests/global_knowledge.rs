@@ -34,6 +34,16 @@ async fn direct_global_release_and_workspace_retrieval_have_separate_scope() {
         )
         .await
         .unwrap();
+    let other_tenant_key = store
+        .create_key_workspace(
+            Scope {
+                tenant_id: Uuid::new_v4(),
+                workspace_id: Uuid::new_v4(),
+            },
+            "Another tenant",
+        )
+        .await
+        .unwrap();
     let admin = store.rotate_deployment_admin().await.unwrap();
     let author = service.auth(&owner.token).await.unwrap();
     let reader = service.auth(&reader.token).await.unwrap();
@@ -178,6 +188,7 @@ async fn direct_global_release_and_workspace_retrieval_have_separate_scope() {
     let host = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let http = reqwest::Client::new();
     let review_path = format!("{base}/admin/deployment/global-knowledge/{publication}/review");
+    let release_path = format!("{base}/v1/global-knowledge/{publication}");
     let approval = json!({"decision":"approve"});
     assert_eq!(
         http.post(&review_path)
@@ -206,6 +217,15 @@ async fn direct_global_release_and_workspace_retrieval_have_separate_scope() {
     assert_eq!(snapshot["content"], text);
     assert_eq!(snapshot["version"], 1);
     assert!(snapshot.get("workspace_id").is_none() && snapshot.get("source_event_id").is_none());
+    let other_tenant_reader = service.auth(&other_tenant_key.token).await.unwrap();
+    let shared = http
+        .get(&release_path)
+        .bearer_auth(&other_tenant_key.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(shared.status(), StatusCode::OK);
+    assert_eq!(shared.json::<Value>().await.unwrap(), snapshot);
     assert!(matches!(
         service.get(&reader, asset, Some(1)).await,
         Err(AppError::NotFound)
@@ -228,14 +248,12 @@ async fn direct_global_release_and_workspace_retrieval_have_separate_scope() {
     }
     hit_ids.sort_unstable();
     assert_eq!(hit_ids, local_ids);
+    let resolve_input: origence::types::ResolveInput = serde_json::from_value(json!({
+        "query":"Cascade","budget_tokens":4000
+    }))
+    .unwrap();
     let resolve = service
-        .resolve(
-            &reader,
-            serde_json::from_value(json!({
-                "query":"Cascade","budget_tokens":4000
-            }))
-            .unwrap(),
-        )
+        .resolve(&reader, resolve_input.clone())
         .await
         .unwrap();
     let mut resolved_ids = Vec::new();
@@ -266,6 +284,29 @@ async fn direct_global_release_and_workspace_retrieval_have_separate_scope() {
             .rendered_context
             .contains("Cascade reader workspace runbook.")
     );
+    assert_eq!(
+        service
+            .search(&other_tenant_reader, search.clone())
+            .await
+            .unwrap()["hits"],
+        json!([])
+    );
+    assert_eq!(
+        service
+            .resolve(&other_tenant_reader, resolve_input)
+            .await
+            .unwrap()["sources"],
+        json!([])
+    );
+    let other_tenant_context = service
+        .evidence_bundle(&other_tenant_reader, query.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        other_tenant_context.workspace_id,
+        other_tenant_reader.workspace_id
+    );
+    assert!(other_tenant_context.items.is_empty());
     let owner_results = service.search(&author, search.clone()).await.unwrap();
     let [hit] = owner_results["hits"].as_array().unwrap().as_slice() else {
         panic!("expected only the author's knowledge item");
@@ -326,6 +367,15 @@ async fn direct_global_release_and_workspace_retrieval_have_separate_scope() {
         service.global_knowledge(&reader, publication).await,
         Err(AppError::NotFound)
     ));
+    assert_eq!(
+        http.get(&release_path)
+            .bearer_auth(&other_tenant_key.token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
     assert_eq!(
         service.search(&reader, search).await.unwrap()["hits"]
             .as_array()

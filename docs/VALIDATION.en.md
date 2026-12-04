@@ -10,6 +10,8 @@ Baseline `535a7a9a47adbc263c00d157fceb34eec1226257`. Separate keys for two works
 
 `cargo test --locked --offline --lib --test local -- --test-threads=4` passed 211 unit and 197 integration tests. Formatting and strict all-target Clippy passed for default and SQLite-only features. `npm --prefix ui test` passed 29 tests. The synthetic Chromium acceptance covered the workspace knowledge sidebar, shared links, administrator review and withdrawal. `tools/mcp_smoke.py` passed against embedded and standalone HTTP AnySeek and exercised explicit shared reads and all three default retrieval routes.
 
+The same synthetic fixture was extended from `5597c81` with an empty workspace in another tenant. Its key received HTTP 200 and pinned v1 for an explicit read of the approved release, then HTTP 404 after withdrawal. Search, Resolve and Context Bundle returned no hits in that workspace while the release was approved. The existing same-tenant checks still verified local hits in the populated workspace. `cargo test --locked --offline --test local global_knowledge:: -- --test-threads=4` passed one test.
+
 ## 2026-12-04 · Retire legacy memory writes (#216 P1)
 
 Baseline `b507f7a633436afd4d637da049d190ae19d7c44c`. Synthetic checks against the real embedded and standalone HTTP AnySeek backends returned 404 for all three retired routes. Identified writes, confirmed semantic writes and semantic capture published over HTTP. Retain published through MCP. Semantic capture preserved a separate conflict while the original fact stayed at version 1. Resolve returned the published asset's source.
