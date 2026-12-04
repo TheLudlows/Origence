@@ -44,11 +44,12 @@ call(feedback_path, {'feedback_id': feedback_id, 'target': {'type': 'turn'},
 print('Archived turn and feedback readback:', call(feedback_path))
 if os.environ.get('OC_EXAMPLE_IMPROVE') == '1':
     improve_id = str(uuid.uuid5(turn, 'improve'))
-    print('Improve acceptance:', call(f'/v1/sessions/{session}/improve',
-        {'improve_id': improve_id, 'conditions': ['synthetic example only'],
-         'max_feedback': 1}, f'example-improve-{turn}'))
+    print('Retain acceptance:', call('/v1/memories/retain',
+        {'experience': {'session_id': session, 'improve': {
+            'improve_id': improve_id, 'conditions': ['synthetic example only'],
+            'max_feedback': 1}}}, f'example-improve-{turn}'))
     print('Improve status:', call(f'/v1/improvements/{improve_id}'))
 PY
 ```
 
-用同一 `/v1/session` 查找 MCP 归档轮次的会话，用已有 `turn_id` 提交反馈，避免以不同内容再次归档。对归档证据评价时，使用服务端分配的 `evidence_ref_id` 和 `target.type="evidence"`。重试保留 ID 和完整负载，修改返回冲突。Improve 已受理不代表完成，须查状态与现有任务接口。未增加自动重试、本地会话采集或后台 Improve。来源撤回和当前所有权约束所有读取和重放。
+用同一 `/v1/session` 查找 MCP 归档轮次的会话，用已有 `turn_id` 提交反馈，避免以不同内容再次归档。对归档证据评价时，使用服务端分配的 `evidence_ref_id` 和 `target.type="evidence"`。重试保留 ID 和完整负载，修改返回冲突。Retain 受理后，可通过 Improve 状态和现有任务接口跟踪发布。来源撤回和当前所有权约束所有读取和重放。

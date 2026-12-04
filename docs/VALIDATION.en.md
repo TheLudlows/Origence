@@ -4,6 +4,13 @@
 
 The latest local verification was 2026-12-04. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
 
+## 2026-12-04 · Submit feedback-based Learning through Retain (#216 P1)
+
+The baseline is `9e3fa57e5f6634e24ff76988f0303d5d2141876d`. Explicit HTTP and MCP Retain requests share one admission path. The retired session Improve POST returns 404. `GET /v1/improvements/{id}` continues to serve job status.
+
+- `cargo fmt --all -- --check` and `cargo clippy --locked --offline --all-targets -j 2 -- -D warnings` passed. `cargo test --locked --offline --test local learning_loop:: -- --test-threads=2` passed 23 tests, and `cargo test --locked --offline --test local -- --test-threads=4` passed all 198 tests. Coverage includes HTTP, MCP and Rust library receipt reuse, payload conflicts, frozen feedback, workspace isolation, recovery, publication, withdrawal, and Learning as Skill evidence.
+- Fresh synthetic databases used the real Origence binary with the embedded SDK and standalone HTTP AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`. Both exercised cross-protocol idempotency, conflict, publication and recall for direct Retain, the retired route, unauthorized access, a missing extraction model, and preservation of the original archive. Successful feedback distillation used fixed model responses. Live model quality and production load were outside verification.
+
 ## 2026-12-04 · Run backend retirement and session archiving (#216 P0)
 
 The baseline is `377a02663b9306f1198a06cb9a332d7ec4dedcee`, which includes the retirement inventory. The owner confirmed that there was no live deployment, external Run caller, or Run evidence requiring retention. Verification used fresh synthetic databases and their copies. Startup rejects the retired Run schema, and the regression checks that the file bytes are identical after rejection.

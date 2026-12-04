@@ -200,7 +200,7 @@ Node.js UI 只通过这些及下表既有 HTTP 接口访问服务；不直接打
 | `POST /v1/memories` | `{fact_key,content}`（`publish_if_authorized` 已废弃，兼容接受但无作用）→ `asset_id` / `source_event_id` / `job_id` 标识，`state:"accepted"`，`conflict` 表示追加已有事实 |
 | `POST /v1/memories/identified` | `{identity:{subject:{kind,stable_id},predicate,context:{}},content}` → `asset_id` / `source_event_id` / `job_id`；同 scope 下相同身份复用内容条目；`conflict` 表示已有版本 |
 | `POST /v1/memories/lookup` | 请求体为完整 `{subject,predicate,context:{}}`，工作区 Key 可读；返回与 `GET /v1/assets/{id}` 相同的当前已发布视图；不需要 Idempotency-Key，不创建内容条目 |
-| `POST /v1/memories/retain` | 提交事实原文、指定反馈，或直接提交经验及人工确认或固定文档版本，返回作业回执。[长期记忆契约](contracts/memory-consolidation.md) |
+| `POST /v1/memories/retain` | 新 Agent 接入的记忆写入入口。提交事实原文、请求核验本人会话反馈，或提交有人工确认或固定文档依据的经验，返回作业回执。[长期记忆契约](contracts/memory-consolidation.md) |
 | `POST /v1/memories/long-term/recall` | 按查询词一起召回事实和经验。 |
 | `POST /v1/memories/long-term/lookup` | 按完整身份读取事实详情。 |
 | `GET /v1/memories/long-term/{id}` | 按 ID 读取事实详情。 |
@@ -410,7 +410,7 @@ locator 沿用记忆语义原始来源与字节范围，自动提取的新成员
 
 ## 会话归档与幂等反馈
 
-SessionTurn 由调用方显式提交。`state:"archived"` 和 `state:"recorded"` 分别表示归档和反馈已提交。经验可[直接提交](contracts/memory-consolidation.md#写入)，也可显式调用 [Improve](#显式-improve--learning) 从归档和反馈中提炼。
+SessionTurn 由调用方显式提交。`state:"archived"` 和 `state:"recorded"` 分别表示归档和反馈已提交。使用 Retain [直接提交经验](contracts/memory-consolidation.md#写入)，或[从会话反馈提炼经验](#通过-retain-提炼会话经验)。
 
 归档轮次和反馈的读写均要求有效工作区 Key，并且 `session_id` 必须是认证逻辑 key 的绑定会话。tenant、workspace 与逻辑 key 均来自认证，读写和重试都检查凭据是否仍然有效。session_id、turn_id、feedback_id 与证据 UUID 必须非 nil。POST 要求 `Idempotency-Key`。未知字段、缺少必要字段、未知枚举均拒绝。
 
@@ -471,11 +471,11 @@ rating 只接受 helpful/unhelpful/neutral，表示调用方判断，不推断�
 最多 4096 UTF-8 字节，按字符边界截断。只出现在长回答尾部的语义不会进入向量投影。
 embedding 不可用时，`allow_partial` 允许退回关键词。
 
-## 显式 Improve → Learning
+## 通过 Retain 提炼会话经验
 
 仅新建数据库；现有 extraction model 配置提供提议与独立核验，不增加 provider、自动触发、排序改权或身份覆盖。调用方显式发起：
 
-- `POST /v1/sessions/{session_id}/improve`（工作区 Key，Idempotency-Key）：`{improve_id,conditions:["仅在 staging 发布时"],max_feedback:32}`。improve_id 非 nil 且正文不可变；conditions 必填，1–8 个互异非空项，每项最多 256 UTF-8 字节；max_feedback 默认 32，范围 1–32。
+- 向 `POST /v1/memories/retain` 提交 `{"experience":{"session_id":"<私有会话 UUID>","improve":{"improve_id":"<作业 UUID>","conditions":["仅在 staging 发布时"],"max_feedback":32}}}`，附工作区 Key 和 `Idempotency-Key`。MCP `context_memory_retain` 使用相同的 `experience`，另传 `idempotency_key`。`improve_id` 必须为非零 UUID，重试时保持原请求。`conditions` 必填，1–8 个互异非空项，每项最多 256 UTF-8 字节。`max_feedback` 默认 32，可设 1–32。
 - `GET /v1/improvements/{improve_id}`（工作区 Key）：返回状态、父任务、冻结水位、数量、提议/核验保存状态、Learning 子任务及安全错误码，不返回冻结问答或模型原始响应。依赖撤回后仍可读取这些管理信息。
 - `GET /v1/learnings/{learning_id}`（仅原逻辑 key）：返回仍有效的已发布 Learning 详情，包含公开声明、条件及私有支持指针，不含原始问答 quote。普通 workspace 成员通过 Search/Bundle 复用公开正文与条件。
 

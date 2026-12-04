@@ -11,7 +11,7 @@
 
 ## 写入
 
-调用方使用工作区 Key，并提供 1–200 个 ASCII 字符作为 HTTP `Idempotency-Key` 或 MCP `idempotency_key`。以下请求体任选一项。同键同请求复用原作业，修改请求返回冲突。
+新 Agent 接入通过 Retain 显式提交选定来源。调用方使用工作区 Key，并提供 1–200 个 ASCII 字符作为 HTTP `Idempotency-Key` 或 MCP `idempotency_key`。以下请求体任选一项。同键同请求复用原作业，修改请求返回冲突。
 
 - `{content}` 提交事实原文，最大 64 KiB。原文、归纳作业和 `{state:"accepted",source_event_id,job_id}` 回执在同一事务保存。
 - `{experience:{statement,why,conditions,basis}}` 直接提交已选定的做法、理由和适用条件。依据可为 `{kind:"asset_version",asset_id,version,content_sha256}`，固定本工作区已发布的知识版本和摘要，也可为 `{kind:"human_confirmation"}`，由提交者声明人工确认。系统记录提交凭据身份及时间。直接提交经过既有知识入库作业，无需私有会话或归档问答。回执含 `learning_id`、`asset_id`、`source_event_id`、`job_id` 和 `status:"accepted"`。作业发布后才进入召回。
@@ -22,6 +22,19 @@
 生效起点须明确，支持 `YYYY-MM-DD` 或 `YYYY年M月D日`，按 UTC 当日零点解释。缺少适用条件、检测到生效日期却漏报、或存在明确截止日期或临时有效期时，原文留存，相关事实暂不归纳。
 
 `GET /v1/jobs/{job_id}` 可查看事实作业的结果。完成时返回 `outcome=consolidated`，`result.memories` 列出已生成的事实 ID 和版本，可能为空。
+
+## 现有写入入口
+
+这些 HTTP 写入要求可写工作区 Key 和幂等键。每个入口核对自己的请求内容，同键改动返回冲突。精确更正继续使用完整身份及预期版本。
+
+| 入口 | 来源与发布行为 |
+| --- | --- |
+| `POST /v1/memories` | 以调用方提供的 `fact_key` 发布正文。受理时记录条目版本，异步发布时复核。 |
+| `POST /v1/memories/identified` | 以完整身份和预期版本更正已确认正文，保留固定条目 ID 和版本历史。 |
+| `POST /v1/captures` | 原文异步提取，首次事实可使用模型建议的 `fact_key`。同键不同陈述分开保存。 |
+| `POST /v1/captures/identified` | 调用方指定完整身份，模型只抽取原文片段。已有发布值时，抽取结果另存为带建议身份的证据。 |
+| `POST /v1/captures/semantic` | 控制台使用调用方提供的候选身份和预期版本。服务核对目录与条件，按陈述状态发布或单独保留证据。 |
+| 会话后台提取 | 归档持久化后，由独立 `ArchiveExtract` 作业读取私有问答并生成带来源的候选记忆。作业可独立失败和重试。归档来源如何进入长期归纳由 [#216 P1](https://github.com/TheLudlows/Origence/issues/216) 跟踪。 |
 
 ## 统一召回
 

@@ -6,6 +6,7 @@ use origence::storage::sqlite_db as db;
 use origence::{
     error::AppError,
     learning::ImproveInput,
+    long_term_memory::{ExperienceSource, LongTermRetainInput},
     models::Models,
     parsing,
     service::Service,
@@ -394,12 +395,21 @@ fn improve_input(improve_id: Uuid, max_feedback: usize) -> ImproveInput {
     }
 }
 
+fn feedback_source(session_id: Uuid, improve: ImproveInput) -> LongTermRetainInput {
+    LongTermRetainInput {
+        content: None,
+        experience: Some(ExperienceSource::Feedback {
+            session_id,
+            improve,
+        }),
+    }
+}
+
 async fn improve(s: &Service, a: &AuthContext, session: Uuid) -> Value {
-    s.improve(
+    s.retain_long_term_memory(
         a,
         &Uuid::new_v4().to_string(),
-        session,
-        improve_input(Uuid::new_v4(), 32),
+        feedback_source(session, improve_input(Uuid::new_v4(), 32)),
     )
     .await
     .unwrap()
@@ -731,16 +741,6 @@ async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
         .await
         .unwrap();
     assert_eq!(repeated, accepted);
-    let legacy = s
-        .improve(
-            &owner,
-            "legacy-replay",
-            session,
-            improve_input(improve_id, 32),
-        )
-        .await
-        .unwrap();
-    assert_eq!(legacy["job_id"], accepted["job_id"]);
     drain(&s).await;
     let improvement = s.improvement(&owner, improve_id).await.unwrap();
     assert_eq!(improvement["status"], "completed");
@@ -957,10 +957,23 @@ async fn learning_http_end_to_end_uses_ingest_and_reuses_published_citations() {
     feedback(&s, &a, &turn, feedback_id).await;
     let (base, _api) = serve(origence::api::router(s.clone())).await;
     let improve_id = Uuid::new_v4();
-    let request = json!({"improve_id":improve_id,"conditions":[CONDITION],"max_feedback":32});
+    let request = json!({"experience":{"session_id":session,
+        "improve":{"improve_id":improve_id,"conditions":[CONDITION],"max_feedback":32}}});
     let client = reqwest::Client::new();
+    assert_eq!(
+        client
+            .post(format!("{base}/v1/sessions/{session}/improve"))
+            .bearer_auth(&token)
+            .header("Idempotency-Key", "improve")
+            .json(&request["experience"]["improve"])
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
     let response = client
-        .post(format!("{base}/v1/sessions/{session}/improve"))
+        .post(format!("{base}/v1/memories/retain"))
         .bearer_auth(&token)
         .header("Idempotency-Key", "improve")
         .json(&request)
@@ -970,19 +983,31 @@ async fn learning_http_end_to_end_uses_ingest_and_reuses_published_citations() {
     assert_eq!(response.status(), StatusCode::OK);
     let receipt: Value = response.json().await.unwrap();
     let replay = s
-        .improve(&a, "improve", session, improve_input(improve_id, 32))
+        .retain_long_term_memory(
+            &a,
+            "improve",
+            feedback_source(session, improve_input(improve_id, 32)),
+        )
         .await
         .unwrap();
     assert_eq!(replay, receipt);
     assert_eq!(
-        s.improve(&a, "domain-replay", session, improve_input(improve_id, 32))
-            .await
-            .unwrap(),
+        s.retain_long_term_memory(
+            &a,
+            "domain-replay",
+            feedback_source(session, improve_input(improve_id, 32)),
+        )
+        .await
+        .unwrap(),
         receipt
     );
     assert!(matches!(
-        s.improve(&a, "changed", session, improve_input(improve_id, 1))
-            .await,
+        s.retain_long_term_memory(
+            &a,
+            "changed",
+            feedback_source(session, improve_input(improve_id, 1)),
+        )
+        .await,
         Err(AppError::Conflict(_))
     ));
     drain(&s).await;
@@ -1125,7 +1150,11 @@ async fn learning_http_end_to_end_uses_ingest_and_reuses_published_citations() {
         assert_eq!(response.json::<Value>().await.unwrap(), expected);
     }
     let replay = s
-        .improve(&a, "improve", session, improve_input(improve_id, 32))
+        .retain_long_term_memory(
+            &a,
+            "improve",
+            feedback_source(session, improve_input(improve_id, 32)),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -1171,16 +1200,19 @@ async fn learning_bounded_feedback_uses_sequence_not_time_or_bare_feedback_id() 
         .unwrap();
     let first_id = Uuid::new_v4();
     let receipt = s
-        .improve(&writer, "bounded", session, improve_input(first_id, 1))
+        .retain_long_term_memory(
+            &writer,
+            "bounded",
+            feedback_source(session, improve_input(first_id, 1)),
+        )
         .await
         .unwrap();
     assert_eq!(receipt["feedback_count"], 1);
     assert!(matches!(
-        s.improve(
+        s.retain_long_term_memory(
             &writer,
             "overlap",
-            session,
-            improve_input(Uuid::new_v4(), 32)
+            feedback_source(session, improve_input(Uuid::new_v4(), 32)),
         )
         .await,
         Err(AppError::Conflict(_))
@@ -1856,11 +1888,10 @@ async fn learning_request_scope_validation_and_live_permissions_are_enforced() {
         json!({"improve_id":Uuid::new_v4(),"conditions":[CONDITION],"max_feedback":33}),
     ] {
         assert!(matches!(
-            s.improve(
+            s.retain_long_term_memory(
                 &a,
                 &Uuid::new_v4().to_string(),
-                session,
-                serde_json::from_value(value).unwrap()
+                feedback_source(session, serde_json::from_value(value).unwrap()),
             )
             .await,
             Err(AppError::Invalid(_))
@@ -1871,11 +1902,10 @@ async fn learning_request_scope_validation_and_live_permissions_are_enforced() {
     assert!(serde_json::from_value::<ImproveInput>(injected).is_err());
     for other in [&foreign, &sibling] {
         assert!(matches!(
-            s.improve(
+            s.retain_long_term_memory(
                 other,
                 "foreign-session",
-                session,
-                improve_input(Uuid::new_v4(), 32)
+                feedback_source(session, improve_input(Uuid::new_v4(), 32)),
             )
             .await,
             Err(AppError::NotFound)
@@ -2561,11 +2591,10 @@ async fn learning_oversized_first_snapshot_rolls_back_without_consuming_feedback
         before.push(count(&s, table).await);
     }
     let result = s
-        .improve(
+        .retain_long_term_memory(
             &a,
             "oversized-snapshot",
-            session,
-            improve_input(Uuid::new_v4(), 32),
+            feedback_source(session, improve_input(Uuid::new_v4(), 32)),
         )
         .await;
     assert!(matches!(result, Err(AppError::Invalid(_))));

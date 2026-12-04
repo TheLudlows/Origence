@@ -7,6 +7,13 @@
 最新本地检查见首节；后续历史结果只适用于各自注明的提交，不代表本次 CI 状态。
 当前能力和后续工作见 [STATUS](STATUS.md)，本文只登记证据与限制。
 
+## 2026-12-04 · 用 Retain 提交会话经验（#216 P1）
+
+基线为 `9e3fa57e5f6634e24ff76988f0303d5d2141876d`。HTTP 和 MCP 的显式 Retain 共用同一作业入口。原会话 Improve POST 返回 404，状态读取仍由 `GET /v1/improvements/{id}` 提供。
+
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline --all-targets -j 2 -- -D warnings` 通过。`cargo test --locked --offline --test local learning_loop:: -- --test-threads=2` 通过 23 项，`cargo test --locked --offline --test local -- --test-threads=4` 通过全部 198 项。新入口覆盖 HTTP、MCP 和 Rust 库复用回执、改变负载冲突、冻结反馈、跨工作区隔离、作业恢复、发布、撤回和 Learning 作为 Skill 证据。
+- 用真实 Origence 二进制分别接入嵌入 SDK 和独立 HTTP AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`，在新建合成库验证直接 Retain 的跨协议幂等、冲突、发布和召回，以及旧 POST、越权、未配置提取模型和原始归档回读。反馈提炼成功由固定模型夹具覆盖。实际模型质量和生产负载未测。
+
 ## 2026-12-04 · Run 后端退役与会话归档（#216 P0）
 
 基线为合入盘点的 `377a02663b9306f1198a06cb9a332d7ec4dedcee`，项目所有者确认无实际部署、外部 Run 调用或必须保留的 Run 证据。验证使用新建合成库及其副本。旧 Run schema 启动时会被拒绝，回归核对文件字节不变。

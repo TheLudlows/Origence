@@ -153,7 +153,7 @@ The Node.js UI uses these and the HTTP endpoints below. It never opens databases
 | `POST /v1/memories` | `{fact_key,content}` (`publish_if_authorized` is deprecated and accepted without effect) → `asset_id`, `source_event_id`, and `job_id`, `state:"accepted"`. `conflict` indicates append to an existing fact. |
 | `POST /v1/memories/identified` | `{identity:{subject:{kind,stable_id},predicate,context:{}},content}` → `asset_id` / `source_event_id` / `job_id`. The same scoped identity reuses the content item. `conflict` indicates an existing version. |
 | `POST /v1/memories/lookup` | Complete `{subject,predicate,context:{}}`, readable with a Workspace Key. Returns the same current published view as `GET /v1/assets/{id}`. No Idempotency-Key or content item creation. |
-| `POST /v1/memories/retain` | Submit fact text, selected feedback, or an experience with human confirmation or a pinned document version. Returns a job receipt. [Long-term memory contract](contracts/memory-consolidation.md) |
+| `POST /v1/memories/retain` | Entry point for memory writes in new Agent integrations. Submit fact text, request verification of feedback from your private session, or submit an experience with human confirmation or a pinned document version. Returns a job receipt. [Long-term memory contract](contracts/memory-consolidation.md) |
 | `POST /v1/memories/long-term/recall` | Retrieve facts and experiences together by query. |
 | `POST /v1/memories/long-term/lookup` | Read fact details by exact identity. |
 | `GET /v1/memories/long-term/{id}` | Read fact details by ID. |
@@ -363,7 +363,7 @@ Locators use the original source and byte ranges from memory semantics. New extr
 
 ## Session archiving and idempotent feedback
 
-Callers explicitly submit SessionTurn archives. `state:"archived"` confirms archival and `state:"recorded"` confirms feedback. Submit experience [directly](contracts/memory-consolidation.md#写入), or use [Improve](#explicit-improve--learning) to derive it from archives and feedback.
+Callers explicitly submit SessionTurn archives. `state:"archived"` confirms archival and `state:"recorded"` confirms feedback. Use Retain to [submit experience directly](contracts/memory-consolidation.md#写入) or [derive Learning from feedback](#use-retain-to-derive-learning-from-feedback).
 
 Reading and writing archive turns and feedback require the Workspace Key. `session_id` must be bound to the authenticated logical key. Tenant, workspace, and logical key are authentication-derived. Reads, writes, and retries recheck credential validity. session_id, turn_id, feedback_id, and evidence UUIDs must be non-nil. POST requires `Idempotency-Key`. Unknown fields, missing required fields, and unknown enum values are rejected.
 
@@ -425,11 +425,11 @@ question and answer separately, cut at a character boundary. Meaning present onl
 answer's tail is outside the vector projection. `allow_partial` permits keyword fallback when
 embedding is unavailable.
 
-## Explicit Improve → Learning
+## Use Retain to derive Learning from feedback
 
 New databases only. Existing extraction configuration provides proposals and independent verification without an additional provider, trigger, rank reweighting, or identity override. Call explicitly.
 
-- `POST /v1/sessions/{session_id}/improve` (Workspace Key, Idempotency-Key). `{improve_id,conditions:["仅在 staging 发布时"],max_feedback:32}`. improve_id must be non-nil and body immutable. conditions is required with 1–8 distinct nonblank entries, each at most 256 UTF-8 bytes. max_feedback defaults to 32, range 1–32.
+- Send `{"experience":{"session_id":"<private session UUID>","improve":{"improve_id":"<operation UUID>","conditions":["staging releases only"],"max_feedback":32}}}` to `POST /v1/memories/retain` with a Workspace Key and `Idempotency-Key`. MCP `context_memory_retain` takes the same `experience` and an `idempotency_key`. `improve_id` must be a non-nil UUID. Reuse the same payload on retry. `conditions` requires 1–8 distinct nonblank entries of up to 256 UTF-8 bytes each. `max_feedback` defaults to 32 and accepts 1–32.
 - `GET /v1/improvements/{improve_id}` (Workspace Key). Returns status, parent job, frozen watermark, counts, persisted proposal/verification state, Learning child jobs, and safe errors. Frozen Q&A and raw model responses are omitted. These administrative fields remain readable after dependency withdrawal.
 - `GET /v1/learnings/{learning_id}` (original logical key only). Returns still-valid published Learning with public statement, conditions, and private support pointers without original Q&A quotes. The owning workspace can reuse the public content and conditions through Search/Bundle.
 
