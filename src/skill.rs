@@ -66,7 +66,7 @@ pub struct SkillPackage {
     pub digest: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SkillDiscoveryInput {
     pub query: String,

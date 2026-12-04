@@ -67,12 +67,40 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
     let peer = peer["token"].as_str().unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
-    let app = origence::api::router(service.clone());
+    let app =
+        origence::api::router_with_mcp(service.clone(), origence::api::McpHttpConfig::default());
     let host = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let writer_client = HostClient::new(&base, writer.token.clone()).unwrap();
     let admin_client = HostClient::new(&base, administrator).unwrap();
     let peer_client = HostClient::new(&base, peer.to_owned()).unwrap();
     let foreign_client = HostClient::new(&base, other.token.clone()).unwrap();
+    let transport = reqwest::Client::new();
+    let mcp_discover = async |token: &str, args: &Value| {
+        let response: Value = transport
+            .post(format!("{base}/mcp"))
+            .bearer_auth(token)
+            .header("Accept", "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", "2025-11-25")
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                "params":{"name":"context_skill_discover","arguments":args}}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if let Some(error) = response.get("error") {
+            return Err(error.clone());
+        }
+        assert_ne!(response["result"]["isError"], true);
+        Ok(serde_json::from_str::<Value>(
+            response["result"]["content"][0]["text"].as_str().unwrap(),
+        )
+        .unwrap())
+    };
+
     let first = writer_client
         .call(
             Method::POST,
@@ -161,6 +189,10 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
             .call(Method::POST, discover, Some(&named), None)
             .await
             .unwrap()["hits"],
+        json!([])
+    );
+    assert_eq!(
+        mcp_discover(&writer.token, &named).await.unwrap()["hits"],
         json!([])
     );
     cli(&base, &other.token, &["candidate", &candidate], false).await;
@@ -293,6 +325,24 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
             "scan_exhausted":false
         })
     );
+    assert_eq!(mcp_discover(peer, &named).await.unwrap(), named_result);
+    assert_eq!(
+        mcp_discover(&other.token, &named).await.unwrap()["hits"],
+        json!([])
+    );
+    let unknown = json!({"query":"synthetic-check","workspace_id":scope.workspace_id});
+    assert_eq!(
+        mcp_discover(peer, &unknown).await.unwrap_err()["code"],
+        -32602
+    );
+    let invalid_limit = json!({"query":"synthetic-check","limit":0});
+    let error = mcp_discover(peer, &invalid_limit).await.unwrap_err();
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("INVALID_ARGUMENT:")
+    );
     let task = json!({"query":"Please verify outputs before reporting"});
     let task_result = peer_client
         .call(Method::POST, discover, Some(&task), None)
@@ -302,8 +352,13 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
     assert_eq!(first_hit["skill_id"], skill);
     assert_eq!(first_hit["exact_name"], false);
     assert_eq!(first_hit["matched_terms"], json!(["outputs", "verify"]));
+    let mcp_task_result = mcp_discover(peer, &task).await.unwrap();
+    assert_eq!(mcp_task_result, task_result);
+    let mcp_download = mcp_task_result["hits"][0]["download_path"]
+        .as_str()
+        .unwrap();
     let loaded = peer_client
-        .call(Method::GET, &download, None, None)
+        .call(Method::GET, mcp_download, None, None)
         .await
         .unwrap();
     assert_eq!(loaded["manifest"]["version"], 2);
@@ -415,6 +470,8 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
         .await
         .unwrap();
     assert_eq!(remaining["hits"][0]["version"], 1);
+    assert_eq!(mcp_discover(peer, &named).await.unwrap(), remaining);
+
     assert!(matches!(
         peer_client.call(Method::GET, &download, None, None).await,
         Err(origence::error::AppError::NotFound)
@@ -436,6 +493,18 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
             .unwrap()["hits"],
         json!([])
     );
+    assert_eq!(mcp_discover(peer, &named).await.unwrap()["hits"], json!([]));
+    assert!(matches!(
+        peer_client
+            .call(
+                Method::GET,
+                remaining["hits"][0]["download_path"].as_str().unwrap(),
+                None,
+                None
+            )
+            .await,
+        Err(origence::error::AppError::NotFound)
+    ));
     cli(&base, &writer.token, &["withdraw", &skill, "1"], true).await;
     cli(&base, &writer.token, &["package", &skill, "1"], false).await;
     host.abort();

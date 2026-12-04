@@ -4,5 +4,6 @@ mod foundation;
 mod global_knowledge;
 mod http;
 mod mcp_http;
+pub(crate) use foundation::skill_discovery_response;
 pub use http::{router, router_with_mcp};
 pub use mcp_http::McpHttpConfig;

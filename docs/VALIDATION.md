@@ -9,6 +9,12 @@
 
 `cargo test --locked --offline --test skill-workflow -j 2` 的默认特性在同一 HTTP 用例中打开真实嵌入式 AnySeek。MCP Skill 发现与两端真实客户端验收另行验证。
 
+### Skill 的显式只读 MCP 发现
+
+基于 #234 的 HTTP 头 `3b438c3a5200f1cb8cd8392026a277b25cd5ef34`，Linux Rust 1.98.0。只读工具 `context_skill_discover` 复用相同发现请求、服务和响应。定向 `cargo test --locked --offline --no-default-features --features host --test skill-workflow -j 2` 两项通过。既有真实 TCP 回归验证 HTTP 与 MCP 按名称和任务命中同一固定版本、用同密钥下载，排除草稿、外空间、未授权字段、越界限额，复验 package 撤回和来源撤回。
+
+独立 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` 的真实宿主合成复验通过，固定版本下载、跨空间排除和两种撤回结果与 HTTP 一致。普通 MCP 搜索仍只执行既有检索。共享脚本只新增该只读工具自己的名单和 schema 断言。单独运行在旧知识库字段清单处失败，工作树外将此增量应用到 [#231 精确脚本](https://github.com/TheLudlows/Origence/blob/45810bf5a47f76c21c931f438c3184f746cdcdc0/tools/mcp_smoke.py) 后，完整 MCP 冒烟通过。另确认该脚本增量可在已应用 #232 schema 增量的临时副本上正常应用。真实客户端加载与实际任务验收仍待执行。
+
 ## 2026-12-04 · Windows CI 精简
 
 基线 `7b09e9a24a262b6148b1c29d182d35dd7b56c16c`。Windows 作业以合并提交第一父提交核对 PR 基线。差异仅涉及 `docs/` 下的 Markdown 或根目录的 `README.md`、`README.zh-CN.md` 时跳过重型步骤。主干推送、代码或配置改动、基线无法确认和空差异走完整验证。构建脚本由选中的 Cargo 构建或测试命令生成所需的库，移除单独的库预构建。

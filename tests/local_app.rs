@@ -942,6 +942,7 @@ async fn local_host_http_mcp_models_and_recovery() {
             "context_resolve",
             "context_search",
             "context_session",
+            "context_skill_discover",
             "context_turn_archive",
             "context_turn_get",
         ])

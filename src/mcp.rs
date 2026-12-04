@@ -1,4 +1,5 @@
 use crate::{
+    api::skill_discovery_response,
     consolidation::RecallInput,
     error::AppError,
     long_term_memory::{
@@ -7,6 +8,7 @@ use crate::{
     memory_identity::MemoryIdentity,
     service::Service,
     session::SessionTurnInput,
+    skill::SkillDiscoveryInput,
     types::{AuthContext, ResolveInput, SearchInput},
 };
 use rmcp::{
@@ -246,6 +248,22 @@ impl ContextMcp {
             self.service
                 .archive_turn(&self.identity, &key, session, input.turn)
                 .await,
+        )
+    }
+
+    #[tool(
+        description = "Explicitly find published Skills you can download by name or task description. Returns matched terms and a fixed-version download path for each hit.",
+        annotations(read_only_hint = true)
+    )]
+    async fn context_skill_discover(
+        &self,
+        Parameters(input): Parameters<SkillDiscoveryInput>,
+    ) -> std::result::Result<CallToolResult, ErrorData> {
+        result(
+            self.service
+                .discover_skills(&self.identity, input)
+                .await
+                .map(skill_discovery_response),
         )
     }
 

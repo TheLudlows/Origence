@@ -37,6 +37,9 @@ name matches rank first, followed by the number of matched query terms, the name
 `download_path`. An eligible older version can appear after withdrawal of the latest version. If the sources for the
 latest non-withdrawn version become invalid, discovery omits that Skill. Downloads recheck the requested version and its sources.
 
+The read-only MCP tool `context_skill_discover` takes the same `{query,limit?}` and returns the same discovery result.
+Use the same workspace Key to request the hit's `download_path` and fetch that specific version.
+
 ## Retrieval diagnostics
 
 Search, Resolve, and EvidenceBundle return `retrieval:{requests,omitted_requests}`. Each row represents one AnySeek read request. It includes Origence and available backend request IDs, route, actual mode (browse/lexical/vector/hybrid/point), elapsed call time, safe error code, returned candidate count, and available backend diagnostics. Standalone service requests record HTTP status. Embedded SDK requests use null `http_status` and record SDK failure as `sdk_error`. Browse includes candidate preflight. Point reads fetch one verified record identity and leave query diagnostics and `visible_seq` null. An expired embedded point-read wait is recorded as `sdk_timeout`.

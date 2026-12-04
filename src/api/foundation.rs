@@ -3,7 +3,9 @@ use super::http::auth;
 use crate::{
     error::Result,
     service::Service,
-    skill::{SkillCandidateInput, SkillPackage, SkillReviewInput, SkillReviewPacket},
+    skill::{
+        SkillCandidateInput, SkillDiscovery, SkillPackage, SkillReviewInput, SkillReviewPacket,
+    },
     skill_candidate::SelectedExperience,
 };
 use axum::{
@@ -128,6 +130,10 @@ async fn discover_skills(
     Json(input): Json<crate::skill::SkillDiscoveryInput>,
 ) -> Result<impl axum::response::IntoResponse> {
     let result = s.discover_skills(&auth(&s, &h).await?, input).await?;
+    Ok(super::http::uncached_json(skill_discovery_response(result)))
+}
+
+pub(crate) fn skill_discovery_response(result: SkillDiscovery) -> Value {
     let hits: Vec<_> = result.hits.into_iter().map(|hit| {
         json!({
             "skill_id": hit.skill_id,
@@ -139,9 +145,7 @@ async fn discover_skills(
             "download_path": format!("/v1/skills/{}/versions/{}/package", hit.skill_id, hit.version),
         })
     }).collect();
-    Ok(super::http::uncached_json(
-        json!({"hits": hits, "scan_exhausted": result.scan_exhausted}),
-    ))
+    json!({"hits": hits, "scan_exhausted": result.scan_exhausted})
 }
 
 async fn skill_package(

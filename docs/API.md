@@ -42,6 +42,9 @@ Improve 和支持记录的私有指针仅返回给所属逻辑 Key。成员通�
 `download_path`。撤回最新版本后，仍有效的旧版本可以被发现。最新未撤回版本的来源失效时，该 Skill 从发现结果移除。
 下载时重新核对所请求版本及其来源。
 
+MCP 的只读工具 `context_skill_discover` 接受同样的 `{query,limit?}`，并返回同一发现结果。
+客户端用同一工作区 Key 请求命中项的 `download_path`，可下载响应指定的固定版本。
+
 ## 检索诊断
 
 Search、Resolve 与 EvidenceBundle 返回 `retrieval:{requests,omitted_requests}`。
