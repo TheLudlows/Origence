@@ -1,5 +1,7 @@
 # Origence · Unified data foundation for AI agents
 
+> Historical document. #216 retires the Run and Trace interfaces described here. See the [current API](../API.en.md).
+
 **English** · [简体中文](agent-data-foundation.md)
 
 The first-release contract baseline is v0.8 (2026-11-16). This document describes the target architecture and initial acceptance.

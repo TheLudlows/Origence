@@ -2,6 +2,8 @@
 
 **English** · [简体中文](run-verification.zh-CN.md)
 
+> Historical document. #216 retires the Run and Trace interfaces described here. See the [current API](../API.en.md).
+
 Baseline: `293e2bf6af3b180d43c8050731047b552ac07519`.
 
 Run owners can link an external assessment or transcribe its result. The platform performs no verification of external assessments or verifier identities. The server

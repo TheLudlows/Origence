@@ -910,6 +910,25 @@ async fn local_host_http_mcp_models_and_recovery() {
         assert_eq!(hit["locator"]["page"], page);
         assert_eq!(hit["locator"]["parser"], "pdf-oxide-0.3.78-v1");
         assert_eq!(hit["locator"]["byte_start"], 0);
+        let bundle = post(
+            &http,
+            &base,
+            token,
+            "/v1/context",
+            json!({"query":query,"routes":[{"route":"knowledge"}]}),
+        )
+        .await;
+        let provenance = bundle["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| &item["provenance"])
+            .find(|provenance| provenance["asset_id"] == document["asset_id"])
+            .expect("Context Bundle must cite the published PDF");
+        assert_eq!(provenance["asset_version"], 1);
+        assert_eq!(provenance["source_event_id"], hit["source_event_id"]);
+        assert_eq!(provenance["chunk_id"], hit["chunk_id"]);
+        assert_eq!(provenance["locator"], hit["locator"]);
     }
     let invalid_file = http
         .post(format!("{base}/v1/files?name=invalid.pdf&format=pdf"))
@@ -1075,10 +1094,6 @@ async fn local_host_http_mcp_models_and_recovery() {
     assert_eq!(
         tool_names,
         std::collections::BTreeSet::from([
-            "context_run_create",
-            "context_run_prepare",
-            "context_run_report",
-            "context_run_get",
             "context_bundle",
             "context_get",
             "context_memory_recall",

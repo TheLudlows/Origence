@@ -30,6 +30,7 @@ impl SqliteTx {
             .fetch_optional(&mut *self.tx).await.map_err(sqlite_err)
     }
 
+    #[cfg(feature = "host")]
     pub(super) async fn archive_source_active(&mut self, source: Uuid) -> StorageResult<bool> {
         sqlite_db::query_scalar(
             "SELECT state='active' FROM oc_events WHERE tenant_id=? AND workspace_id=? AND id=?",
@@ -43,6 +44,7 @@ impl SqliteTx {
         .ok_or(StorageError::NotFound)
     }
 
+    #[cfg(feature = "host")]
     pub(crate) async fn native_archive_turn_for_source(
         &mut self,
         source: Uuid,
@@ -55,6 +57,7 @@ impl SqliteTx {
     }
 
     /// Resolve stored provenance in this scope without reading the archive body.
+    #[cfg(feature = "host")]
     pub(crate) async fn native_archive_turn_for_source_local(
         &mut self,
         source: Uuid,

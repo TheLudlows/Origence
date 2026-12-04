@@ -28,8 +28,6 @@ pub struct SkillCli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Read an owner-only fixed Run prefix address; does not read or disclose its prose.
-    RunSource { run_id: Uuid, through_sequence: i64 },
     /// Read an exact asset/Learning address; no implicit latest version.
     AssetSource { asset_id: Uuid, version: i32 },
     /// Save deterministic prefill or a human edit from SelectedExperience JSON. Zero creates.
@@ -72,21 +70,6 @@ impl SkillCli {
         let token = std::env::var("OC_API_KEY").map_err(|_| AppError::Unauthorized)?;
         let client = HostClient::new(&self.server_url, token)?;
         match self.command {
-            Command::RunSource {
-                run_id,
-                through_sequence,
-            } => {
-                let mut value = client
-                    .call(
-                        Method::GET,
-                        &format!("/v1/runs/{run_id}/prefix?through_sequence={through_sequence}"),
-                        None,
-                        None,
-                    )
-                    .await?;
-                value["kind"] = json!("run");
-                Ok(value)
-            }
             Command::AssetSource { asset_id, version } => {
                 if version <= 0 {
                     return Err(AppError::Invalid("positive exact version required".into()));

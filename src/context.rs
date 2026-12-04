@@ -16,45 +16,20 @@ impl Service {
         auth: &AuthContext,
         input: EvidenceInput,
     ) -> Result<EvidenceBundle> {
-        self.observe_context(auth, input, true).await.0
-    }
-
-    pub(crate) async fn observed_evidence_bundle(
-        &self,
-        auth: &AuthContext,
-        input: EvidenceInput,
-    ) -> (
-        Result<EvidenceBundle>,
-        crate::retrieval_diagnostics::RetrievalDiagnostics,
-    ) {
-        // Server-prepared Run snapshots retain their existing citation contract.
-        self.observe_context(auth, input, false).await
-    }
-
-    async fn observe_context(
-        &self,
-        auth: &AuthContext,
-        input: EvidenceInput,
-        include_long_term: bool,
-    ) -> (
-        Result<EvidenceBundle>,
-        crate::retrieval_diagnostics::RetrievalDiagnostics,
-    ) {
         let (mut result, observations) = crate::retrieval_diagnostics::capture(Box::pin(
-            self.evidence_bundle_inner(auth, input, include_long_term),
+            self.evidence_bundle_inner(auth, input),
         ))
         .await;
         if let Ok(bundle) = &mut result {
-            bundle.retrieval = observations.clone();
+            bundle.retrieval = observations;
         }
-        (result, observations)
+        result
     }
 
     async fn evidence_bundle_inner(
         &self,
         auth: &AuthContext,
         mut input: EvidenceInput,
-        include_long_term: bool,
     ) -> Result<EvidenceBundle> {
         input
             .validate()
@@ -133,8 +108,7 @@ impl Service {
             }
             bundle.routes.push(accounting);
         }
-        let facts = if include_long_term
-            && input.memory_identity.is_none()
+        let facts = if input.memory_identity.is_none()
             && input
                 .routes
                 .iter()
@@ -170,8 +144,7 @@ impl Service {
         let mut memory_accounting = bundle
             .routes
             .iter_mut()
-            .find(|r| r.route == EvidenceRoute::Memory)
-            .filter(|_| include_long_term);
+            .find(|r| r.route == EvidenceRoute::Memory);
         if let Some(accounting) = memory_accounting.as_deref_mut() {
             bundle.conflict_assessment = "explicit_single_value_identity_only_within_recalled_candidates; consolidated_conflicts_at_selected_business_time; general_prose_not_assessed".into();
             let as_of_ms = input.as_of_ms.unwrap_or_else(now_ms);

@@ -233,26 +233,13 @@ async fn skill_edits_targets_and_sources_invalidate_publication() {
 }
 
 #[tokio::test]
-async fn skill_private_run_basis_survives_administrator_rotation() {
+async fn skill_asset_basis_survives_administrator_rotation() {
     let f = Fixture::new().await;
-    let run = Uuid::new_v4();
     let candidate = Uuid::new_v4();
     let review = Uuid::new_v4();
     let skill = Uuid::new_v4();
     let mut tx = f.store.begin(f.owner.clone()).await.unwrap();
-    tx.create_private_run(&crate::run::RunInput {
-        run_id: run,
-        summary: "PRIVATE original task".into(),
-    })
-    .await
-    .unwrap();
-    let digest = tx.private_run_prefix_digest(run, 0).await.unwrap();
-    let mut input = f.input.clone();
-    input.sources = vec![SkillSource::Run {
-        run_id: run,
-        through_sequence: 0,
-        digest,
-    }];
+    let input = f.input.clone();
     tx.save_skill_candidate(candidate, 0, &input).await.unwrap();
     let packet = tx
         .submit_skill_review(candidate, review, &f.review(1, skill))
@@ -273,7 +260,6 @@ async fn skill_private_run_basis_survives_administrator_rotation() {
             .to_string()
             .contains("PRIVATE")
     );
-    assert!(tx.private_run_trace(run, 0, 10).await.is_err());
     tx.decide_skill_review(review, &packet.digest, true)
         .await
         .unwrap();

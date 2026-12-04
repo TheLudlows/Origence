@@ -68,15 +68,6 @@ async function run() {
       if (path === `${base}/${singleWorkspace}/${threadPath}` ||
           path === `${base}/${singleWorkspace}/sessions/${singleWorkspace}/turns`)
         return send({ turns: [{ sequence: 1, session_id: singleWorkspace, turn_id: beta, source_event_id: excluded, created_at: 1770000000000, question: "管理员可见问题", answer: "管理员查看原始会话" }], next_after: null });
-      if (path === `${base}/${singleWorkspace}/runs/overview`)
-        return send({ scope: "workspace", created_runs: 1, series: [] });
-      if (path === `${base}/${singleWorkspace}/runs`)
-        return send({ scope: "workspace", items: [{ run_id: alpha, status: "unknown", created_at_ms: 1770000000000,
-          is_owner: false, can_read_trace: true }], next_after: null });
-      if (path === `${base}/${singleWorkspace}/runs/${alpha}`)
-        return send({ is_owner: false, run: { summary: "Trace sample" }, events: [{ sequence: 1,
-          recorded_at_ms: 1770000000000, evidence_origin: "reported", references: [],
-          report: { reporter: "client", event: { kind: "result_reported", outcome: "success" } } }], next_after: null });
       if (path === `${base}/${singleWorkspace}/assets`)
         return send({ items: [{ asset_id: alpha, title: "Unnormalized evidence", version: 1 }], next_after: null });
       if (path === `${base}/${singleWorkspace}/assets/${alpha}`)
@@ -88,11 +79,7 @@ async function run() {
     if (req.headers.authorization === `Bearer ${workspaceKey}`) {
       if (path === "/v1/whoami") return send({ id: singleWorkspace, workspace_id: singleWorkspace, role: "workspace" });
       if (path === "/v1/workspaces") return send({ workspaces: [{ workspace_id: singleWorkspace, name: "Alpha space", role: "workspace", is_default: true }] });
-      if (path === "/admin/agents") return send({ workspace_id: singleWorkspace, window_seconds: 300, capacity_reached: false,
-        items: [{ role: "workspace", observation: { credential_id: singleWorkspace, client_kinds: ["codex"],
-          active_requests: 1, last_seen_at_ms: 1770000000000 } }] });
       if (path === `/v1/assets/${alpha}`) return send(knowledge);
-      if (path === `/v1/assets/${alpha}/runs`) return send({ items: [], next_after: null });
       if (path === "/v1/assets") return send({ items: [knowledge], next_after: null });
       if (path === "/v1/search" && submission?.state === "approved")
         return send({ hits: [{ ...knowledge, asset_id: publication, scope: "global", locator: { byte_start: 0 } }] });
@@ -255,7 +242,7 @@ async function run() {
     await keyPage.getByRole("button", { name: "下架", exact: true }).click();
     await keyPage.getByText(/v1 · 已下架/).waitFor();
     console.log("PASS global knowledge submission, deployment review, browsing, and withdrawal (synthetic HTTP, Chromium)");
-    console.log("PASS deployment administrator sign-in, workspace browsing, and session, Run and memory reads (synthetic HTTP, Chromium)");
+    console.log("PASS deployment administrator sign-in, workspace browsing, session reads, and memory reads (synthetic HTTP, Chromium)");
     console.log("PASS console login, administrator account reload, scoped workspace Key mode, keyboard focus and sign-out (synthetic HTTP, Chromium)");
   } finally {
     await browser?.close();

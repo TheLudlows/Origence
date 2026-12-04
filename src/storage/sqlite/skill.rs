@@ -24,42 +24,23 @@ impl SqliteTx {
             .fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?.ok_or(StorageError::NotFound)?;
         decode(&content)
     }
-    async fn check_skill_sources(
-        &mut self,
-        owner: Uuid,
-        sources: &[SkillSource],
-    ) -> StorageResult<()> {
-        for source in sources {
-            match source {
-                SkillSource::Asset {
-                    asset_id,
-                    version,
-                    content_sha256,
-                } => {
-                    // Reuse exact-version source/semantic/Learning guards; never bypass
-                    // withdrawn supporting evidence by checking just a cached digest.
-                    let value = self.asset_view_inner(*asset_id, Some(*version)).await?;
-                    if value["content_hash"].as_str() != Some(content_sha256) {
-                        return Err(StorageError::NotFound);
-                    }
-                }
-                SkillSource::Run {
-                    run_id,
-                    through_sequence,
-                    digest,
-                } => {
-                    if self
-                        .run_prefix_digest_for_owner(owner, *run_id, *through_sequence)
-                        .await?
-                        != *digest
-                    {
-                        return Err(StorageError::NotFound);
-                    }
-                }
+    async fn check_skill_sources(&mut self, sources: &[SkillSource]) -> StorageResult<()> {
+        for SkillSource::Asset {
+            asset_id,
+            version,
+            content_sha256,
+        } in sources
+        {
+            // Reuse exact-version source/semantic/Learning guards; never bypass
+            // withdrawn supporting evidence by checking just a cached digest.
+            let value = self.asset_view_inner(*asset_id, Some(*version)).await?;
+            if value["content_hash"].as_str() != Some(content_sha256) {
+                return Err(StorageError::NotFound);
             }
         }
         Ok(())
     }
+
     /// Save a private candidate revision. Expected zero creates; edits append,
     /// never overwrite, and make approvals for older revisions unusable.
     pub async fn save_skill_candidate(
@@ -87,7 +68,7 @@ impl SqliteTx {
                 return Err(StorageError::NotFound);
             }
             if current == next && self.skill_revision(id, current).await? == *input {
-                self.check_skill_sources(owner, &input.sources).await?;
+                self.check_skill_sources(&input.sources).await?;
                 return Ok(current);
             }
             if current != expected_revision {
@@ -96,7 +77,7 @@ impl SqliteTx {
         } else if expected_revision != 0 {
             return Err(StorageError::Conflict("Skill candidate missing".into()));
         }
-        self.check_skill_sources(owner, &input.sources).await?;
+        self.check_skill_sources(&input.sources).await?;
         if old.is_none() {
             sqlite_db::query("INSERT INTO oc_skill_candidates(tenant_id,workspace_id,id,owner_key_id,current_revision) VALUES(?,?,?,?,?)")
                 .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(id).bind(owner).bind(i64::from(next))
@@ -120,7 +101,7 @@ impl SqliteTx {
             return Err(StorageError::NotFound);
         }
         let input = self.skill_revision(id, revision).await?;
-        self.check_skill_sources(owner, &input.sources).await?;
+        self.check_skill_sources(&input.sources).await?;
         Ok(json!({"candidate_id":id,"revision":revision,"input":input}))
     }
     /// Owner explicitly discloses only the package and selected basis.
@@ -152,7 +133,7 @@ impl SqliteTx {
             return Err(StorageError::Forbidden);
         }
         let content = self.skill_revision(candidate, current).await?;
-        self.check_skill_sources(owner, &content.sources).await?;
+        self.check_skill_sources(&content.sources).await?;
         if crate::skill_candidate::selected_basis(&content)?
             .is_some_and(|basis| basis != input.basis)
         {
@@ -235,7 +216,7 @@ impl SqliteTx {
             return Err(StorageError::Conflict("Skill revision changed".into()));
         }
         let content = self.skill_revision(candidate, revision).await?;
-        self.check_skill_sources(owner, &content.sources).await?;
+        self.check_skill_sources(&content.sources).await?;
         let published: bool = sqlite_db::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM oc_skill_packages WHERE tenant_id=? AND workspace_id=? AND review_id=? AND NOT withdrawn)",
         )
@@ -260,12 +241,12 @@ impl SqliteTx {
         if stored != digest {
             return Err(StorageError::Conflict("Skill review digest changed".into()));
         }
-        let (owner, current) = self.skill_head(candidate).await?;
+        let (_, current) = self.skill_head(candidate).await?;
         if current != revision {
             return Err(StorageError::Conflict("Skill revision changed".into()));
         }
         let content = self.skill_revision(candidate, revision).await?;
-        self.check_skill_sources(owner, &content.sources).await?;
+        self.check_skill_sources(&content.sources).await?;
         let next = if approve { "approved" } else { "rejected" };
         if decision == next {
             return Ok(());
@@ -308,7 +289,7 @@ impl SqliteTx {
             return Err(StorageError::Conflict("Skill revision changed".into()));
         }
         let content = self.skill_revision(candidate, revision).await?;
-        self.check_skill_sources(owner, &content.sources).await?;
+        self.check_skill_sources(&content.sources).await?;
         let packet: SkillReviewPacket = decode(&packet)?;
         let package = content.draft.package(&packet.target, self.scope)?;
         if package != packet.package {
@@ -331,8 +312,8 @@ impl SqliteTx {
                 "Skill version must follow published history".into(),
             ));
         }
-        sqlite_db::query("INSERT INTO oc_skill_packages(tenant_id,workspace_id,skill_id,version,review_id,owner_key_id,sources,package_digest,created_at) VALUES(?,?,?,?,?,?,?,?,?)")
-            .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(target.skill_id).bind(i64::from(target.version)).bind(review).bind(owner)
+        sqlite_db::query("INSERT INTO oc_skill_packages(tenant_id,workspace_id,skill_id,version,review_id,sources,package_digest,created_at) VALUES(?,?,?,?,?,?,?,?)")
+            .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(target.skill_id).bind(i64::from(target.version)).bind(review)
             .bind(encode(&content.sources)?).bind(&package.digest).bind(now_ms()).execute(&mut *self.tx).await.map_err(sqlite_err)?;
         self.audit(
             "skill.published",
@@ -345,10 +326,10 @@ impl SqliteTx {
     /// Live-authorized distribution; no private provenance or review basis returned.
     pub async fn skill_package(&mut self, id: Uuid, version: u32) -> StorageResult<SkillPackage> {
         self.check_permission(Permission::Read).await?;
-        let (owner,review,sources,digest):(Uuid,Uuid,String,String)=sqlite_db::query_as("SELECT owner_key_id,review_id,sources,package_digest FROM oc_skill_packages WHERE tenant_id=? AND workspace_id=? AND skill_id=? AND version=? AND NOT withdrawn")
+        let (review,sources,digest):(Uuid,String,String)=sqlite_db::query_as("SELECT review_id,sources,package_digest FROM oc_skill_packages WHERE tenant_id=? AND workspace_id=? AND skill_id=? AND version=? AND NOT withdrawn")
             .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(id).bind(i64::from(version))
             .fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?.ok_or(StorageError::NotFound)?;
-        self.check_skill_sources(owner, &decode::<Vec<SkillSource>>(&sources)?)
+        self.check_skill_sources(&decode::<Vec<SkillSource>>(&sources)?)
             .await?;
         // The accepted review packet owns the frozen bytes. Open it only
         // through this published pointer and return only the distributable part.

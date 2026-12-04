@@ -60,10 +60,6 @@ TOOL_FIELDS = {
         "query": "string", "identity": "object", "version": "integer", "as_of_ms": "integer",
         "limit": "integer", "applicability_context": "array",
     },
-    "context_run_create": {"run_id": "string", "summary": "string"},
-    "context_run_prepare": {"run_id": "string", "event_id": "string", "context": "object"},
-    "context_run_report": {"run_id": "string", "report": "object"},
-    "context_run_get": {"run_id": "string", "after": "integer", "limit": "integer"},
     "context_session": {},
     "context_turn_get": {"turn_id": "string"},
     "context_turn_archive": {"turn": "object"},
@@ -396,10 +392,6 @@ def check_tools(mcp):
         root = tool["inputSchema"]
         schemas[name] = root
         required = {
-            "context_run_create": ["run_id", "summary"],
-            "context_run_prepare": ["run_id", "event_id", "context"],
-            "context_run_report": ["run_id", "report"],
-            "context_run_get": ["run_id"],
             "context_get": ["asset_id"], "context_session": [],
             "context_memory_retain": ["idempotency_key"],
             "context_memory_recall": [],
@@ -407,13 +399,6 @@ def check_tools(mcp):
         }.get(name, ["query"])
         properties = schema_object(root, root, TOOL_FIELDS[name], required,
                                    closed=name != "context_get")
-        if name.startswith("context_run_"):
-            if name == "context_run_get":
-                require(properties["after"].get("default") == 0, "Run cursor default changed")
-                require(nullable(root, properties["limit"]), "Run limit no longer accepts null")
-            if name == "context_run_prepare":
-                schema_object(root, properties["context"], TOOL_FIELDS["context_bundle"], ["query"])
-            continue
         if name in ("context_session", "context_turn_get"):
             continue
         if name == "context_turn_archive":

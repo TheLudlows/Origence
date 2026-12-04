@@ -83,7 +83,6 @@ pub struct RetrievalDiagnostics {
     /// Most recent requests in execution order; earlier omissions are explicit.
     pub requests: Vec<QueryObservation>,
     pub omitted_requests: usize,
-    // Omit a missing observation so old prepared bundle digests still verify.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_query_embedding: Option<ContextQueryEmbedding>,
 }

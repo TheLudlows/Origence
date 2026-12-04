@@ -115,7 +115,7 @@ data directory’s inherited ACL. To pause an installer-managed configuration, r
 with the original `--agent` selection, then restart the terminal and client. With a manual installation,
 clear the variable and restart the client. Staged turns can retry if the same configuration is enabled again.
 
-With the 0.5.0 or later plugin and corresponding server, **Sessions** lists archived Codex and Claude Code threads. Select a thread to read its questions and answers. The hook derives a grouping ID from the native session ID. The private `session` route of
+With the 0.6.0 plugin and corresponding server, **Sessions** lists archived Codex and Claude Code threads. Select a thread to read its questions and answers. The hook derives a grouping ID from the native session ID. The private `session` route of
 `context_bundle` can recall synced turns from the same workspace and logical key. They carry unknown
 evidence use. See the [session API](API.en.md#session-archiving-and-idempotent-feedback).
 
@@ -156,4 +156,4 @@ Install Claude Code and Codex CLIs with configured model access. Prepare the cur
 python tools/anyseek_smoke.py --anyseek-binary ANYSEEK_BINARY --run python tools/live_archive_smoke.py --binary ORIGENCE_BINARY --claude-model CLAUDE_MODEL --codex-model CODEX_MODEL --report archive-result.json
 ```
 
-Claude Code runs with `--bare` and reads Anthropic credentials and endpoint from the environment. To use existing personal settings, append `--claude-settings PATH` and the runner reads these from the JSON `env`. Codex uses the OpenAI provider. Use `--codex-credential-store` to select the existing sign-in credential storage. Each run invokes real models for three client sessions in a fresh temporary workspace. The three calls share four minutes of wait time, and each waits at most 85 seconds. The clients use the archive write and read tools. The test harness checks server replay and permissions through direct HTTP requests. A new report file contains only model selection, tool names, timings, and acceptance results.
+Claude Code runs with `--bare` and reads Anthropic credentials and endpoint from the environment. To use existing personal settings, append `--claude-settings PATH` and the runner reads these from the JSON `env`. Codex uses the OpenAI provider. Use `--codex-credential-store` to select the existing sign-in credential storage. Each run invokes real models for three client sessions in a fresh temporary workspace. The three calls share four minutes of wait time, and each waits at most 85 seconds. The clients use the archive write and read tools. The harness checks idempotent archive replay and credential rotation through the authorized HTTP archive endpoint. A new report file contains only model selection, tool names, timings, and acceptance results.

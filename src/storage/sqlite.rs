@@ -42,6 +42,7 @@ mod deployment;
 mod domain;
 #[cfg(feature = "host")]
 mod full_text;
+#[cfg(feature = "host")]
 pub(crate) mod global_knowledge;
 mod identity;
 mod improve;
@@ -65,9 +66,6 @@ mod read_model_tests;
 mod relational;
 #[cfg(feature = "host")]
 pub(crate) mod retrieval;
-mod run_metering;
-mod run_verification;
-mod runs;
 mod schema;
 mod semantics;
 mod session;

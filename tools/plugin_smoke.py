@@ -386,15 +386,7 @@ def main():
                         "Client project contains standalone MCP registration")
                 require(not (project / ".claude/settings.local.json").exists() and not (project / ".codex/hooks.json").exists(),
                         "Client project contains standalone Hook registration")
-                host.token = alternate["token"]
-                require(host.request("/v1/runs?limit=1", workspace=selected)["items"] == [],
-                        "Plugin created a Run in the selected workspace")
-                host.token = home["token"]
-                require(host.request("/v1/runs?limit=1")["items"] == [],
-                        "Plugin created a Run in the default workspace")
-                host.token = alternate["token"]
-                print(f"PASS {label}: installation, workspace isolation, pinned lookup, uninstall; no automatic Runs",
-                      flush=True)
+                print(f"PASS {label}: installation, workspace isolation, pinned lookup, uninstall", flush=True)
             print("PASS startup diagnostics, packaged hooks, and workspace isolation", flush=True)
 
 

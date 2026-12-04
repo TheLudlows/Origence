@@ -2,11 +2,20 @@
 
 **English** · [简体中文](VALIDATION.md)
 
-The latest local verification was 2026-12-03. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
+The latest local verification was 2026-12-04. Each section identifies its exact source revision. The 2026-11-17 records are synchronized to main [`92258fc`](https://github.com/TheLudlows/Origence/commit/92258fc578bbdb1c21ca949ddbbcfb1729a5813a). The latest local results appear first. Historical results apply only to their listed revisions and do not describe current CI. See [STATUS](STATUS.en.md) for capabilities and follow-up work. This page records evidence and limits.
+
+## 2026-12-04 · Run backend retirement and session archiving (#216 P0)
+
+The baseline is `377a02663b9306f1198a06cb9a332d7ec4dedcee`, which includes the retirement inventory. The owner confirmed that there was no live deployment, external Run caller, or Run evidence requiring retention. Verification used fresh synthetic databases and their copies. Startup rejects the retired Run schema, and the regression checks that the file bytes are identical after rejection.
+
+- `cargo fmt --all -- --check` and strict all-target Clippy with default features and `--no-default-features --features sqlite` passed. `cargo test --locked --offline --lib --test local --test skill-workflow --no-fail-fast -j 2` passed 420 tests covering retired routes, pinned Skill sources, review and withdrawal, authorization, backup, and restore.
+- `tools/anyseek_smoke.py` and `tools/private_archive_smoke.py` passed with the embedded SDK and the standalone HTTP AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`. The standalone fixture also passed `tools/mcp_smoke.py` and `tools/ui_smoke.py`. Withdrawal during native ranking invalidates the in-flight Context request with a 503. A new request keeps only the remaining authorized private evidence. The HTTP PDF regression checks Context citations against the published source, page and byte locator, and original file.
+- The installed Hook commands for both plugins passed with synthetic input. Each AnySeek mode was exercised through MCP with fixed model responses, covering archive, exactly-once extraction, recall in a separate session after restart, and the original turn remaining readable after extraction failed. Three Node Hook, six Python tooling, 44 offline evaluation, and 52 pilot fixture tests passed. Live model quality and production load were outside verification.
+- The diagnostic Windows run reproduced the first Codex prompt timeout with the regular build and complete local suite. `whoami` returned before the session identity request timed out. The plugin now gets the full scope through one authorized `/v1/session` request and keeps the two-second budget and scope checks. See the candidate PR's regular CI for its Windows result. [Redacted diagnostic](https://github.com/TheLudlows/Origence/actions/runs/47245766226/job/144748527038)
 
 ## 2026-12-03 · Read-only Run retirement inventory (#216)
 
-The source inventory uses the client and Console boundary of #217 and the registered Rust routes and SQLite schema. `python3 -B -m unittest discover -s tools -p 'test_*.py' -v` passed. A synthetic backup covered current and superseded revisions, isolated workspace counts, frozen package sources, withdrawal, and rejection of adjacent WAL files. The reader left the fixture bytes intact. Actual deployment callers and Skill counts remain unknown. See the [inventory and retirement gate](contracts/runs.md#run-retirement-inventory).
+The source inventory uses the client and Console boundary of #217 and the registered Rust routes and SQLite schema. `python3 -B -m unittest discover -s tools -p 'test_*.py' -v` passed. A synthetic backup covered current and superseded revisions, isolated workspace counts, frozen package sources, withdrawal, and rejection of adjacent WAL files. The reader left the fixture bytes intact. Deployment callers and Skill dependencies had yet to be confirmed at the time of this inventory. See the [inventory and retirement gate](contracts/runs.md#run-retirement-inventory).
 
 <a id="anyseek-native-group-withdrawal"></a>
 ## 2026-12-03 · Native partial group CAS withdrawal (#214)
@@ -2290,7 +2299,7 @@ Independent branch `p0/mcp-host-adapter`, worktree `/workspace/origence-mcp`.
 Read repository AGENTS.md, current status/design, Run contract and client/API
 implementation; no repository `.agents/skills` exists and workspace `.agents`
 is empty. Interface and two-host observation boundaries are frozen in
-[the host contract example](../examples/run-host-contract.md).
+[the host contract example](https://github.com/TheLudlows/Origence/blob/377a02663b9306f1198a06cb9a332d7ec4dedcee/examples/run-host-contract.md).
 
 Four MCP tools delegate through typed HostClient methods to existing Run HTTP
 routes. Shared DTOs, Run storage, authentication, SQL, navigation, CI and STATUS
@@ -2330,7 +2339,7 @@ migration, push, PR, Issue update, merge or deployment was performed.
 Continues local implementation `3877322753ff8bd2b921f5fe1a43e6a33352b108`.
 Read #87 and #89: the four Run tools do not replace explicit turn archival,
 session/evidence feedback or Improve, and do not add independent verification.
-[Runnable synthetic HTTP commands](../examples/run-host-contract.md#explicit-archive--feedback--improve-over-existing-http)
+[Runnable synthetic HTTP commands](https://github.com/TheLudlows/Origence/blob/377a02663b9306f1198a06cb9a332d7ec4dedcee/examples/run-host-contract.md#explicit-archive--feedback--improve-over-existing-http)
 use the same logical-key session and preserve explicit opt-in for Improve.
 Run feedback remains a report; helpful feedback is not verified task success.
 No service API, persistence, generic DTO, CI, navigation or STATUS change.

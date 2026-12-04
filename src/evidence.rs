@@ -431,25 +431,6 @@ fn append_item(text: &mut String, item: &EvidenceItem) {
     ));
 }
 
-#[cfg(feature = "host")]
-pub(crate) fn restore_rendered_context(bundle: &EvidenceBundle) -> String {
-    let mut text = String::new();
-    let mut emitted = BTreeSet::new();
-    for item in &bundle.items {
-        if let Some(id) = &item.conflict_id
-            && emitted.insert(id)
-            && let Some(conflict) = bundle
-                .conflicts
-                .iter()
-                .find(|group| &group.conflict_id == id)
-        {
-            text.push_str(&format!("CONFLICT {}: {}\n", id, conflict.warning));
-        }
-        append_item(&mut text, item);
-    }
-    text
-}
-
 #[cfg(any(feature = "host", test))]
 pub(crate) fn render(bundle: &mut EvidenceBundle, candidates: Vec<EvidenceItem>) {
     let mut queues: BTreeMap<EvidenceRoute, std::collections::VecDeque<Unit>> = BTreeMap::new();
@@ -569,25 +550,6 @@ mod tests {
             }],
         }
     }
-    #[test]
-    fn prepared_bundle_preserves_score_in_the_persisted_snapshot() {
-        let mut candidate = item(1, "Rust");
-        candidate.score = 1.976_628_661_155_700_7;
-        let mut prepared = bundle(32000);
-        render(&mut prepared, vec![candidate]);
-        let original = serde_json::to_string(&prepared).unwrap();
-
-        // Prepared runs store the bundle in a JSON value, then decode it to
-        // EvidenceBundle before checking the digest over its serialization.
-        let payload = serde_json::json!({"replay_bundle": prepared});
-        let stored = serde_json::to_string(&payload).unwrap();
-        let recovered: serde_json::Value = serde_json::from_str(&stored).unwrap();
-        let replayed: EvidenceBundle =
-            serde_json::from_value(recovered["replay_bundle"].clone()).unwrap();
-
-        assert_eq!(serde_json::to_string(&replayed).unwrap(), original);
-    }
-
     #[test]
     fn whole_utf8_blocks_and_citations_share_exact_budget() {
         let candidate = item(1, "Rust");

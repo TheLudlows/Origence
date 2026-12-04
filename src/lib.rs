@@ -1,6 +1,4 @@
 #[cfg(feature = "host")]
-mod agent_presence;
-#[cfg(feature = "host")]
 pub mod api;
 #[cfg(feature = "host")]
 pub mod archive_maintenance;
@@ -32,12 +30,6 @@ pub mod parsing;
 #[cfg(feature = "host")]
 pub mod retrieval;
 pub mod retrieval_diagnostics;
-pub mod run;
-#[cfg(feature = "host")]
-pub mod run_pdf;
-pub mod run_verification;
-#[cfg(feature = "host")]
-mod runs;
 pub mod semantic_capture;
 #[cfg(feature = "host")]
 mod semantics;

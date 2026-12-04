@@ -1,18 +1,13 @@
 //! Public HTTP/worker/SQLite checks; the protocol peer is not the real engine.
 use crate::fixture_keys::FixtureKeys;
 use crate::support::{fixture, open_service};
-use origence::{
-    client::HostClient,
-    models::Models,
-    storage::{Scope, sqlite_db as db},
-    worker,
-};
-use reqwest::{Method, StatusCode};
+use origence::{client::HostClient, models::Models, storage::Scope, worker};
+use reqwest::Method;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 #[tokio::test]
-async fn context_query_embedding_usage_is_scoped_and_replayed() {
+async fn context_query_embedding_usage_is_bounded_and_redacted() {
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -71,26 +66,20 @@ async fn context_query_embedding_usage_is_scoped_and_replayed() {
         .await
         .unwrap();
     let owner = store.seed_workspace_key(scope).await.unwrap();
-    let admin = store.rotate_deployment_admin().await.unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let app = origence::api::router(service);
     let host = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let client = HostClient::new(&base, owner.token).unwrap();
-    let admin = HostClient::new(&base, admin).unwrap();
-    let run = Uuid::new_v4();
-    let run_path = format!("/v1/runs/{run}");
-    let context_path = format!("{run_path}/context");
-    let get = |path: String| {
+    let context = |query: &str, mode: &str| {
         let client = &client;
-        async move { client.call(Method::GET, &path, None, None).await.unwrap() }
+        let request = json!({"query":query,"mode":mode});
+        async move {
+            client
+                .call(Method::POST, "/v1/context", Some(&request), None)
+                .await
+        }
     };
-    let prepare = |request: Value| {
-        let (client, path) = (&client, &context_path);
-        async move { client.call(Method::POST, path, Some(&request), None).await }
-    };
-    let request =
-        |query, mode| json!({"event_id":Uuid::new_v4(),"context":{"query":query,"mode":mode}});
     let observation = |value: &Value| value["retrieval"]["context_query_embedding"].clone();
     let expected = |tokens: Value| {
         json!({
@@ -99,132 +88,35 @@ async fn context_query_embedding_usage_is_scoped_and_replayed() {
         })
     };
 
-    client
-        .call(
-            Method::POST,
-            "/v1/runs",
-            Some(&json!({"run_id":run,"summary":"Synthetic private Run"})),
-            None,
-        )
-        .await
-        .unwrap();
-    let forged = json!({
-        "event_id": Uuid::new_v4(),
-        "reporter": "client",
-        "observed_at_ms": 0,
-        "event": {
-            "kind": "context_prepared",
-            "retrieval": {"context_query_embedding":expected(json!(42))},
-        },
-    });
-    assert!(
-        client
-            .call(
-                Method::POST,
-                &format!("{run_path}/events"),
-                Some(&forged),
-                None
-            )
-            .await
-            .is_err()
-    );
-    let known = request("PRIVATE QUERY known", "hybrid");
-    assert!(
-        admin
-            .call(Method::POST, &context_path, Some(&known), None)
-            .await
-            .is_err()
-    );
-    assert_eq!(model_calls.load(Ordering::SeqCst), 0);
-    let first = prepare(known.clone()).await.unwrap();
+    let first = context("PRIVATE QUERY known", "hybrid").await.unwrap();
     assert_eq!(
         model_calls.load(Ordering::SeqCst),
         1,
         "one query embedding for all routes"
     );
-    assert_eq!(observation(&first["bundle"]), expected(json!(7)));
-    let prefix_path = format!("{run_path}/prefix?through_sequence=1");
-    let prefix = get(prefix_path.clone()).await;
-    assert_eq!(prepare(known).await.unwrap(), first);
-    assert_eq!(get(prefix_path).await, prefix);
-    assert_eq!(
-        model_calls.load(Ordering::SeqCst),
-        1,
-        "successful replay did not call the endpoint"
-    );
-
-    let preview = client
-        .call(
-            Method::POST,
-            "/v1/context",
-            Some(&json!({"query":"explicit zero","mode":"vector"})),
-            None,
-        )
-        .await
-        .unwrap();
-    assert_eq!(observation(&preview), expected(json!(0)));
-    assert_eq!(
-        get(run_path.clone()).await["events"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1,
-        "preview does not append to a Run"
-    );
+    assert_eq!(observation(&first), expected(json!(7)));
     for (query, tokens) in [
         ("explicit zero", json!(0)),
         ("missing prompt usage", Value::Null),
         ("malformed usage", Value::Null),
         ("out of range usage", Value::Null),
     ] {
-        let result = prepare(request(query, "vector")).await.unwrap();
-        assert_eq!(observation(&result["bundle"]), expected(tokens));
+        let result = context(query, "vector").await.unwrap();
+        assert_eq!(observation(&result), expected(tokens));
     }
-    let model_calls_before_keyword = model_calls.load(Ordering::SeqCst);
-    let keyword = prepare(request("keyword only", "keyword")).await.unwrap();
+    let calls_before_keyword = model_calls.load(Ordering::SeqCst);
+    let keyword = context("keyword only", "keyword").await.unwrap();
     assert!(
-        keyword["bundle"]["retrieval"]
+        keyword["retrieval"]
             .get("context_query_embedding")
             .is_none()
     );
-    assert_eq!(
-        model_calls.load(Ordering::SeqCst),
-        model_calls_before_keyword
-    );
+    assert_eq!(model_calls.load(Ordering::SeqCst), calls_before_keyword);
     assert!(matches!(
-        prepare(request("invalid vector", "vector")).await,
+        context("invalid vector", "vector").await,
         Err(origence::error::AppError::Unavailable(_))
     ));
-
-    let trace = get(run_path.clone()).await;
-    let events = trace["events"].as_array().unwrap();
-    assert_eq!(events.len(), 7);
-    assert_eq!(observation(&events[0]["report"]), expected(json!(7)));
-    assert_eq!(observation(&events[1]["report"]), expected(json!(0)));
-    assert_eq!(observation(&events[2]["report"]), expected(Value::Null));
-    assert!(
-        events[5]["report"]["retrieval"]
-            .get("context_query_embedding")
-            .is_none()
-    );
-    let failed = &events[6];
-    assert_eq!(failed["report"]["kind"], "context_preparation_failed");
-    assert_eq!(observation(&failed["report"]), expected(json!(4)));
-    let admin_trace = admin
-        .call(
-            Method::GET,
-            &format!(
-                "/admin/deployment/workspaces/{}/runs/{run}",
-                scope.workspace_id
-            ),
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    assert_eq!(admin_trace["is_owner"], false);
-    assert_eq!(admin_trace["events"], trace["events"]);
-    let trace = trace.to_string();
+    let visible = first.to_string();
     for private in [
         "PRIVATE QUERY",
         "PRIVATE MODEL RESPONSE",
@@ -232,311 +124,10 @@ async fn context_query_embedding_usage_is_scoped_and_replayed() {
         "private-fixture-model-key",
         "private-fixture-model-label",
     ] {
-        assert!(!trace.contains(private));
+        assert!(!visible.contains(private));
     }
     model_host.abort();
     host.abort();
-}
-
-#[tokio::test]
-async fn run_diagnostics_are_private_durable_and_replay_original_evidence() {
-    let dir = tempfile::tempdir().unwrap();
-    let service = open_service(dir.path(), Models::disabled()).await.unwrap();
-    let scope = Scope {
-        tenant_id: Uuid::new_v4(),
-        workspace_id: Uuid::new_v4(),
-    };
-    let authority = service.engine.relational();
-    authority
-        .create_workspace(scope.tenant_id, scope.workspace_id, "diagnostics")
-        .await
-        .unwrap();
-    let owner = authority.seed_workspace_key(scope).await.unwrap();
-    let other = authority
-        .create_key_workspace(
-            Scope {
-                workspace_id: Uuid::new_v4(),
-                ..scope
-            },
-            "Isolated diagnostics",
-        )
-        .await
-        .unwrap();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let app = origence::api::router(service.clone());
-    let host = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let client = HostClient::new(&base, owner.token.clone()).unwrap();
-    client.call(Method::POST, "/v1/memories", Some(&json!({"fact_key":"diagnostics.policy","content":"A deployment requires token review."})), Some("diagnostics-seed")).await.unwrap();
-    while worker::process_next(&service).await.unwrap() {}
-    let run = Uuid::new_v4();
-    client
-        .call(
-            Method::POST,
-            "/v1/runs",
-            Some(&json!({"run_id":run,"summary":"Check deployment policy"})),
-            None,
-        )
-        .await
-        .unwrap();
-    let path = format!("/v1/runs/{run}/context");
-    let request = json!({"event_id":Uuid::new_v4(),"context":{"query":"token review"}});
-    let first = client
-        .call(Method::POST, &path, Some(&request), None)
-        .await
-        .unwrap();
-    let trace = &first["bundle"]["retrieval"]["requests"];
-    assert!(trace.as_array().unwrap().len() >= 2);
-    assert!(
-        trace
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|r| r["route"] == "memory")
-    );
-    assert!(
-        trace
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|r| r["mode"] == "lexical")
-    );
-    assert!(
-        trace
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|r| r["mode"] != "point")
-            .all(|r| r["backend_request_id"] == r["backend"]["request_id"])
-    );
-    let point = trace
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["mode"] == "point")
-        .unwrap();
-    assert_eq!(point["http_status"], 200);
-    assert_eq!(point["returned_candidates"], 1);
-    assert!(point["backend_request_id"].is_string());
-    assert!(point["backend"].is_null());
-    assert!(point["visible_seq"].is_null());
-    let encoded = trace.to_string();
-    assert!(!encoded.contains("token review"));
-    assert!(!encoded.contains(&owner.token));
-    assert!(!encoded.contains("test-owned-key"));
-    let second = client
-        .call(Method::POST, &path, Some(&request), None)
-        .await
-        .unwrap();
-    assert_eq!(
-        first, second,
-        "replay must retain original observation IDs and timing"
-    );
-    let run_path = format!("/v1/runs/{run}");
-    let recorded = client
-        .call(Method::GET, &run_path, None, None)
-        .await
-        .unwrap();
-    assert_eq!(recorded["events"].as_array().unwrap().len(), 1);
-    assert_eq!(
-        recorded["events"][0]["report"]["retrieval"],
-        first["bundle"]["retrieval"]
-    );
-    let bundle: origence::evidence::EvidenceBundle =
-        serde_json::from_value(first["bundle"].clone()).unwrap();
-    assert_eq!(
-        recorded["events"][0]["report"]["bundle_digest"],
-        origence::storage::hash(serde_json::to_vec(&bundle).unwrap())
-    );
-    assert!(!bundle.rendered_context.is_empty());
-    let stored: String = db::query_scalar(
-        "SELECT payload FROM oc_run_events WHERE tenant_id=? AND workspace_id=? AND run_id=? AND sequence=1",
-    )
-    .bind(scope.tenant_id)
-    .bind(scope.workspace_id)
-    .bind(run)
-    .fetch_one(authority.pool())
-    .await
-    .unwrap();
-    let stored: Value = serde_json::from_str(&stored).unwrap();
-    assert_eq!(stored["replay_bundle"]["rendered_context"], "");
-    assert!(stored["replay_bundle_digest"].is_string());
-    let remote = fixture(dir.path(), None);
-    remote.unavailable(true);
-    remote.clear_queries();
-    assert_eq!(
-        first,
-        client
-            .call(Method::POST, &path, Some(&request), None)
-            .await
-            .unwrap()
-    );
-    assert!(
-        remote.queries().is_empty(),
-        "successful replay must not call retrieval"
-    );
-    let mut different = request.clone();
-    different["context"]["query"] = json!("different query");
-    assert!(matches!(
-        client
-            .call(Method::POST, &path, Some(&different), None)
-            .await,
-        Err(origence::error::AppError::Conflict(_))
-    ));
-    assert!(remote.queries().is_empty());
-    assert!(
-        recorded["events"][0]["report"]
-            .get("replay_bundle")
-            .is_none()
-    );
-    let failed_request = json!({"event_id":Uuid::new_v4(),"context":{"query":"PRIVATE QUERY"}});
-    let response = reqwest::Client::new()
-        .post(format!("{base}{path}"))
-        .bearer_auth(&owner.token)
-        .json(&failed_request)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    let recorded = client
-        .call(Method::GET, &run_path, None, None)
-        .await
-        .unwrap();
-    let failed = &recorded["events"][1];
-    assert_eq!(failed["evidence_origin"], "server_observed");
-    assert_eq!(failed["report"]["kind"], "context_preparation_failed");
-    assert_eq!(
-        failed["report"]["retrieval"]["requests"][0]["http_status"],
-        404
-    );
-    assert_eq!(
-        failed["report"]["retrieval"]["requests"][0]["backend_code"],
-        "not_found"
-    );
-    assert!(!failed.to_string().contains("PRIVATE QUERY"));
-    let repeated_failure = reqwest::Client::new()
-        .post(format!("{base}{path}"))
-        .bearer_auth(&owner.token)
-        .json(&failed_request)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(repeated_failure.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(
-        client
-            .call(Method::GET, &run_path, None, None)
-            .await
-            .unwrap()["events"],
-        recorded["events"]
-    );
-    remote.unavailable(false);
-    remote.bad_diagnostics(true);
-    let invalid = reqwest::Client::new()
-        .post(format!("{base}{path}"))
-        .bearer_auth(&owner.token)
-        .json(&json!({"event_id":Uuid::new_v4(),"context":{"query":"token review"}}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(invalid.status(), StatusCode::SERVICE_UNAVAILABLE);
-    let recorded = client
-        .call(Method::GET, &run_path, None, None)
-        .await
-        .unwrap();
-    let invalid = &recorded["events"][2]["report"]["retrieval"]["requests"][0];
-    assert_eq!(invalid["outcome"], "invalid_backend_diagnostics");
-    assert_eq!(invalid["backend"], Value::Null);
-    assert!(!recorded.to_string().contains("PRIVATE BAD REQUEST ID"));
-    remote.bad_diagnostics(false);
-    let outsider = HostClient::new(&base, other.token).unwrap();
-    remote.clear_queries();
-    assert!(matches!(
-        outsider
-            .call(Method::POST, &path, Some(&request), None)
-            .await,
-        Err(origence::error::AppError::NotFound)
-    ));
-    assert!(remote.queries().is_empty());
-    assert!(matches!(
-        outsider.call(Method::GET, &run_path, None, None).await,
-        Err(origence::error::AppError::NotFound)
-    ));
-    host.abort();
-    let _ = host.await;
-    service.engine.shutdown().await.unwrap();
-    drop(service);
-    remote.unavailable(false);
-    let reopened = open_service(dir.path(), Models::disabled()).await.unwrap();
-    let auth = reopened.auth(&owner.token).await.unwrap();
-    assert_eq!(
-        reopened.run_trace(&auth, run, 0, 100).await.unwrap()["events"],
-        recorded["events"]
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let app = origence::api::router(reopened.clone());
-    let host = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let client = HostClient::new(&base, owner.token.clone()).unwrap();
-    remote.unavailable(true);
-    remote.clear_queries();
-    assert_eq!(
-        first,
-        client
-            .call(Method::POST, &path, Some(&request), None)
-            .await
-            .unwrap()
-    );
-    assert!(remote.queries().is_empty());
-    let asset_id = first["bundle"]["items"][0]["provenance"]["asset_id"]
-        .as_str()
-        .unwrap();
-    client
-        .call(
-            Method::DELETE,
-            &format!("/v1/assets/{asset_id}"),
-            None,
-            Some("withdraw-replay-source"),
-        )
-        .await
-        .unwrap();
-    let withdrawn = client.call(Method::POST, &path, Some(&request), None).await;
-    assert!(
-        matches!(withdrawn, Err(origence::error::AppError::NotFound)),
-        "withdrawn preparation: {withdrawn:?}"
-    );
-    assert!(
-        remote.queries().is_empty(),
-        "withdrawal must fail before backend IO"
-    );
-    assert!(matches!(
-        client.call(Method::GET, &run_path, None, None).await,
-        Err(origence::error::AppError::NotFound)
-    ));
-    assert!(matches!(
-        client
-            .call(
-                Method::GET,
-                &format!("{run_path}/prefix?through_sequence=1"),
-                None,
-                None
-            )
-            .await,
-        Err(origence::error::AppError::NotFound)
-    ));
-    reopened
-        .engine
-        .relational()
-        .revoke_key(owner.key_id)
-        .await
-        .unwrap();
-    assert!(matches!(
-        client.call(Method::POST, &path, Some(&request), None).await,
-        Err(origence::error::AppError::Unauthorized)
-    ));
-    assert!(remote.queries().is_empty());
-    host.abort();
-    let _ = host.await;
-    reopened.engine.shutdown().await.unwrap();
 }
 
 #[tokio::test]

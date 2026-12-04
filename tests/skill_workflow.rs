@@ -32,7 +32,7 @@ async fn cli(base: &str, key: &str, args: &[&str], success: bool) -> Value {
 }
 
 #[tokio::test]
-async fn cli_selected_run_edit_review_publish_and_withdraw() {
+async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
     let dir = tempfile::tempdir().unwrap();
     let service = support::open_service(dir.path(), Models::disabled())
         .await
@@ -61,25 +61,41 @@ async fn cli_selected_run_edit_review_publish_and_withdraw() {
     let host = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let writer_client = HostClient::new(&base, writer.token.clone()).unwrap();
     let admin_client = HostClient::new(&base, administrator).unwrap();
-    let run = Uuid::new_v4().to_string();
-    writer_client
+    let first = writer_client
         .call(
             Method::POST,
-            "/v1/runs",
-            Some(&json!({"run_id":run,"summary":"PRIVATE synthetic task"})),
-            None,
+            "/v1/knowledge",
+            Some(&json!({
+                "title":"Fixture guide","content":"PRIVATE original evidence","format":"text"
+            })),
+            Some("guide-v1"),
         )
         .await
         .unwrap();
-    let source = cli(&base, &writer.token, &["run-source", &run, "0"], true).await;
-    cli(&base, &other.token, &["run-source", &run, "0"], false).await;
-    writer_client.call(Method::POST, &format!("/v1/runs/{run}/events"), Some(&json!({
-        "event_id":Uuid::new_v4(), "reporter":"test", "observed_at_ms":0,
-        "event":{"kind":"result_reported","outcome":"unknown","summary":"PRIVATE later report"}
-    })), None).await.unwrap();
+    while origence::worker::process_next(&service).await.unwrap() {}
+    let asset = first["asset_id"].as_str().unwrap();
+    let source = cli(&base, &writer.token, &["asset-source", asset, "1"], true).await;
+    cli(&base, &other.token, &["asset-source", asset, "1"], false).await;
+    writer_client
+        .call(
+            Method::POST,
+            "/v1/knowledge",
+            Some(&json!({
+                "asset_id":asset,"expected_version":1,"title":"Updated guide",
+                "content":"Updated evidence after the original version.","format":"text"
+            })),
+            Some("guide-v2"),
+        )
+        .await
+        .unwrap();
+    while origence::worker::process_next(&service).await.unwrap() {}
     assert_eq!(
         source,
-        cli(&base, &writer.token, &["run-source", &run, "0"], true).await
+        cli(&base, &writer.token, &["asset-source", asset, "1"], true).await
+    );
+    assert_ne!(
+        source,
+        cli(&base, &writer.token, &["asset-source", asset, "2"], true).await
     );
     let candidate = Uuid::new_v4().to_string();
     let skill = Uuid::new_v4().to_string();
@@ -157,7 +173,7 @@ async fn cli_selected_run_edit_review_publish_and_withdraw() {
     )
     .await;
     assert!(!packet.to_string().contains("PRIVATE"));
-    assert!(!packet.to_string().contains(&run));
+    assert!(!packet.to_string().contains(asset));
     let digest = packet["digest"].as_str().unwrap();
     cli(&base, &writer.token, &["publish", &review, digest], false).await;
     let review_path =
@@ -259,19 +275,9 @@ async fn single_workspace_key_submits_and_only_administrator_decides() {
     service.archive_turn(&owner, "skill-private-source", session, serde_json::from_value(json!({
         "turn_id":turn,"question":question,"answer":"PRIVATE source answer","used_evidence":[]
     })).unwrap()).await.unwrap();
-    let run = Uuid::new_v4();
-    service
-        .create_run(
-            &owner,
-            serde_json::from_value(json!({"run_id":run,"summary":"PRIVATE Run"})).unwrap(),
-        )
-        .await
-        .unwrap();
     let prepared = service
-        .prepare_run_context(
+        .evidence_bundle(
             &owner,
-            run,
-            Uuid::new_v4(),
             serde_json::from_value(json!({
                 "query":question,"routes":[{"route":"session","limit":1}]
             }))
@@ -280,10 +286,13 @@ async fn single_workspace_key_submits_and_only_administrator_decides() {
         .await
         .unwrap();
     assert_eq!(
-        prepared["bundle"]["items"][0]["provenance"]["turn_id"],
+        serde_json::to_value(prepared).unwrap()["items"][0]["provenance"]["turn_id"],
         json!(turn)
     );
-
+    let public = service.knowledge(&owner, "skill-public-source", serde_json::from_value(json!({
+        "title":"Review guide","content":"Check one synthetic result independently.","format":"text"
+    })).unwrap()).await.unwrap();
+    while origence::worker::process_next(&service).await.unwrap() {}
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let app = origence::api::router(service.clone());
@@ -306,7 +315,7 @@ async fn single_workspace_key_submits_and_only_administrator_decides() {
     let source = cli(
         &base,
         &key.token,
-        &["run-source", &run.to_string(), "1"],
+        &["asset-source", public["asset_id"].as_str().unwrap(), "1"],
         true,
     )
     .await;

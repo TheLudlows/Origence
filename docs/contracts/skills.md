@@ -4,8 +4,7 @@
 
 This contract defines the public-library/SQLite workflow. A reported successful
 outcome does not independently establish that a method works. A client supplies a
-draft derived from authorized, exact content item versions or immutable private Run
-prefixes. No operation auto-publishes.
+draft derived from an authorized, exact content item version with its digest. No operation auto-publishes.
 
 ## Contract
 
@@ -32,8 +31,7 @@ prefixes. No operation auto-publishes.
 - `skill_package(skill, version)` returns only approved manifest and files, with
   fresh source and withdrawal checks. Review basis, raw source IDs, private notes,
   and approval records are not in the distributed package. Exact historical source
-  versions remain usable while their authority/support is valid; later appends to a
-  Run do not alter an approved immutable prefix. Retraction/withdrawal fails closed.
+  versions remain usable while their authority and supporting evidence are valid. Retraction or withdrawal fails closed.
 
 `SkillPackage` contains `manifest`, `files` and `digest`. The format-1 manifest has
 only tenant/workspace, Skill ID/version, name, description, and artifact hashes.
@@ -58,12 +56,11 @@ business tool permissions.
 The authorized package endpoint rechecks scope, version, and approved source on each
 download. Callers manage any local files created from the response. See
 [CLIENTS](../CLIENTS.en.md) for supported client entry points. Current results belong in [VALIDATION](../VALIDATION.en.md).
-Private Run references retain the restrictions in the [Run contract](runs.md).
 
 ## Selected-experience drafting entry point
 
 The independent [Skill CLI](../SKILL-CANDIDATE-CLI.md) deterministically prefills a
-private editable candidate from one explicitly selected fixed Run prefix or exact
+private editable candidate from one explicitly selected exact
 memory, knowledge, or Learning version plus owner-confirmed disclosed prose. It reuses existing
 candidate/review/publication endpoints. Selected basis is revision-bound in a
 private notes envelope; submitting a different basis for that envelope conflicts

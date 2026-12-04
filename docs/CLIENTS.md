@@ -108,7 +108,7 @@ codex mcp add origence --url "$env:OC_SERVER_URL/mcp" --bearer-token-env-var OC_
 安装器配置可用 `origence-setup install --no-turn-sync` 暂停（传入原来的 `--agent` 选项），然后重启终端和客户端。
 手工配置可清空变量并重启客户端。已暂存的问答会在同一配置再次启用时重试。
 
-使用 0.5.0 起的插件与对应版本的服务端，控制台按 Codex 或 Claude Code 聊天线程列出已归档会话，点开可查看问答。Hook 从原生会话标识派生分组 ID。已保存的问答仍可由同一工作区和逻辑 Key 通过 `context_bundle` 的私有 `session` 路线召回。
+使用 0.6.0 插件与对应版本的服务端，控制台按 Codex 或 Claude Code 聊天线程列出已归档会话，点开可查看问答。Hook 从原生会话标识派生分组 ID。已保存的问答仍可由同一工作区和逻辑 Key 通过 `context_bundle` 的私有 `session` 路线召回。
 同步问答的证据使用状态为 `unknown`。见[归档契约](API.md#会话归档与幂等反馈)。
 
 ## 手工 MCP 接入
@@ -165,5 +165,5 @@ Claude Code 以 `--bare` 运行，从环境获取 Anthropic 凭据和端点。�
 可在命令末尾加 `--claude-settings PATH`，从该 JSON 的 `env` 读取这组设置。
 Codex 使用 OpenAI provider，可用 `--codex-credential-store` 选择已有登录凭据的存储方式。
 每次运行会调用真实模型，在新的临时 workspace 中完成三次客户端会话。三次调用共享四分钟等待预算，
-单次最多等待 85 秒。客户端只调用会话归档和回读工具。服务端重放与权限对照由验收脚本直接发起 HTTP 请求。
+单次最多等待 85 秒。客户端只调用会话归档和回读工具。验收脚本通过真实 HTTP 归档接口验证幂等重放与凭据轮换。
 报告写入一个新文件，仅含模型选择、工具名、耗时和验收结果。

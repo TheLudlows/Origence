@@ -9,10 +9,10 @@ A1–A6 编号与显式锚点保留，供代码中的设计引用使用；旧方
 
 ## 1. 产品边界
 
-Origence 是面向智能体的统一数据底座，涵盖记忆、知识、Skill 和 Trace。当前提供记忆与知识的写入和检索、Skill 候选与审批发布、Run 记录与授权查询，以及上下文组装和显式会话学习。
+Origence 是面向智能体的统一数据底座，涵盖记忆、知识、Skill 和私有会话。当前提供记忆与知识的写入和检索、Skill 候选与审批发布，以及上下文组装和显式会话学习。
 
 - Origence 负责保存、授权交付和追溯数据。Claude Code 与 Codex 负责推理、编排、加载 Skill 及执行工具。Origence 可为数据处理调用配置好的模型，并记录显式提交的会话轮次。客户端管理原生聊天、工具进程和工作现场。Skill 发布后，工具调用仍由执行端鉴权。
-- 新部署可用同一把工作空间 Key 登录控制台和连接 Agent。私有问答、反馈和未发布候选由工作空间的稳定逻辑 Key 隔离，轮换后保留原归档归属。部署管理员可查看所有空间的原始会话、Run 和已发布的记忆与知识。成员授权的工作区仍允许本区管理员读取 Run 链路，Run 写入和重放继续校验所有权。
+- 新部署可用同一把工作空间 Key 登录控制台和连接 Agent。私有问答、反馈和未发布候选由工作空间的稳定逻辑 Key 隔离，轮换后保留原归档归属。部署管理员可查看所有空间的原始会话和已发布的记忆与知识。
 - 记忆、知识、Learning 和 Skill 发布在原工作空间。原始私有内容的发布需要显式提交和来源复核。工作空间可提交已发布知识的固定版本供部署管理员审核。审核通过的独立副本可在全局目录读取，并与本空间内容一起召回。
 - 首版试点使用 Claude Code 和 Codex。服务端准备记录、客户端上报和所有者转录的外部核验分别保存。未采集的活动保持未知。真实任务效果和独立签认按试点验收。[STATUS](../STATUS.md) · [P0 试点 #91](https://github.com/TheLudlows/Origence/issues/91)
 
@@ -28,9 +28,7 @@ flowchart TD
     K --> A
     K --> E[显式包导出]
     E --> C
-    S --> O[Trace / Run：准备记录、报告、采集缺口与外部核验]
     O --> A
-    X[显式 Run 事件调用方] -. HTTP 上报 .-> H
     W[单 Worker] --> A
     W --> B[Blob：原始文件]
     W --> R[RetrievalStore]
@@ -56,7 +54,7 @@ Source event/原始 Blob、内容条目及其版本、chunk、summary、图对�
 
 | 组件 | 当前职责 | 实现 |
 | --- | --- | --- |
-| SQLite | 权限、来源、版本与发布账本、持久任务、版本化长期事实、会话序号分配与请求幂等、Run/反馈实际引用的证据、Skill 记录和包 | `context.db` |
+| SQLite | 权限、来源、版本与发布账本、持久任务、版本化长期事实、会话序号分配与请求幂等、反馈实际引用的证据、Skill 记录和包 | `context.db` |
 | AnySeek 共享集合 | 已发布的分块正文、摘要及全文、向量和一跳图索引 | 按租户与 workspace 路由 |
 | AnySeek 全局集合 | 全局发布的固定版本、分块和关键词索引 | 保留给全局发布的独立作用域 |
 | AnySeek 私有集合 | 完整原始问答、轮次顺序、来源引用和哈希，以及关键词和向量投影 | 按租户、workspace 和逻辑 key 路由 |
@@ -167,21 +165,20 @@ Improve 显式提案、核验并经普通知识发布 Learning，保留适用条
 工作区 writer 也可用人工确认或固定知识版本直接发布经验，走同一发布通道。
 新经验的来源事件保存标识和可见性，Worker 入库与原始来源读取共用不可变候选生成同一份文本。Improve 完成时清除提案内容，保留计数、核验决定和子任务回执。
 
-正式长期事实在 SQLite 保留版本、来源和生效时间，普通 Context 可按业务时点求值。经验召回使用当前有效的已发布 Learning。带 `as_of_ms` 的查询走普通 Context 或长期记忆接口，Run 上下文准备会拒绝该参数。[长期记忆](../contracts/memory-consolidation.md)
+正式长期事实在 SQLite 保留版本、来源和生效时间，普通 Context 可按业务时点求值。经验召回使用当前有效的已发布 Learning。带 `as_of_ms` 的查询走普通 Context 或长期记忆接口。[长期记忆](../contracts/memory-consolidation.md)
 
 EvidenceBundle 对 memory、knowledge、Learning 分配独立召回与 UTF-8 字节预算；session
 默认关闭且仅当前 key 的 writer 可读。仅识别明确单值身份冲突，不推断一般文本矛盾。
 会话引用不能伪造为现有 chunk/entity/relation 归档引用。具体规则见[记忆](../contracts/memory.md)、[学习](../contracts/learning.zh-CN.md)和[上下文](../contracts/evidence-bundle.zh-CN.md)契约。
 
-## A4. Skill 与 Run
+## A4. Skill
 
 Skill 候选由调用方提交。选定经历 CLI 可根据调用方提供的方法与一个精确依据预填候选，
-例如 Run 前缀或已发布 Learning 版本。候选/修订与备注私有，所有者选定
+例如已发布的知识或 Learning 版本。候选/修订与备注私有，所有者选定
 审阅包交付指定审阅者，批准绑定精确包与目标。发布版本引用已批准的包摘要和审阅记录，不可变，分发时重新核验来源，
 显式导出两种客户端目录格式；原生加载与离线副本回收不属于导出证明。
 细节见 [Skill 契约](../contracts/skills.zh-CN.md)和[选定经历 CLI](../SKILL-CANDIDATE-CLI.zh-CN.md)。
 
-Trace 按 Run 存储，归属逻辑 key。服务端记录准备过的精确上下文证据，重放时重新拼接文本，客户端上报工具、Skill、结果和工件引用。工件上报保存外部 ID 与摘要。Run 所有者可以为精确前缀关联外部评估记录，或转录评估结果，服务按方式记录来源。客户端未上报的活动保持未知。见 [Run 契约](../contracts/runs.zh-CN.md)和[外部核验契约](../contracts/run-verification.zh-CN.md)。
 
 ## A5. 数据模型与约束来源
 
@@ -191,5 +188,5 @@ Trace 按 Run 存储，归属逻辑 key。服务端记录准备过的精确上�
 
 ## A6. 协议边界
 
-HTTP 与库 DTO 见 [API](../API.md)。MCP 提供记忆、知识和 Learning 的检索、显式私有会话归档与 Run 工具。Run 工具经 HTTP 转发给运行中的宿主。Skill 下载和客户端原生加载各自记录，
+HTTP 与库 DTO 见 [API](../API.md)。MCP 提供记忆、知识和 Learning 的检索和显式私有会话归档。Skill 下载和客户端原生加载各自记录，
 显式导出的副本不会由服务端追回。见[双客户端接入](../CLIENTS.md)。

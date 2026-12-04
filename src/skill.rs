@@ -25,11 +25,6 @@ pub enum SkillSource {
         version: i32,
         content_sha256: String,
     },
-    Run {
-        run_id: Uuid,
-        through_sequence: i64,
-        digest: String,
-    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -142,19 +137,12 @@ impl SkillCandidateInput {
             ));
         }
         for source in &self.sources {
-            let valid = match source {
-                SkillSource::Asset {
-                    asset_id,
-                    version,
-                    content_sha256,
-                } => !asset_id.is_nil() && *version > 0 && digest(content_sha256),
-                SkillSource::Run {
-                    run_id,
-                    through_sequence,
-                    digest: hash,
-                } => !run_id.is_nil() && *through_sequence >= 0 && digest(hash),
-            };
-            if !valid {
+            let SkillSource::Asset {
+                asset_id,
+                version,
+                content_sha256,
+            } = source;
+            if asset_id.is_nil() || *version <= 0 || !digest(content_sha256) {
                 return Err(StorageError::InvalidArgument("invalid Skill source"));
             }
         }

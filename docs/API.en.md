@@ -8,25 +8,11 @@ Jump to [library interfaces](#rust-library-interfaces) · [endpoints](#endpoints
 
 Every `/v1/*` request requires `Authorization: Bearer TOKEN`. A key belongs to its issuing workspace. `X-Origence-Workspace: <UUID>` can check that workspace. A mismatch returns 403 and a malformed header returns 422. `GET /v1/workspaces` returns the key's workspace.
 
-Existing command-style mutations need a 1–200 ASCII character `Idempotency-Key`. Run and Skill use the stable IDs, revisions, and digests below. The idempotency scope is workspace + key principal + operation/target + idempotency key. Repeating an identical request reuses the result. The same key with different contents returns 409. Idempotent responses include identifiers and state only. Replaying after deletion neither re-writes data nor returns deleted text.
+Existing command-style mutations need a 1–200 ASCII character `Idempotency-Key`. Skill uses the stable IDs, revisions, and digests below. The idempotency scope is workspace + key principal + operation/target + idempotency key. Repeating an identical request reuses the result. The same key with different contents returns 409. Idempotent responses include identifiers and state only. Replaying after deletion neither re-writes data nor returns deleted text.
 
-## Private sessions, Trace, and Skills
+## Private sessions and Skills
 
-`GET /v1/session` returns `{workspace_id,key_id,session_id}` and resolves a private session for the workspace and logical Key. The turn, feedback, and Improve endpoints use the archive of the current logical Key. Published Learning text and conditions are available for retrieval in the same workspace. Private archive, Improve, and support record pointers are returned only to their logical Key. The administrator rotates the credential through `POST /admin/deployment/workspaces/{id}/keys/rotate`. The replacement retains the original logical Key and workspace and revokes the old credential. Clients use the same private boundary through [`context_session` / `context_turn_archive` / `context_turn_get`](CLIENTS.en.md).
-
-Trace is stored in Runs owned by logical keys. Run entry points derive the key from authentication and apply current permissions and source validity checks.
-
-| Run endpoint | Input and result |
-| --- | --- |
-| `POST /v1/runs` | Supply a stable `run_id` and redacted `summary` using the Workspace Key. The Run is bound to the current archive. |
-| `POST /v1/runs/{id}/events` | Stable `event_id`, timestamp, reporter, and named event. An identical retry returns the original sequence. |
-| `POST /v1/runs/{id}/context` | `event_id` and `context` (EvidenceBundle request). Returns the bundle and a server preparation receipt. |
-| `GET /v1/runs/{id}?after=0&limit=50` | Paginated trace for the owning Workspace Key. `is_owner` identifies whether the current logical key owns the Run. |
-| `GET /v1/runs/{id}/prefix?through_sequence=N` | Immutable prefix digest for the current key, usable as Skill evidence |
-
-The server receipt proves preparation of the exact context, without proving client receipt or model use. The client reports tools, loads, results, feedback, and artifact references. Unreported activities remain unknown. When any source becomes invalid, reference verification prevents further delivery. The Run owner can link an external verification record or transcribe its result over HTTP for an exact prefix. The service records how the owner supplied it and the claimed verifier identity status. See the [Run contract](contracts/runs.md) and [external verification contract](contracts/run-verification.md).
-
-Trace reads include the text recorded in the Run. Original private archives, internal replay snapshots, fixed prefixes, original PDF verification, and external verification records retain their existing authorization.
+`GET /v1/session` returns `{tenant_id,workspace_id,key_id,session_id}` and resolves a private session for the workspace and logical Key. The turn, feedback, and Improve endpoints use the archive of the current logical Key. Published Learning text and conditions are available for retrieval in the same workspace. Private archive, Improve, and support record pointers are returned only to their logical Key. The administrator rotates the credential through `POST /admin/deployment/workspaces/{id}/keys/rotate`. The replacement retains the original logical Key and workspace and revokes the old credential. Clients use the same private boundary through [`context_session` / `context_turn_archive` / `context_turn_get`](CLIENTS.en.md).
 
 | Skill endpoint | Input and result |
 | --- | --- |
@@ -48,11 +34,9 @@ Backend diagnostics v2 include service version, analysis configuration digest, e
 
 Each call retains only the 128 most recent attempts and explicitly returns the earlier omission count. Diagnostics omit raw queries, vectors, filter values, text, URLs, keys, and raw backend errors. Unknown or missing fields remain null. Malformed or mismatched backend diagnostics are rejected. Deterministic context content and references exclude changing request IDs and timing.
 
-EvidenceBundle `retrieval` may include `context_query_embedding`. It captures only input usage for embedding that Origence context query. Fields are `model_config_sha256` (the configured embedding profile digest) and `provider_reported_prompt_tokens` (an unsigned 32-bit integer from the provider response's `usage.prompt_tokens`). If the provider explicitly reports 0, keep 0. Missing, invalid, or unavailable values are null. Do not substitute `total_tokens`, output tokens, or UTF-8 bytes. An absent field means the observation was not collected, for example for keyword-only queries or older records. Do not infer overview, whole-turn Agent usage, or cost. A standalone context preview may return the observation without attaching it to a Run.
+EvidenceBundle `retrieval` may include `context_query_embedding`. It captures only input usage for embedding that Origence context query. Fields are `model_config_sha256` (the configured embedding profile digest) and `provider_reported_prompt_tokens` (an unsigned 32-bit integer from the provider response's `usage.prompt_tokens`). If the provider explicitly reports 0, keep 0. Missing, invalid, or unavailable values are null. Do not substitute `total_tokens`, output tokens, or UTF-8 bytes. An absent field means the observation was not collected, for example for keyword-only queries. Do not infer overview, whole-turn Agent usage, or cost.
 
-`POST /v1/runs/{id}/context` writes successful diagnostics and the exact bundle digest to the private Run. Preparation failures after authentication, ownership, and input checks record `context_preparation_failed` as server_observed. The first success stores a private evidence snapshot. For identical replay, validate the event and request digest, recheck current permission, original references, and private session validity, and reconstruct the rendered text from the evidence items before returning the original bundle and receipt. Replay requires no model call or reranking. A bundle citing a private turn reads its original body from AnySeek by ID, verifies the body and bundle digests, and preserves the receipt for retry if the backend is unavailable. The snapshot is omitted from paginated Run traces. A changed request digest conflicts. Source withdrawal or lost authorization blocks replay. Failure events are also immutable, so a new preparation after recovery needs a new event_id. Ordinary MCP/Search calls do not auto-attach to a Run. Call preparation explicitly. Uncollected activity remains unknown.
-
-Run preparation through HTTP or MCP `context_run_prepare` rejects `context.as_of_ms` with `INVALID_ARGUMENT` after authentication and ownership checks, before creating a request digest or event. Use `POST /v1/context` or MCP `context_bundle` to retrieve dated memory.
+Diagnostics belong to the current response. For a dated memory view, use `POST /v1/context` or MCP `context_bundle`.
 
 ## Unified AnySeek retrieval
 
@@ -100,8 +84,6 @@ A content item here is a versioned memory or knowledge entry identified by `asse
 | `/admin/deployment/workspaces/{id}/sessions/{session}/turns` | Original Q&A and references, paginated by session sequence |
 | `/admin/deployment/workspaces/{id}/session-threads` | Archived client threads in the selected workspace |
 | `/admin/deployment/workspaces/{id}/sessions/{session}/threads/{thread}/turns` | Archived turns for the selected thread |
-| `/admin/deployment/workspaces/{id}/runs` and `/admin/deployment/workspaces/{id}/runs/{run}` | Run directory and recorded events |
-| `/admin/deployment/workspaces/{id}/runs/overview?window=24h\|7d` | Run creation and metering totals for the selected workspace. Defaults to `24h`. |
 | `/admin/deployment/workspaces/{id}/skill-reviews` | Skill reviews submitted to the administrator, paginated by ID |
 | `/admin/deployment/workspaces/{id}/skill-reviews/{review}` | Selected review packet, decision, and publication state |
 | `/admin/deployment/workspaces/{id}/assets?kind=memory\|knowledge` and `/admin/deployment/workspaces/{id}/assets/{asset}?version=N` | Published content directory and versioned body |
@@ -127,7 +109,7 @@ Accepted jobs continue in their original workspace after administrator credentia
 | `GET /jobs/{job}`, `POST /jobs/{job}/{action}` | Read a workspace job or apply `retry` or `cancel` under its existing state rules |
 | `POST /skill-reviews/{review}/decision`, `POST /skill-reviews/{review}/publish` | Record a decision using `{digest,approve}` and publish the approved package in a separate request using `{digest}` |
 
-Restore and withdrawal follow the workspace's version and source rules. Semantic memories are updated through explicit semantic writes. Paginated endpoints accept `after` and `limit`. Catalog pages contain up to 100 items and archive pages up to 32 turns. Responses disable caching. Administrators can read Runs and saved original turns in the selected workspace. Original turns follow the existing session retention rules. Regular workspace endpoints use workspace keys.
+Restore and withdrawal follow the workspace's version and source rules. Semantic memories are updated through explicit semantic writes. Paginated endpoints accept `after` and `limit`. Catalog pages contain up to 100 items and archive pages up to 32 turns. Responses disable caching. Administrators can read saved original turns in the selected workspace. Original turns follow the existing session retention rules. Regular workspace endpoints use workspace keys.
 
 ### Global knowledge
 
@@ -142,40 +124,15 @@ Each deployment has one shared knowledge catalog. A caller using a Workspace Key
 | `GET /admin/deployment/global-knowledge/{publication_id}` | Inspect submitted text, source workspace, and exact version |
 | `POST /admin/deployment/global-knowledge/{publication_id}/review` | Set `decision` to `approve`, `reject`, or `withdraw` |
 
-Approval revalidates the original version. The approved copy survives updates or deletion of the private original. Withdrawal immediately blocks new reads, recall, and replay of prepared Run context that cites the release. Shared content and its within-chunk AND keyword index reside in a dedicated AnySeek collection. Origence queries approved chunks in bounded batches, merges their rankings, and rechecks review state before returning results. Shared citations use independent IDs and UTF-8 byte ranges within the published text. Private files, turns, and source IDs retain their workspace authorization.
+Approval revalidates the original version. The approved copy survives updates or deletion of the private original. Withdrawal immediately blocks new reads and recall. Shared content and its within-chunk AND keyword index reside in a dedicated AnySeek collection. Origence queries approved chunks in bounded batches, merges their rankings, and rechecks review state before returning results. Shared citations use independent IDs and UTF-8 byte ranges within the published text. Private files, turns, and source IDs retain their workspace authorization.
 
-`search`, `resolve`, the knowledge route of `context`, and Run context merge workspace results with global keyword matches within the requested limits. Global knowledge uses keyword matching in vector and hybrid modes. Search and resolve report `scope`, and context uses `global_knowledge` citations. MCP `context_get` accepts `scope: "global"` with a global publication ID.
-
-### Agent connections
-
-`GET /admin/agents` accepts a workspace key. The bearer credential and optional `X-Origence-Workspace` header determine the workspace. The response has
-`workspace_id`, `window_seconds` (300), `capacity_reached`, and `items`. Each
-item has its current `role` and an `observation` with `credential_id`,
-`last_seen_at_ms`, `active_requests`, and `client_kinds`. New reads exclude
-revoked credentials, old credentials after rotation, and removed grants.
-
-Clients sharing a credential in the same workspace are grouped. The registry
-observes MCP handshakes, pings, tool lists, and requests dispatched to a tool.
-Handshake names map to `codex`, `claude_code`, or `other` for display.
-The list of client kinds is empty when a handshake has not been observed for
-the credential group. Observations retain only the listed fields, including
-the credential UUID and the normalized client kind.
-
-Origence uses stateless Streamable HTTP. The list covers in-flight requests
-and activity observed by this process in the last five minutes. Observations
-are cleared on restart. Each process tracks up to 128 workspaces and 128
-credentials per workspace. `capacity_reached` signals possible omissions,
-and MCP requests still proceed. The console refreshes every 15 seconds and
-also offers a manual refresh.
+`search`, `resolve`, and the knowledge route of `context` merge workspace results with global keyword matches within the requested limits. Global knowledge uses keyword matching in vector and hybrid modes. Search and resolve report `scope`, and context uses `global_knowledge` citations. MCP `context_get` accepts `scope: "global"` with a global publication ID.
 
 ### Read-only management catalogs
 
 - `GET /v1/assets?kind=memory|knowledge&limit=25&after=<UUID>`. Reader and above, with workspace from authentication. Scan current published nondeleted candidates by ascending `asset_id` and reuse the full ordinary source, semantic, and visibility checks for each. Returns `{items,next_after}`. Items contain metadata only, without text or semantic quotes. Invalid sources are excluded and other storage errors fail explicitly.
-- `GET /v1/runs?limit=25&after=<UUID>`. An admin lists Runs in the selected workspace (`scope:"workspace"`). Other roles list their own Runs (`scope:"current_logical_key"`). Each row includes `run_id`, `owner_key_id`, `is_owner`, `can_read_trace`, `created_at_ms`, `status`, and `summary`. `can_read_trace` reflects role and ownership. The trace request also revalidates sources. The latest `result_reported` event supplies `reported_success`, `reported_failure`, or `unknown`. Other keys' summaries are `null` in the directory. Administrators can open the trace to read the summary and events. Authorized rotation preserves logical ownership.
 
-Both endpoints default to limit=50, range 1–100. With no after, begin at the start. Unknown parameters fail. Ordering is by UUID instead of creation time. `next_after` is the last scanned candidate, not a total. Pages may have fewer than limit or be empty if sources are invalid. Continue while next_after is non-null. Each page is a live authorized read without a frozen snapshot across requests. Reads create neither sessions nor publishing jobs.
-
-Overview uses separate `GET /v1/runs/overview?window=24h|7d`, default `24h`. It counts durable Run creations in the caller's Run catalog scope. Returns `scope`, `window`, `timezone:"UTC"`, `start_ms`, `end_ms`, `created_runs`, `series` and `metering`. `series` contains 24 one-hour buckets or 7 24-hour buckets in ascending time. Each bucket has `start_ms`, `end_ms`, and `created_runs`, including zero counts. Bounds are Unix milliseconds. Windows and buckets are half-open and roll backward from the current server read time. Counts survive authorized rotation. Events, retries, and evidence withdrawals do not add or remove creations. Window parameters cannot override authorization scope. These queries use scope/time indexes in the SQLite authority database. See [Run overview](contracts/runs.md#run-creation-overview) and [whole-Run metering reports](contracts/runs.md#whole-run-metering).
+The catalog defaults to limit=50, range 1–100. With no after, begin at the start. Unknown parameters fail. Ordering is by UUID instead of creation time. `next_after` is the last scanned candidate, not a total. Pages may have fewer than limit or be empty if sources are invalid. Continue while next_after is non-null. Each page is a live authorized read without a frozen snapshot across requests. Reads create neither sessions nor publishing jobs.
 
 Memory catalogs support `memory_filter=<URL 编码 JSON>` (URL-encoded JSON), for example `{"subject":{"kind":"service","stable_id":"Atlas"},"predicate":"release.rule","context":{"env":"production"}}`. The library entry point is `Service::list_memories(auth, &MemoryCatalogFilter, after, limit)`.
 
@@ -255,7 +212,7 @@ For cleanup, `completed + outcome=ok` means this round of derived-data cleanup f
 
 Hits contain asset_id/version/chunk_id/source_event_id/locator/score. Locators identify UTF-8 byte ranges and line numbers of original text, plus PDF page numbers. Only currently published versions are returned. Use get for explicit historical versions.
 
-For a pinned PDF citation in a private Run, use `GET /v1/runs/{id}/pdf-source?sequence=N&evidence_ref_id=UUID` to read verified page text. Requires Run ownership and existing access to the original file. Returns the exact content item version, known page and verifiable text, or explicitly indicates no page locator. `original=true` retrieves the corresponding original. [Run contract](contracts/runs.md#pdf-page-preview-from-a-private-run)
+The page number locates the source in the original PDF obtained through the existing authorized file endpoint.
 
 Vectors must match the configured profile. Models and dimensions cannot be mixed. On embedding query failure, fallback to keyword requires `allow_partial=true` and returns `effective_mode` and warnings. Otherwise return 503. Historical keyword-only publications have no vectors and are absent from vector results, but the keyword lane of hybrid can retrieve them. There is no automatic profile backfill or reranker. Vector queries rank authorized candidates in AnySeek. Ranking equivalence and comparable performance with the former backend or production distribution are not guaranteed.
 
@@ -511,8 +468,3 @@ All titles, citations, conditions, sources, conflict warnings, and separators co
 **Archive limitation**. Chunk-backed memory, knowledge, and Learning items can convert to legacy chunk used_evidence. `SessionTurn.used_evidence` accepts chunk/entity/relation. The response marks unsupported citations as `unsupported_session_turn_reference` or `unsupported_long_term_memory_reference`. Learning citations shown outside their owning archive include support IDs and ranges without original supporting-turn Q&A or quotes.
 
 See the [EvidenceBundle contract](contracts/evidence-bundle.md). Run real Agent comparisons independently. Fixtures test the tool/model interaction framework and provide no evidence of task gains.
-
-<a id="recorded-run-references-for-a-pinned-asset-version"></a>
-### Recorded Run references for a pinned content item version
-
-`GET /v1/assets/{asset_id}/runs?version=1&limit=25&after={run_uuid}` requires a positive `version`. `limit` is 1–100, default 25. `after` is optional with stable Run UUID pagination. Only the current logical key is visible. Administrators have no privilege over other keys' Runs. Returns `asset_id`, `asset_version`, `items` (only `run_id` and `created_at_ms`), `next_after`, `scope: current_logical_key`, and `coverage: recorded_references`. Empty pages can have a next cursor. Unreadable sources or content items deny access. Indexing locates the first archived reference and revalidates its authoritative event. Unreadable associations are omitted conservatively, and complete capture or readability of other Run references is not guaranteed. [Run contract](contracts/runs.md#recorded-run-associations-for-an-exact-content-version)

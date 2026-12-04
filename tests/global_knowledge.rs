@@ -230,26 +230,6 @@ async fn global_publication_is_pinned_moderated_and_recalled_across_tenants() {
         .await
         .unwrap();
     assert!(context.rendered_context.contains(text));
-    let run = Uuid::new_v4();
-    service
-        .create_run(
-            &reader,
-            serde_json::from_value(json!({"run_id":run,"summary":"global citation"})).unwrap(),
-        )
-        .await
-        .unwrap();
-    let event = Uuid::new_v4();
-    let prepared = service
-        .prepare_run_context(&reader, run, event, query.clone())
-        .await
-        .unwrap();
-    assert!(
-        prepared["bundle"]["rendered_context"]
-            .as_str()
-            .unwrap()
-            .contains(text)
-    );
-
     // The published copy remains readable when the source workspace changes its content.
     service
         .delete(&author, "remove-private-source", asset, "asset")
@@ -314,18 +294,8 @@ async fn global_publication_is_pinned_moderated_and_recalled_across_tenants() {
             .len(),
         1
     );
-    assert!(matches!(
-        service
-            .prepare_run_context(&reader, run, event, query)
-            .await,
-        Err(AppError::NotFound)
-    ));
-    let trace = service.run_trace(&reader, run, 0, 20).await.unwrap();
-    assert_eq!(
-        trace["events"][0]["report"]["global_sources_unavailable"],
-        1
-    );
-    assert!(!trace.to_string().contains(text));
+    let context = service.evidence_bundle(&reader, query).await.unwrap();
+    assert!(!context.rendered_context.contains(text));
     host.abort();
     service.engine.shutdown().await.unwrap();
 }

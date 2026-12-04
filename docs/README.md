@@ -33,8 +33,7 @@ Origence 是面向智能体的统一数据底座，涵盖记忆、知识和 Skil
 | [Improve / Learning](contracts/learning.zh-CN.md) | 显式反馈学习、适用条件与完整支持链 |
 | [EvidenceBundle](contracts/evidence-bundle.zh-CN.md) | 分路召回、预算、冲突与引用 |
 | [Skill](contracts/skills.zh-CN.md) | 私有候选、选定审阅包、批准、发布与分发 |
-| [退役中的 Run 接口](contracts/runs.zh-CN.md) | 私有轨迹、上下文准备记录、客户端报告与采集缺口 |
-| [Run 外部核验](contracts/run-verification.zh-CN.md) | 对精确 Run 前缀的外部评估记录与撤回 |
+| [Run 退役记录](contracts/runs.zh-CN.md) | 退役范围、历史接口及只读盘点 |
 | [存储不变量](contracts/storage.md) | 身份占位、发布账本、原始证据与同版本恢复 |
 | [消息批次](API.md#消息批次-rust-库接口) | 通用库接口、幂等和批次发布状态 |
 

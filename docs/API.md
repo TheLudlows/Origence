@@ -8,31 +8,15 @@
 
 所有 `/v1/*` 请求需 `Authorization: Bearer TOKEN`。每把 Key 属于签发时的工作区。可用 `X-Origence-Workspace: <UUID>` 核对工作区，传入其他工作区返回 403，格式错误返回 422。`GET /v1/workspaces` 返回该 Key 所属的工作区。
 
-原有命令式修改接口需 1–200 个 ASCII 字符的 `Idempotency-Key`；Run/Skill 使用下文的稳定 ID、修订号与摘要；幂等范围为 workspace + key 主体 + 操作/目标 + 幂等键。同请求复用结果，同键不同内容返回 409。幂等响应只包含标识/状态，删除后重放不会再次写入或返回已删正文。
+原有命令式修改接口需 1–200 个 ASCII 字符的 `Idempotency-Key`；Skill 使用下文的稳定 ID、修订号与摘要；幂等范围为 workspace + key 主体 + 操作/目标 + 幂等键。同请求复用结果，同键不同内容返回 409。幂等响应只包含标识/状态，删除后重放不会再次写入或返回已删正文。
 
-## 私有会话、Trace 与 Skill
+## 私有会话与 Skill
 
-`GET /v1/session` 返回 `{workspace_id,key_id,session_id}`，均从认证推导，首次可创建会话绑定。
+`GET /v1/session` 返回 `{tenant_id,workspace_id,key_id,session_id}`，均从认证推导，首次可创建会话绑定。
 轮次、反馈和 Improve 接口使用当前工作区和逻辑 Key 的归档。发布后的 Learning 正文和条件可被同一工作区召回，归档、
 Improve 和支持记录的私有指针仅返回给所属逻辑 Key。管理员通过
 `POST /admin/deployment/workspaces/{id}/keys/rotate` 轮换凭据。新凭据延续原逻辑 Key 和工作区归属，同时撤销旧凭据。客户端通过
 [`context_session` / `context_turn_archive` / `context_turn_get`](CLIENTS.md) 使用同一边界。
-
-Trace 以私有 Run 存储。Run 入口从认证取得逻辑 key，按当前权限和来源有效性处理。
-
-| Run 接口 | 输入与结果 |
-| --- | --- |
-| `POST /v1/runs` | 使用工作区 Key 提交稳定的 `run_id` 与脱敏 `summary`，绑定当前归档 |
-| `POST /v1/runs/{id}/events` | 稳定 `event_id`、时间、报告方与具名事件；相同重试返回原序号 |
-| `POST /v1/runs/{id}/context` | `event_id` 和 `context`（EvidenceBundle 请求）；返回 bundle 和服务端准备回执 |
-| `GET /v1/runs/{id}?after=0&limit=50` | 所属工作区 Key 读取分页链路。`is_owner` 标明当前 Key 的归属。 |
-| `GET /v1/runs/{id}/prefix?through_sequence=N` | 当前 key 的不可变前缀摘要，可作为 Skill 依据 |
-
-服务端回执证明已准备精确上下文，不证明客户端收到或模型使用。客户端的工具、加载、
-结果、反馈和工件引用只是上报；未上报即未知。任一来源失效时引用复核停发。
-链路读取包含 Run 已记录的正文。私有归档原文、内部重放快照、固定前缀、原始 PDF 核验和外部核验记录继续使用各自的授权。
-Run 所有者可针对精确前缀通过 HTTP 登记外部记录号，或转录核验结果。服务记录提交方式和核验身份的声明状态。
-详情见 [Run 契约](contracts/runs.zh-CN.md)和[外部核验契约](contracts/run-verification.zh-CN.md)。
 
 | Skill 接口 | 输入与结果 |
 | --- | --- |
@@ -71,20 +55,10 @@ EvidenceBundle 的 `retrieval` 可选带 `context_query_embedding`，仅记录�
 上下文查询向量化的输入用量。字段含 `model_config_sha256`（已配置 embedding profile 的摘要）
 与 `provider_reported_prompt_tokens`（模型端响应 `usage.prompt_tokens` 的无符号 32 位整数）。
 模型端明确返回 0 时保留 0；缺失、无效或无可用响应时为 null，不能用 `total_tokens`、
-输出 Token 或 UTF-8 字节补算。字段不存在表示没有这条观察，例如纯关键词查询或旧记录。
-总览、Agent 整轮用量和成本不以该数据推算。独立上下文预览可以返回观察，但不附加到 Run。
+输出 Token 或 UTF-8 字节补算。字段不存在表示没有这条观察，例如纯关键词查询。
+总览、Agent 整轮用量和成本不以该数据推算。
 
-`POST /v1/runs/{id}/context` 将成功诊断与精确 bundle 摘要一起写入私有 Run；
-通过认证、归属和输入校验后发生的准备失败记录 `context_preparation_failed`，并标为
-server_observed。首次成功时另存私有证据快照；相同请求重放先检查事件和请求摘要，
-复核当前权限、原始引用及私有会话有效性，从证据项重建拼接文本后返回原 bundle/回执。重放无需模型或重新检索。
-引用私有轮次时按 ID 从 AnySeek 读取并校验正文和 bundle 摘要；后端不可用时保留原回执供重试。
-快照不在分页 Run trace 中重复返回。
-请求摘要改变返回冲突；来源撤回或权限失效仍阻断重放。
-失败事件同样不可覆盖，恢复后新的准备尝试使用新的 event_id。普通 MCP/Search 请求
-不会自动加入某个 Run，仍需显式调用准备接口；未采集活动保持未知。
-
-HTTP Run 准备和 MCP `context_run_prepare` 在认证与归属检查后拒绝 `context.as_of_ms`，返回 `INVALID_ARGUMENT`，此时尚未计算请求摘要或写入事件。带业务日期的记忆查询使用 `POST /v1/context` 或 MCP `context_bundle`。
+诊断随当前响应返回。带业务时点的记忆查询使用 `POST /v1/context` 或 MCP `context_bundle`。
 
 ## AnySeek 统一检索
 
@@ -142,8 +116,6 @@ chunk IDs 筛选，返回前再复核权威状态。向量候选核对额外包�
 | `/admin/deployment/workspaces/{id}/sessions/{session}/turns` | 原始问答及引用，按会话序号分页 |
 | `/admin/deployment/workspaces/{id}/session-threads` | 所选工作区的客户端会话列表 |
 | `/admin/deployment/workspaces/{id}/sessions/{session}/threads/{thread}/turns` | 该线程的归档问答 |
-| `/admin/deployment/workspaces/{id}/runs` 和 `/admin/deployment/workspaces/{id}/runs/{run}` | Run 列表与事件 |
-| `/admin/deployment/workspaces/{id}/runs/overview?window=24h\|7d` | 所选工作区的 Run 创建量与计量汇总，默认 `24h` |
 | `/admin/deployment/workspaces/{id}/skill-reviews` | 提交给管理员的 Skill 审核列表，按 ID 分页 |
 | `/admin/deployment/workspaces/{id}/skill-reviews/{review}` | 选定审阅包、决定和发布状态 |
 | `/admin/deployment/workspaces/{id}/assets?kind=memory\|knowledge` 和 `/admin/deployment/workspaces/{id}/assets/{asset}?version=N` | 已发布内容目录与指定版本正文 |
@@ -169,7 +141,7 @@ chunk IDs 筛选，返回前再复核权威状态。向量候选核对额外包�
 | `GET /jobs/{job}`、`POST /jobs/{job}/{action}` | 查看本区任务，按现有任务规则执行 `retry` 或 `cancel` |
 | `POST /skill-reviews/{review}/decision`、`POST /skill-reviews/{review}/publish` | 用 `{digest,approve}` 记录决定，用 `{digest}` 单独发布获准包 |
 
-恢复和撤回复用工作区的版本与来源规则。语义记忆通过显式语义写入更新。分页接口使用 `after` 和 `limit`。目录最多 100 项，问答页最多 32 轮。响应禁止缓存。管理员可在选定工作区读取 Run 和已保存的原始问答。原始问答沿用会话保留规则。普通工作区接口继续使用工作区 Key。
+恢复和撤回复用工作区的版本与来源规则。语义记忆通过显式语义写入更新。分页接口使用 `after` 和 `limit`。目录最多 100 项，问答页最多 32 轮。响应禁止缓存。管理员可在选定工作区读取已保存的原始问答。原始问答沿用会话保留规则。普通工作区接口继续使用工作区 Key。
 
 ### 全局知识
 
@@ -184,27 +156,9 @@ chunk IDs 筛选，返回前再复核权威状态。向量候选核对额外包�
 | `GET /admin/deployment/global-knowledge/{publication_id}` | 查看待审正文、来源工作空间和固定版本 |
 | `POST /admin/deployment/global-knowledge/{publication_id}/review` | 通过 `decision` 执行 `approve`、`reject` 或 `withdraw` |
 
-批准前核对原版本仍有效。批准后共享副本独立于原知识的后续更新或删除，下架会立即停止新的共享读取、召回及含该引用的 Run 上下文重放。 共享正文和同分块 AND 关键词索引在独立的 AnySeek 集合。Origence 将已批准的分块分批提交给 AnySeek，合并排名，并在返回前再次核对审核状态。全局公开记录使用独立 ID 和正文内 UTF-8 字节范围。原始附件、会话及私有来源 ID 仍由原工作空间授权。
+批准前核对原版本仍有效。批准后共享副本独立于原知识的后续更新或删除，下架会立即停止新的共享读取和召回。 共享正文和同分块 AND 关键词索引在独立的 AnySeek 集合。Origence 将已批准的分块分批提交给 AnySeek，合并排名，并在返回前再次核对审核状态。全局公开记录使用独立 ID 和正文内 UTF-8 字节范围。原始附件、会话及私有来源 ID 仍由原工作空间授权。
 
-`search`、`resolve`、知识路由的 `context` 和 Run 上下文合并本空间结果与全局关键词命中，沿用请求的结果数与上下文预算。向量和混合模式仍使用关键词匹配全局知识。搜索与 resolve 用 `scope` 标明范围，上下文使用 `global_knowledge` 引用。MCP 的 `context_get` 传 `scope: "global"` 和全局发布 ID 可读取固定版本。
-
-### Agent 连接
-
-`GET /admin/agents` 允许工作区 Key读取本空间的连接。工作区按 Bearer 凭据和可选
-`X-Origence-Workspace` 解析。返回 `workspace_id`、`window_seconds`（300）、
-`capacity_reached` 和 `items`。每项有当前 `role` 及 `observation`，包含
-`credential_id`、`last_seen_at_ms`、`active_requests` 和 `client_kinds`。
-撤销凭据、轮换旧凭据后，旧观测不会出现在新列表中。
-
-同一工作区中共用凭据的 MCP 客户端显示为一组。活跃请求数与最近活动来自
-服务处理的握手、ping、工具列表和已分派到工具的请求。握手声明映射为
-`codex`、`claude_code` 或 `other`。没有观察到握手时，客户端类型列表为空。
-客户端类型仅用于显示。观测记录只保留上述字段，包含凭据 UUID 和归一化类型。
-
-Origence 使用无状态 Streamable HTTP。列表显示当前进程正在处理的请求和最近五分钟观测到的活动。
-进程重启清空观测，每进程最多跟踪 128 个工作区，每区最多 128 个凭据。
-达到容量时返回 `capacity_reached` 提示观测可能不完整，MCP 请求正常处理。
-控制台每 15 秒刷新，也可以手动刷新。
+`search`、`resolve`、知识路由的 `context` 合并本空间结果与全局关键词命中，沿用请求的结果数与上下文预算。向量和混合模式仍使用关键词匹配全局知识。搜索与 resolve 用 `scope` 标明范围，上下文使用 `global_knowledge` 引用。MCP 的 `context_get` 传 `scope: "global"` 和全局发布 ID 可读取固定版本。
 
 ### 管理界面只读目录
 
@@ -212,25 +166,11 @@ Origence 使用无状态 Streamable HTTP。列表显示当前进程正在处理�
   workspace 来自认证；按 `asset_id` 升序扫描当前已发布、未删除的候选，逐条复用
   读取单条内容时采用的完整来源、语义和可见性检查。返回 `{items,next_after}`，items 仅为
   内容条目元数据，不包含正文或语义 quote。来源失效的候选被排除，其他存储错误明确失败。
-- `GET /v1/runs?limit=25&after=<UUID>`：工作区 Key 查看当前逻辑 Key 的 Run，响应为 `scope:"current_logical_key"`。管理员在选定工作区的管理接口查看 Run。每项含 `run_id`、`owner_key_id`、`is_owner`、`can_read_trace`、`created_at_ms`、`status` 和 `summary`。`can_read_trace` 表示当前角色与归属允许打开链路，详情请求仍复核来源。状态按最新 `result_reported` 事件归为 `reported_success`、`reported_failure` 或 `unknown`，表示上报状态。目录中的其他 Key 的 `summary` 为 `null`。管理员可打开详情读取摘要和事件。获授权的凭据轮换延续逻辑身份。
 
-两个接口默认 limit=50、范围 1–100；省略 after 从头开始，未知查询字段拒绝。
+目录默认 limit=50、范围 1–100；省略 after 从头开始，未知查询字段拒绝。
 按 UUID 而非创建时间排序；`next_after` 是本页最后扫描的候选标识，不是总数。
 目录页可能因来源失效而少于 limit，甚至为空；只要 next_after 非 null 仍可继续。
 分页是逐次授权的实时读取，不宣称跨请求冻结快照。读取不创建会话或任何发布任务。
-
-运行总览使用独立的 `GET /v1/runs/overview?window=24h|7d`，默认 `24h`。
-按 Run 列表的鉴权范围统计持久化 Run 创建记录。
-响应包含 `scope`、`window`、`timezone:"UTC"`、
-`start_ms`、`end_ms`、`created_runs`、`series` 和 `metering`。
-`series` 按时间升序返回 24 个一小时桶或 7 个 24 小时桶，每桶
-含 `start_ms`、`end_ms`、`created_runs`，包括零计数。
-起止为 Unix 毫秒，窗口和桶均左闭右开，以本次服务端读取时刻为终点向前滚动。
-此计数随授权轮换保留，事件、重试和证据撤回不会新增或抹去创建记录。
-窗口参数不能覆盖鉴权范围。详情见 [Run 合同](contracts/runs.zh-CN.md#run-创建总览)。
-整轮耗时、Agent Token、估算与账单金额使用现有 Run 事件入口上报，见[整轮计量](contracts/runs.zh-CN.md#整轮计量)。
-该接口使用新建的 SQLite 权威库。新版拒绝缺少创建时间索引的旧库，旧版也拒绝
-含新索引的库。两个方向均在修改数据库前拒绝。
 
 记忆目录支持额外的 `memory_filter=<URL 编码 JSON>`，例如：
 `{"subject":{"kind":"service","stable_id":"Atlas"},"predicate":"release.rule","context":{"env":"production"}}`。
@@ -319,10 +259,7 @@ cleanup 的 `completed + outcome=ok` 表示本轮派生数据清理完成；原�
 
 返回 hits 含 asset_id/version/chunk_id/source_event_id/locator/score。locator 给出原文 UTF-8 字节区间、行号，PDF 另有页号。只取当前已发布版本，显式历史版本走 get。
 
-私有 Run 的固定 PDF 引用可用 `GET /v1/runs/{id}/pdf-source?sequence=N&evidence_ref_id=UUID`
-读取已核对的页内提取文本。该接口要求 Run 所有权和现有原件权限，返回精确内容条目版本、
-已知页码及可验证的文本片段，或明确无页内定位。`original=true` 获取该引用的原件。
-详情见 [Run 契约](contracts/runs.zh-CN.md#私有-run-的-pdf-页预览)。
+引用中的页码用于定位通过现有授权文件接口取得的 PDF 原件。
 
 向量必须与 profile 一致，不混用不同模型/维度。模型查询失败且 `allow_partial=true` 才退回关键词，同时返回 `effective_mode` 和 warnings；否则 503。纯关键词发布的历史内容没有向量，不会出现在 vector 结果中，hybrid 的关键词分支仍可召回。无 profile 自动补齐或 reranker；向量查询在 AnySeek 中对授权候选排名；不承诺对原后端或生产分布具有同等排序与性能。
 
@@ -603,12 +540,3 @@ version_root_source_event_id。`session_turn` 保留真实会话、轮次、归�
 对照需独立执行；fixture 仅验证工具/模型交互框架，不是任务收益结果。
 
 <a id="资产固定版本的已记录-run-引用"></a>
-### 固定内容版本的已记录 Run 引用
-
-`GET /v1/assets/{asset_id}/runs?version=1&limit=25&after={run_uuid}`：`version` 必填且为正数；
-`limit` 为 1–100，默认 25；`after` 可省略，按 Run UUID 稳定翻页。仅当前 logical key，
-管理员也仅能通过此接口枚举当前 Key 的关联。返回 `asset_id`、`asset_version`、`items`（仅 `run_id`、
-`created_at_ms`）、`next_after`、`scope: current_logical_key`、`coverage: recorded_references`。
-空页仍可能有下一游标；源或内容条目不可读时拒绝访问。索引定位首条已归档引用并复核权威事件，
-不可读的关联保守省略，不承诺完整采集或整个 Run 的其他引用可读。
-详见 [Run 合同](contracts/runs.zh-CN.md#精确内容版本的已记录-run-关联)。

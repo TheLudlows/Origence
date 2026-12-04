@@ -276,24 +276,6 @@ def run_contract(binary, root, model, anyseek):
                     "SELECT 1 FROM sqlite_schema WHERE name IN ('oc_private_archives','oc_private_archive_migration')"
                 ).fetchall()
             context = {"query": MARKER, "routes": [{"route": "session"}]}
-            run_id, event_id = str(uuid.uuid4()), str(uuid.uuid4())
-            host.request("/v1/runs", {"run_id": run_id, "summary": "Synthetic replay"})
-            prepare = f"/v1/runs/{run_id}/context"
-            run_request = {"event_id": event_id, "context": context}
-            prepared = host.request(prepare, run_request)
-            sequence = prepared["preparation"]["sequence"]
-            prefix_path = f"/v1/runs/{run_id}/prefix?through_sequence={sequence}"
-            prefix = host.request(prefix_path)
-            verification_path = f"/v1/runs/{run_id}/verifications"
-            verification = {
-                "verification_id": str(uuid.uuid4()), "through_sequence": sequence,
-                "prefix_digest": prefix["digest"], "verifier_label": "Synthetic verifier",
-                "assessed_at_ms": 0, "conclusion": "passed",
-                "basis_summary": "Synthetic archive reference", "basis_sequences": [sequence],
-                "reported_skill_version": None,
-            }
-            recorded_verification = host.request(verification_path, verification)
-
         with start() as host:
             listed = host.request(route + "?limit=2")
             assert [item["turn_id"] for item in listed["turns"]] == [turn["turn_id"], control["turn_id"]]
@@ -309,9 +291,6 @@ def run_contract(binary, root, model, anyseek):
             assert mcp.tool("context_turn_get", {"turn_id": turn["turn_id"]})["answer"] == ANSWER
             assert mcp.tool("context_turn_archive", {"turn": turn}) == saved[0]
             expect(request(host.base, route, "POST", token, dict(turn, answer="Changed synthetic answer")), 409)
-            assert host.request(prepare, run_request) == prepared
-            assert host.request(prefix_path) == prefix
-            assert host.request(verification_path, verification) == recorded_verification
             source = uuid.UUID(saved[0]["source_event_id"]).bytes
             with database(directory) as db:
                 db.execute("UPDATE oc_events SET kind='knowledge' WHERE id=?", (source,))
@@ -351,8 +330,8 @@ def run_contract(binary, root, model, anyseek):
                     assert proxy.archive_reads == ["group_read"], proxy.archive_reads
                 finally:
                     proxy.traced_group = None
-                # The directory hit and Run proof still exist. Losing the
-                # native group is an integrity error on all read paths.
+                # The directory hit still exists. Losing the native group
+                # is an integrity error on all read paths.
                 proxy.action = "missing_group"
                 try:
                     expect(request(host.base, f"/v1/events/{saved[0]['source_event_id']}", token=token), 503)
@@ -360,30 +339,27 @@ def run_contract(binary, root, model, anyseek):
                     expect(request(host.base, "/v1/context", "POST", token, context), 503)
                 finally:
                     proxy.action = None
-                mixed_run = str(uuid.uuid4())
-                host.request("/v1/runs", {"run_id": mixed_run, "summary": "Synthetic mixed replay"})
-                mixed_path = f"/v1/runs/{mixed_run}/context"
-                mixed_request = {
-                    "event_id": str(uuid.uuid4()),
-                    "context": {"query": "Café", "routes": [{"route": "session"}, {"route": "memory"}]},
-                }
-                mixed = host.request(mixed_path, mixed_request)
-                assert {i["provenance"]["type"] for i in mixed["bundle"]["items"]} == {"asset_chunk", "session_turn"}
-                assert host.request(mixed_path, mixed_request) == mixed
+                mixed_request = {"query": "Café", "routes": [{"route": "session"}, {"route": "memory"}]}
+                mixed = host.request("/v1/context", mixed_request)
+                assert {i["provenance"]["type"] for i in mixed["items"]} == {"asset_chunk", "session_turn"}
                 proxy.entered.clear()
                 proxy.release.clear()
                 proxy.action = "hold_read"
                 with concurrent.futures.ThreadPoolExecutor() as pool:
-                    inflight = pool.submit(request, host.base, mixed_path, "POST", token, mixed_request)
+                    inflight = pool.submit(request, host.base, "/v1/context", "POST", token, mixed_request)
                     try:
-                        assert proxy.entered.wait(15), "replay did not reach private body read"
+                        assert proxy.entered.wait(15), "Context Bundle did not reach private body read"
                         expect(request(host.base, f"/v1/events/{shared['source_event_id']}",
                                        "DELETE", token, {}), 200)
                     finally:
                         proxy.release.set()
-                    expect(inflight.result(), 404)
-                proxy.entered.clear()
-                proxy.release.clear()
+                    # A withdrawn participant invalidates the already computed native ranking.
+                    failure = expect(inflight.result(), 503)
+                    assert failure == {"error": {"code": "DEPENDENCY_UNAVAILABLE",
+                                                 "message": "native retrieval became unavailable"}}
+                remaining = host.request("/v1/context", mixed_request)
+                assert {item["provenance"]["type"] for item in remaining["items"]} == {"session_turn"}
+                assert "Workspace shared fixture banana." not in remaining["rendered_context"]
                 assert host.request(route + "/" + turn["turn_id"])["answer"] == ANSWER
 
                 proxy.action = "before"
@@ -481,7 +457,6 @@ def run_contract(binary, root, model, anyseek):
             clear = f"/v1/sessions/{session}?through_sequence={history['through_sequence']}"
             expect(request(host.base, clear, "DELETE", token), 404)
             assert host.request(route) == history
-            assert host.request(prepare, run_request) == prepared
             check_batched_pages(host, route, session, history["through_sequence"],
                                 proxy_server if anyseek else None)
 

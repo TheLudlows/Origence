@@ -43,7 +43,6 @@ pub enum Permission {
     Read,
     Write,
     Delete,
-    InspectAgents,
 }
 
 impl Permission {
@@ -53,7 +52,6 @@ impl Permission {
             Self::Read => "read",
             Self::Write => "write",
             Self::Delete => "delete",
-            Self::InspectAgents => "inspect_agents",
         }
     }
 
