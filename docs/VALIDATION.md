@@ -3,6 +3,16 @@
 本页收录 2026-12-01 起的验证。各节所列提交为对应的验证基线。
 较早的结果见[历史验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md)。当前能力与后续工作见 [STATUS](STATUS.md)。
 
+## 2026-12-04 · 记忆晋升草稿（#218 C1）
+
+基线 `57cc76d78096c3de2ef3865dce97bffd44723bb1`。Linux、Rust 1.98.0、合成新库、真实回环 HTTP、嵌入式 AnySeek 和本机模型替身。
+
+- `cargo test --locked --offline --test local -j 2 memory_promotion::selected_memory_draft_is_private_editable_and_retries_without_publishing -- --exact` 通过。经真实归档、Retain 和成文接口核验选择的精确来源、成员私有归属、目标库隔离、模型仅收到选定记忆、失败后按原作业重试、编辑修订的幂等与冲突、模型请求期间撤回来源后放弃生成结果，以及草稿不进入知识目录、Search 或 Context Bundle。原始归档仍可读取。
+- `cargo test --locked --offline --lib --test local -j 2 -- --test-threads=4` 通过 211 项库单元测试和 199 项集成测试。`cargo fmt --all -- --check`、默认和仅 SQLite 全目标严格 Clippy 通过。
+- 主干的 MCP 冒烟脚本仍有 #229 引入的 schema 字段不一致。将 [#231](https://github.com/TheLudlows/Origence/pull/231) 的 `45810bf` 脚本复制到临时目录，通过 `PYTHONPATH=tools python3 <脚本> --binary <C1 Origence> --local` 对 C1 的真实宿主复验，通过。
+
+C1 验证限成员与管理员 HTTP 入口和草稿阶段。独立 AnySeek 模式的 C1 流程、控制台接入、实际 Agent、真实模型及 C2 审核发布待验收。
+
 ## 2026-12-04 · Windows CI 精简
 
 基线 `7b09e9a24a262b6148b1c29d182d35dd7b56c16c`。Windows 作业以合并提交第一父提交核对 PR 基线。差异仅涉及 `docs/` 下的 Markdown 或根目录的 `README.md`、`README.zh-CN.md` 时跳过重型步骤。主干推送、代码或配置改动、基线无法确认和空差异走完整验证。构建脚本由选中的 Cargo 构建或测试命令生成所需的库，移除单独的库预构建。

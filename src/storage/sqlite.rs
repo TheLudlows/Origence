@@ -54,6 +54,8 @@ mod learning_visibility;
 mod ledger;
 mod lifecycle;
 mod locking;
+#[cfg(feature = "host")]
+mod memory_promotion;
 mod private_archive;
 mod private_session;
 
