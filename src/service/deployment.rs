@@ -141,9 +141,12 @@ impl Service {
         kind: &str,
         after: Uuid,
         limit: usize,
+        knowledge_base_id: Option<Uuid>,
     ) -> Result<Value> {
         let mut tx = self.inspect_workspace(token, workspace).await?;
-        let result = tx.asset_catalog_in_scope(kind, after, limit).await?;
+        let result = tx
+            .asset_catalog_in_scope(kind, after, limit, knowledge_base_id)
+            .await?;
         tx.commit().await?;
         Ok(result)
     }

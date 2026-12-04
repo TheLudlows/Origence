@@ -85,7 +85,7 @@ async fn deployment_admin_reads_across_tenants_and_requires_explicit_write_scope
     ));
     assert_eq!(
         service
-            .inspect_assets(&admin, first.workspace_id, "memory", Uuid::nil(), 1)
+            .inspect_assets(&admin, first.workspace_id, "memory", Uuid::nil(), 1, None)
             .await
             .unwrap()["items"][0]["asset_id"],
         json!(asset_id)

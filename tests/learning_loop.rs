@@ -2462,11 +2462,17 @@ async fn assert_budget_candidates(
         .unwrap();
     tx.check_permission(Permission::Read).await.unwrap();
     let fts = tx
-        .full_text_candidates(budget.generation, None)
+        .full_text_candidates(budget.generation, None, None)
         .await
         .unwrap();
     let vector = tx
-        .vector_candidates(&budget.profile, budget.dimension, budget.generation, None)
+        .vector_candidates(
+            &budget.profile,
+            budget.dimension,
+            budget.generation,
+            None,
+            None,
+        )
         .await
         .unwrap();
     tx.commit().await.unwrap();

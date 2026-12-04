@@ -38,6 +38,7 @@ async fn catalog_pages_preserve_visibility_ownership_and_rotation() {
             &admin,
             "document",
             KnowledgeInput {
+                knowledge_base_id: None,
                 title: "知识文档".into(),
                 content: Some("可读取知识".into()),
                 file_id: None,
@@ -52,7 +53,10 @@ async fn catalog_pages_preserve_visibility_ownership_and_rotation() {
     let mut after = Uuid::nil();
     let mut ids = Vec::new();
     loop {
-        let page = s.list_assets(&reader, "memory", after, 1).await.unwrap();
+        let page = s
+            .list_assets(&reader, "memory", after, 1, None)
+            .await
+            .unwrap();
         for asset in page["items"].as_array().unwrap() {
             assert!(asset.get("content").is_none());
             assert!(asset.get("semantic_values").is_none());
@@ -69,7 +73,7 @@ async fn catalog_pages_preserve_visibility_ownership_and_rotation() {
     ids.dedup();
     assert_eq!(ids.len(), 3);
     let docs = s
-        .list_assets(&reader, "knowledge", Uuid::nil(), 25)
+        .list_assets(&reader, "knowledge", Uuid::nil(), 25, None)
         .await
         .unwrap();
     assert_eq!(docs["items"][0]["asset_id"], knowledge["asset_id"]);
@@ -77,14 +81,17 @@ async fn catalog_pages_preserve_visibility_ownership_and_rotation() {
         .await
         .unwrap();
     let visible = s
-        .list_assets(&reader, "memory", Uuid::nil(), 25)
+        .list_assets(&reader, "memory", Uuid::nil(), 25, None)
         .await
         .unwrap();
     assert_eq!(visible["items"].as_array().unwrap().len(), 2);
     let mut cursor = Uuid::nil();
     let mut visible_count = 0;
     loop {
-        let page = s.list_assets(&reader, "memory", cursor, 1).await.unwrap();
+        let page = s
+            .list_assets(&reader, "memory", cursor, 1, None)
+            .await
+            .unwrap();
         visible_count += page["items"].as_array().unwrap().len();
         if page["next_after"].is_null() {
             break;
@@ -97,12 +104,12 @@ async fn catalog_pages_preserve_visibility_ownership_and_rotation() {
     let rotated = store.rotate_workspace_key(scope, key.key_id).await.unwrap();
     let rotated_auth = s.auth(&rotated.token).await.unwrap();
     assert!(
-        s.list_assets(&admin, "memory", Uuid::nil(), 25)
+        s.list_assets(&admin, "memory", Uuid::nil(), 25, None)
             .await
             .is_err()
     );
     assert_eq!(
-        s.list_assets(&rotated_auth, "memory", Uuid::nil(), 25)
+        s.list_assets(&rotated_auth, "memory", Uuid::nil(), 25, None)
             .await
             .unwrap()["items"]
             .as_array()
@@ -121,7 +128,7 @@ async fn catalog_pages_preserve_visibility_ownership_and_rotation() {
     let outsider_key = store.seed_workspace_key(separate).await.unwrap();
     let outsider = s.auth(&outsider_key.token).await.unwrap();
     assert!(
-        s.list_assets(&outsider, "memory", Uuid::nil(), 25)
+        s.list_assets(&outsider, "memory", Uuid::nil(), 25, None)
             .await
             .unwrap()["items"]
             .as_array()
@@ -129,12 +136,12 @@ async fn catalog_pages_preserve_visibility_ownership_and_rotation() {
             .is_empty()
     );
     assert!(
-        s.list_assets(&reader, "memory", Uuid::nil(), 0)
+        s.list_assets(&reader, "memory", Uuid::nil(), 0, None)
             .await
             .is_err()
     );
     assert!(
-        s.list_assets(&reader, "invalid", Uuid::nil(), 10)
+        s.list_assets(&reader, "invalid", Uuid::nil(), 10, None)
             .await
             .is_err()
     );

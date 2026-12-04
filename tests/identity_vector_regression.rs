@@ -393,7 +393,10 @@ async fn exercise(mode: &str) {
             .begin(store.authenticate(&primary.admin.token).await.unwrap())
             .await
             .unwrap();
-        let ids = tx.vector_candidates(&profile, 3, 1, None).await.unwrap();
+        let ids = tx
+            .vector_candidates(&profile, 3, 1, None, None)
+            .await
+            .unwrap();
         assert_eq!(ids.len(), DISTRACTORS + 1);
         assert!(!ids.contains(&primary.old_chunk));
         tx.commit().await.unwrap();

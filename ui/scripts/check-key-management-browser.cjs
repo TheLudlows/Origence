@@ -168,6 +168,42 @@ async function run(binary) {
         await signInWithKey(memberPage, member.token, "mouse");
         await memberPage.getByRole("button", { name: "知识管理", exact: true }).click();
         await memberPage.getByText(sharedTitle, { exact: true }).waitFor();
+        if (member === members[0]) {
+          const library = memberPage.getByRole("combobox", { name: "知识库", exact: true });
+          const query = memberPage.getByLabel("查询", { exact: true });
+          const retrieve = memberPage.getByRole("button", { name: "检索预览", exact: true });
+          const cases = [
+            ["运维手册", "Registry serves the operations handbook."],
+            ["发布说明", "Registry serves the release notes."],
+          ];
+          for (const [name, content] of cases) {
+            await memberPage.getByLabel("新知识库名称").fill(name);
+            const created = memberPage.waitForResponse((response) =>
+              new URL(response.url()).pathname === "/api/v1/knowledge-bases" &&
+              response.request().method() === "POST");
+            await memberPage.getByRole("button", { name: "创建知识库", exact: true }).click();
+            const response = await created;
+            assert.equal(response.status(), 200, "knowledge base creation");
+            await library.locator("option").filter({ hasText: name }).waitFor({ state: "attached" });
+            await memberPage.getByRole("button", { name: "＋ 新建 / 上传", exact: true }).click();
+            const upload = memberPage.getByRole("dialog", { name: "新建知识", exact: true });
+            assert.equal(await upload.getByLabel("目标知识库").locator("option:checked").textContent(), name);
+            await upload.getByLabel("文档标题").fill("Registry handbook");
+            await upload.getByLabel(/上传文件/).setInputFiles({
+              name: "handbook.md", mimeType: "text/markdown", buffer: Buffer.from(content),
+            });
+            await upload.getByRole("button", { name: "提交发布", exact: true }).click();
+            await upload.getByRole("button", { name: "查看内容 →", exact: true }).waitFor();
+            await upload.getByRole("button", { name: "关闭", exact: true }).click();
+          }
+          for (const [name, content] of cases) {
+            await library.selectOption({ label: name });
+            await query.fill("Registry");
+            await retrieve.click();
+            await memberPage.getByText(content, { exact: true }).waitFor();
+            assert.equal(await memberPage.getByText(cases.find(([other]) => other !== name)[1], { exact: true }).count(), 0);
+          }
+        }
         await memberPage.getByRole("button", { name: "会话", exact: true }).click();
         const thread = memberPage.getByRole("button", { name: /未标注客户端的归档/ });
         await thread.click();
@@ -239,7 +275,7 @@ async function run(binary) {
     assert.equal((await whoami(nextKey)).status, 401);
     assert.equal((await (await whoami(rotated)).json()).workspace_id, firstIdentity.workspace_id);
     assert.ok(secrets.every((value) => !stderr.includes(value)));
-    console.log("PASS Chromium and Origence: independent member keys, selective revocation, self-rotation, admin Skill draft inspection, review and publication, knowledge create/update/restore and source withdrawal, global review");
+    console.log("PASS Chromium and Origence: independent member keys, selective revocation, self-rotation, admin Skill draft inspection, review and publication, knowledge base creation/upload/recall, knowledge create/update/restore and source withdrawal, global review");
   } finally {
     await browser?.close();
     if (ui) { ui.closeAllConnections(); ui.close(); }

@@ -56,6 +56,10 @@ pub fn router_with_mcp(service: Service, config: super::McpHttpConfig) -> Router
         )
         .route("/v1/captures/semantic", post(semantic_capture))
         .route("/v1/knowledge", post(knowledge))
+        .route(
+            "/v1/knowledge-bases",
+            get(knowledge_bases).post(create_knowledge_base),
+        )
         .merge(super::global_knowledge::routes())
         .route(
             "/v1/sessions/{session_id}/turns",
@@ -256,6 +260,44 @@ async fn knowledge(
 ) -> Result<Json<Value>> {
     Ok(Json(s.knowledge(&auth(&s, &h).await?, key(&h)?, i).await?))
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct KnowledgeBaseInput {
+    pub(super) name: String,
+}
+
+async fn knowledge_bases(
+    State(service): State<Service>,
+    headers: HeaderMap,
+    Query(page): Query<CursorPage>,
+) -> Result<impl IntoResponse> {
+    Ok(uncached_json(
+        service
+            .list_knowledge_bases(
+                &auth(&service, &headers).await?,
+                page.after.unwrap_or_default(),
+                page.limit.unwrap_or(50),
+            )
+            .await?,
+    ))
+}
+
+async fn create_knowledge_base(
+    State(service): State<Service>,
+    headers: HeaderMap,
+    Json(input): Json<KnowledgeBaseInput>,
+) -> Result<impl IntoResponse> {
+    Ok(uncached_json(
+        service
+            .create_knowledge_base(
+                &auth(&service, &headers).await?,
+                key(&headers)?,
+                &input.name,
+            )
+            .await?,
+    ))
+}
 async fn search(
     State(s): State<Service>,
     h: HeaderMap,
@@ -280,6 +322,7 @@ struct Version {
 struct AssetPage {
     kind: String,
     memory_filter: Option<String>,
+    knowledge_base_id: Option<Uuid>,
     after: Option<Uuid>,
     limit: Option<usize>,
 }
@@ -290,7 +333,7 @@ async fn assets(
     Query(page): Query<AssetPage>,
 ) -> Result<Json<Value>> {
     if let Some(filter) = page.memory_filter {
-        if page.kind != "memory" || filter.len() > 16384 {
+        if page.kind != "memory" || filter.len() > 16384 || page.knowledge_base_id.is_some() {
             return Err(AppError::Invalid("invalid memory filter".into()));
         }
         let filter = serde_json::from_str::<crate::memory_identity::MemoryCatalogFilter>(&filter)
@@ -311,6 +354,7 @@ async fn assets(
             &page.kind,
             page.after.unwrap_or_default(),
             page.limit.unwrap_or(50),
+            page.knowledge_base_id,
         )
         .await?,
     ))

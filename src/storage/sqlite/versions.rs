@@ -6,11 +6,12 @@ impl SqliteTx {
     pub(super) async fn insert_knowledge_asset_inner(
         &mut self,
         title: &str,
+        knowledge_base_id: Option<Uuid>,
     ) -> StorageResult<Uuid> {
         let id = Uuid::new_v4();
         sqlite_db::query(
-            "INSERT INTO oc_assets(tenant_id, workspace_id, id, kind, title, created_at, created_by) \
-             VALUES (?, ?, ?, 'knowledge', ?, ?, ?)",
+            "INSERT INTO oc_assets(tenant_id, workspace_id, id, kind, title, created_at, created_by, knowledge_base_id) \
+             VALUES (?, ?, ?, 'knowledge', ?, ?, ?, ?)",
         )
         .bind(self.scope.tenant_id)
         .bind(self.scope.workspace_id)
@@ -18,6 +19,7 @@ impl SqliteTx {
         .bind(title)
         .bind(now_ms())
         .bind(self.principal_id)
+        .bind(knowledge_base_id)
         .execute(&mut *self.tx)
         .await
         .map_err(sqlite_err)?;
@@ -87,7 +89,7 @@ impl SqliteTx {
         version: Option<i32>,
     ) -> StorageResult<Value> {
         let asset = sqlite_db::query(
-            "SELECT id,kind,identity_key,identity_json,fact_key IS NULL AS no_fact_key, \
+            "SELECT id,kind,identity_key,identity_json,knowledge_base_id,fact_key IS NULL AS no_fact_key, \
                 COALESCE(?,current_version) AS requested_version \
              FROM oc_assets WHERE tenant_id=? AND workspace_id=? AND id=? AND NOT deleted",
         )
@@ -164,6 +166,13 @@ impl SqliteTx {
             "identity": identity,
             "normalization_status": normalization_status,
         });
+        if kind == "knowledge" {
+            value["knowledge_base_id"] = json!(
+                asset
+                    .try_get::<Option<Uuid>>("knowledge_base_id")
+                    .map_err(sqlite_err)?
+            );
+        }
         if let Some(status) = semantic_status {
             value["semantic_status"] = json!(status);
             value["semantic_values"] = json!(semantic_chunks.iter().map(|c| { let l = &c.locator; json!({"value":l["semantic_value"],"source_event_id":l["source_event_id"],"source_version":l["source_version"],"locator":l}) }).collect::<Vec<_>>());

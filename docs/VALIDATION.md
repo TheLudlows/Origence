@@ -44,6 +44,20 @@ GitHub runner 的耗时待该分支触发工作流后测量。
 
 将主干 `ebed0f5` 合并到 PR #227 的分支后，Linux 上的 `npm --prefix ui run check`、30 项 UI 测试和 Rust 格式检查通过。用重新构建的 UI、已有的本地 Origence 二进制及独立合成数据目录验证了 Chromium 管理员登录、刷新后回读会话、经 UI 转发的就绪检查，以及显式关闭后的仅工作空间 Key 模式。
 
+## 2026-12-04 · 工作空间命名知识库（#218 B1）
+
+本地基线 `599e46d11a9df8045a151de0c5c85ac35845e99b`，测试实际工作树和新建合成数据库。沿用固定的 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。复核了当前 schema、建库和列库、文档归属、排名候选以及最终归属核验的执行 SQL。每条查询只读取一个关系，按工作空间绑定参数，候选关联与来源复核留在原授权事务内。
+
+Windows 上 Rust 1.98.0 MSVC 的 `cargo fmt --all -- --check`、`cargo clippy --locked --offline --all-targets -j 4 -- -D warnings` 和 `cargo clippy --locked --offline --no-default-features --features sqlite --all-targets -j 4 -- -D warnings` 通过。`cargo test --locked --offline --lib --test local -j 4 -- --test-threads=4` 通过 211 项单元和 198 项集成。使用工作区离线 Cargo 缓存和独立构建目录。
+
+新增集成用例 `workspace_isolation::knowledge_bases_scope_upload_catalog_and_recall_before_ranking` 运行实际 SQLite、嵌入式 AnySeek 和回环 HTTP，通过固定合成向量构造异库分数更高的候选。覆盖建库幂等和重名、游标列库、同空间第二把 Key、跨空间库 ID 拒绝、Markdown 文件入库、待发布隔离、单库目录、按库 Search/Context Bundle/Resolve、默认空间范围、更新继承和删除后排除。`npm --prefix ui test` 通过 29 项。
+
+Windows Chromium 158.0.8127.89 使用 `PYTHONUTF8=1`、`node ui/scripts/check-key-management-browser.cjs <origence.exe>` 通过真实宿主回归。普通成员用 Key 登录，创建「运维手册」和「发布说明」，分别上传同名 Markdown 文件，切换知识库检索并核对各自正文。既有管理员和成员权限、版本更新、恢复及来源撤回场景一同通过。
+
+Linux x86-64 使用无网络的 Debian Bookworm 容器和 Rust 1.98.0。使用锁定版本的离线依赖，执行 `cargo test --locked --offline --test local -j 4 workspace_isolation::knowledge_bases_scope_upload_catalog_and_recall_before_ranking -- --exact`，1 项通过，197 项按筛选跳过。本轮覆盖嵌入式 AnySeek 与合成数据。独立 AnySeek 的分库验收、实际 Agent 任务和双产品实测待完成。
+
+在 GitHub 主干 `7b09e9a24a262b6148b1c29d182d35dd7b56c16c` 上整理提交后，Rust 源码、测试和依赖与上述实测版本一致。复跑 Windows 格式检查、默认和仅 SQLite 严格 Clippy，均通过。`npm --prefix ui test` 通过 30 项。重新构建合并后的控制台并连接同一真实宿主二进制，Chromium 成员 Key 和分库场景再次通过。
+
 ## 2026-12-04 · 工作空间成员 Key 与部署管理员查看（#225）
 
 基线 `ead454bcdffbd29b25eebd0eb1a3881cadc51598`。同一工作区的两个逻辑成员可并存。成员自己的 Key 轮换保留原档案和幂等身份，单独撤销不影响其他成员。共享知识和经 Retain 确认的记忆可由同空间成员读取，其他成员不能读取原始会话、反馈、私有候选或未发布附件。部署管理员可跨工作区查看原始会话、反馈、提取候选、附件和 Skill 草稿。已审批的固定知识发布也验证了普通 Key 无法跨工作空间直读。确定性模型暂停夹具验证撤销后无迟到交付或发布。

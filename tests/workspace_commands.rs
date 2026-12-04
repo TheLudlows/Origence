@@ -157,6 +157,7 @@ mod retry_tests {
 
     fn input() -> KnowledgeInput {
         KnowledgeInput {
+            knowledge_base_id: None,
             title: "Retry authority".into(),
             content: Some("Original creator remains responsible for publication.".into()),
             file_id: None,

@@ -66,7 +66,7 @@ async fn database() -> (tempfile::TempDir, Pool) {
     // foreign keys so the fail-closed read path can be exercised directly. Identity
     // CHECK constraints are omitted to retain corrupt and wrong-kind fixtures.
     for sql in [
-        "CREATE TABLE oc_assets(tenant_id BLOB NOT NULL,workspace_id BLOB NOT NULL,id BLOB NOT NULL,kind TEXT NOT NULL,title TEXT NOT NULL,fact_key TEXT,current_version INTEGER,deleted INTEGER NOT NULL DEFAULT 0,identity_key TEXT,identity_json TEXT,PRIMARY KEY(tenant_id,workspace_id,id))",
+        "CREATE TABLE oc_assets(tenant_id BLOB NOT NULL,workspace_id BLOB NOT NULL,id BLOB NOT NULL,kind TEXT NOT NULL,title TEXT NOT NULL,fact_key TEXT,current_version INTEGER,deleted INTEGER NOT NULL DEFAULT 0,identity_key TEXT,identity_json TEXT,knowledge_base_id BLOB,PRIMARY KEY(tenant_id,workspace_id,id))",
         // Non-unique only in this permissive corruption fixture; production
         // admission requires the exact unique partial identity index.
         "CREATE INDEX oc_memory_identity_slot ON oc_assets(tenant_id,workspace_id,identity_key) WHERE identity_key IS NOT NULL",
@@ -578,11 +578,13 @@ async fn native_hit_batches_require_exact_committed_publication_keys() {
         assert!(hits.contains_key(&good.key(11)));
     }
     assert_eq!(
-        tx.full_text_candidates(11, None).await.unwrap(),
+        tx.full_text_candidates(11, None, None).await.unwrap(),
         vec![good.chunk]
     );
     assert_eq!(
-        tx.vector_candidates("profile", 3, 11, None).await.unwrap(),
+        tx.vector_candidates("profile", 3, 11, None, None)
+            .await
+            .unwrap(),
         vec![good.chunk]
     );
     assert!(
@@ -637,7 +639,9 @@ async fn legacy_vector_ready_fields_are_distinct_from_exact_content_checks() {
     publication(&mut tx, scope, row.key(11), "vector", "committed", "entity").await;
     ready_index(&mut tx, row, "summary", 11).await;
     assert_eq!(
-        tx.vector_candidates("profile", 3, 11, None).await.unwrap(),
+        tx.vector_candidates("profile", 3, 11, None, None)
+            .await
+            .unwrap(),
         vec![row.chunk]
     );
     assert!(
@@ -1392,11 +1396,13 @@ async fn index_candidates_do_not_consume_hit_payload() {
         .await
         .unwrap();
     assert_eq!(
-        tx.vector_candidates("profile", 3, 11, None).await.unwrap(),
+        tx.vector_candidates("profile", 3, 11, None, None)
+            .await
+            .unwrap(),
         vec![row.chunk]
     );
     assert_eq!(
-        tx.full_text_candidates(11, None).await.unwrap(),
+        tx.full_text_candidates(11, None, None).await.unwrap(),
         vec![row.chunk]
     );
     assert!(matches!(
@@ -1504,11 +1510,13 @@ async fn hidden_index_metadata_and_payload_do_not_poison_hits() {
         .await
         .unwrap();
     assert_eq!(
-        tx.full_text_candidates(11, None).await.unwrap(),
+        tx.full_text_candidates(11, None, None).await.unwrap(),
         vec![good.chunk]
     );
     assert_eq!(
-        tx.vector_candidates("profile", 3, 11, None).await.unwrap(),
+        tx.vector_candidates("profile", 3, 11, None, None)
+            .await
+            .unwrap(),
         vec![good.chunk]
     );
     tx.rollback().await.unwrap();
@@ -1571,13 +1579,13 @@ async fn context_index_candidates_ignore_unconsumed_title_and_content() {
         .unwrap();
     let route = crate::context_retrieval::ContextRoute::Knowledge;
     assert_eq!(
-        tx.context_vector_candidates("profile", 3, 11, route, None)
+        tx.context_vector_candidates("profile", 3, 11, route, None, None)
             .await
             .unwrap(),
         vec![row.chunk]
     );
     assert_eq!(
-        tx.context_full_text_candidates(11, route, None)
+        tx.context_full_text_candidates(11, route, None, None)
             .await
             .unwrap(),
         vec![row.chunk]
@@ -1970,7 +1978,7 @@ async fn empty_read_sets_need_no_metadata_tables_or_driver_calls() {
             .is_empty()
     );
     assert!(
-        tx.index_candidate_ids(&[], None, "vector", 1)
+        tx.index_candidate_ids(&[], None, None, "vector", 1)
             .await
             .unwrap()
             .is_empty()

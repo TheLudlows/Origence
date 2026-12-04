@@ -84,7 +84,7 @@ async fn knowledge_asset_and_restore_source() {
     {
         let mut tx = store.begin(p.auth.clone()).await.unwrap();
         tx.check_permission(Permission::Write).await.unwrap();
-        asset = tx.insert_knowledge_asset("Handbook").await.unwrap();
+        asset = tx.insert_knowledge_asset("Handbook", None).await.unwrap();
         source = tx.create_event("knowledge", "text", None).await.unwrap();
         tx.insert_version(asset, 1, "text", source, None, None)
             .await
@@ -199,7 +199,7 @@ async fn valid_targets_rejects_deleted_or_retracted() {
     {
         let mut tx = store.begin(p.auth.clone()).await.unwrap();
         tx.check_permission(Permission::Write).await.unwrap();
-        asset = tx.insert_knowledge_asset("A").await.unwrap();
+        asset = tx.insert_knowledge_asset("A", None).await.unwrap();
         source = tx.create_event("knowledge", "x", None).await.unwrap();
         tx.commit().await.unwrap();
     }

@@ -313,13 +313,14 @@ impl Service {
         if let Some(v) = cached {
             return Ok(v);
         }
+        tx.require_knowledge_base(input.knowledge_base_id).await?;
         if let Some(file) = input.file_id {
             tx.require_content_owner("file", file).await?;
             if !tx.file_exists(file).await? {
                 return Err(AppError::NotFound);
             }
         }
-        let asset = if let Some(id) = input.asset_id {
+        let (asset, knowledge_base_id) = if let Some(id) = input.asset_id {
             tx.require_content_owner("asset", id).await?;
             tx.require_not_learning_asset(id).await?;
             let row = tx.asset_metadata(id).await?;
@@ -329,14 +330,26 @@ impl Service {
             {
                 return Err(AppError::Conflict("asset/version mismatch".into()));
             }
-            id
+            if let Some(requested) = input.knowledge_base_id
+                && row["knowledge_base_id"] != json!(requested)
+            {
+                return Err(AppError::Conflict("asset knowledge base mismatch".into()));
+            }
+            (
+                id,
+                decode::<Option<Uuid>>(row["knowledge_base_id"].clone())?,
+            )
         } else {
             if input.expected_version.is_some() {
                 return Err(AppError::Invalid(
                     "new asset has no expected_version".into(),
                 ));
             }
-            tx.insert_knowledge_asset(&input.title).await?
+            (
+                tx.insert_knowledge_asset(&input.title, input.knowledge_base_id)
+                    .await?,
+                input.knowledge_base_id,
+            )
         };
         let source = tx
             .create_event(
@@ -361,7 +374,7 @@ impl Service {
             .await?;
         Self::finish(
             tx,
-            json!({"asset_id":asset,"source_event_id":source,"job_id":job}),
+            json!({"asset_id":asset,"source_event_id":source,"job_id":job,"knowledge_base_id":knowledge_base_id}),
         )
         .await
     }

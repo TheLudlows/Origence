@@ -7,7 +7,9 @@ Applies to a single host using SQLite as the authority, Blob storage, and AnySee
 ## Current scope
 
 Startup requires the complete current schema. Open existing data directories with the version
-that created them. See [storage invariants](contracts/storage.en.md) for transaction queries,
+that created them. Use a fresh data directory for the schema with named knowledge bases.
+SQLite backups capture the base catalog and document membership. Restore them with the Blob and AnySeek backups from the same cut.
+See [storage invariants](contracts/storage.en.md) for transaction queries,
 identity reservations, and publication plans.
 
 ## Directories and processes

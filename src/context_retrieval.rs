@@ -192,6 +192,7 @@ impl Service {
         query: &ContextQuery,
         route: ContextRoute,
         identity: Option<&MemoryIdentity>,
+        knowledge_base_id: Option<Uuid>,
         limit: ContextLimit,
     ) -> Result<ContextCandidateResult> {
         let (limit, unique_assets) = match limit {
@@ -215,7 +216,14 @@ impl Service {
         if let Some(vector) = &query.embedding {
             for generation in tx.vector_generations(profile, vector.len()).await? {
                 let ids = tx
-                    .context_vector_candidates(profile, vector.len(), generation, route, identity)
+                    .context_vector_candidates(
+                        profile,
+                        vector.len(),
+                        generation,
+                        route,
+                        identity,
+                        knowledge_base_id,
+                    )
                     .await?;
                 let sources = tx.native_candidate_sources(&ids).await?;
                 eligible.push((generation, ids, sources));
@@ -225,7 +233,7 @@ impl Service {
         if query.effective_mode != "vector" && !query.terms.is_empty() {
             for generation in tx.full_text_generations().await? {
                 let ids = tx
-                    .context_full_text_candidates(generation, route, identity)
+                    .context_full_text_candidates(generation, route, identity, knowledge_base_id)
                     .await?;
                 let sources = tx.native_candidate_sources(&ids).await?;
                 full_text_eligible.push((generation, ids, sources));
