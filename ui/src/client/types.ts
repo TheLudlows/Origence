@@ -32,7 +32,14 @@ export interface Asset {
   source_event_id: string;
   source_turn?: { session_id: string; turn_id: string; sequence: number; source_event_id: string };
   content_hash: string;
+  can_promote?: true;
+  promotion_sources?: { memory: MemoryVersion; source_event_id: string }[];
   restored_from: number | null;
+}
+export interface MemoryVersion {
+  asset_id: string;
+  version: number;
+  content_sha256: string;
 }
 export interface Page<T> {
   items: T[];
@@ -40,6 +47,7 @@ export interface Page<T> {
 }
 export interface Receipt {
   job_id?: string;
+  draft_id?: string;
   asset_id?: string;
   source_event_id?: string;
   state?: string;
@@ -50,7 +58,7 @@ export interface Job {
   state: string;
   outcome?: string;
   error_code?: string;
-  result?: { asset_id?: string; memories?: { asset_id: string }[] };
+  result?: { asset_id?: string; version?: number; memories?: { asset_id: string }[] };
   asset_id?: string;
 }
 export interface Provenance {

@@ -4,6 +4,17 @@ import type { Page } from "./types.js";
 
 export type KnowledgeBase = { knowledge_base_id: string; name: string };
 
+export async function readKnowledgeBases(base: string, signal: AbortSignal) {
+  const items: KnowledgeBase[] = [];
+  let after: string | null = null;
+  do {
+    const page: Page<KnowledgeBase> = await api.get(cursor(`${base}/knowledge-bases?limit=100`, after), signal);
+    items.push(...page.items);
+    after = page.next_after;
+  } while (after);
+  return items;
+}
+
 export function knowledgeBaseControls(base: string, signal: AbortSignal, onChange: () => void) {
   const path = `${base}/knowledge-bases`;
   const selection = select([["", "全部知识"]]);
@@ -30,14 +41,7 @@ export function knowledgeBaseControls(base: string, signal: AbortSignal, onChang
     create.disabled = true;
     feedback.replaceChildren();
     try {
-      const items: KnowledgeBase[] = [];
-      let after: string | null = null;
-      do {
-        const page: Page<KnowledgeBase> = await api.get(cursor(`${path}?limit=100`, after), signal);
-        items.push(...page.items);
-        after = page.next_after;
-      } while (after);
-      bases = items;
+      bases = await readKnowledgeBases(base, signal);
       updateOptions(selection.value);
     } catch (error) {
       if (!signal.aborted) {

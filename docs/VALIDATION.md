@@ -3,6 +3,30 @@
 本页收录 2026-12-01 起的验证。各节所列提交为对应的验证基线。
 较早的结果见[历史验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md)。当前能力与后续工作见 [STATUS](STATUS.md)。
 
+## 2026-12-04 · 晋升文档的发布后复查（#218 D4）
+
+基于 [#235](https://github.com/TheLudlows/Origence/pull/235) 的 `1e1bb578c8a86cbe63c4a92df5cff6c235689e45`。原控制台转发没有放行晋升请求，成员与管理员回归均复现 404。加入明确的方法和路径后，`npm --prefix ui test` 的 30 项测试通过，成员 Cookie 仍不能调用管理员审阅。
+
+在 Linux 用真实控制台代理、Origence HTTP、临时库和本机模型替身分别验证嵌入式和独立 AnySeek。A 成文并提交修订，管理员登录后审批，A 发布。B 在发布后重新登录并按库查询，Search 和 Context Bundle 返回相同的文档版本、分块、来源事件和定位信息。源更正、撤回后 B 仍可复查文档，失效原引用被排除。文档单独撤回后，两条检索及固定版本读取均排除结果。原 C2 集成夹具补验两条召回结果的引用一致性，保留原审核、撤回竞态和幂等断言。嵌入式 C2 定向和固定版本独立 AnySeek 的 17 项 host smoke 通过。格式检查和两种模式对应测试目标的严格 Clippy 通过。
+
+转发补丁 `b82fd9f` 的证据仅覆盖控制台会话和 HTTP。后续 Chromium 验收使用现有页面和合成模型。成员 A 从固定版本选库、确认披露、编辑并提交修订 2。管理员在另一工作空间查不到该草稿，切到正确空间后审核修订 2。A 刷新后显式发布。成员 B 新登录后按库打开固定文档版本和获准的原记忆引用，但共享读权限不显示晋升入口。源撤回后文档保持可查，原记忆引用消失，单独撤回文档后新检索无命中。
+
+- 本机安装 Playwright 和 Chromium 后，`npm --prefix ui test` 构建控制台并运行 30 项 UI 测试。通过 `CHROMIUM=<chromium> NODE_PATH=<含 Playwright 的 node_modules> python3 tools/promotion_browser_smoke.py --binary <origence>` 运行嵌入式 Chromium 旅程。
+- 用 `python3 tools/anyseek_smoke.py --anyseek-binary <pinned-anyseek_server> --cargo-tests --run python3 tools/promotion_browser_smoke.py --binary <host-only-origence>` 运行独立 AnySeek 的 host suite 与相同 Chromium 旅程，17 项 host 测试和浏览器旅程均通过。复用相同的 `CHROMIUM` 和 `NODE_PATH`。
+- `cargo test --locked --offline --lib --test local -j 2 -- --test-threads=4` 通过 211 项单元测试和 200 项集成测试。默认和仅 SQLite 全目标严格 Clippy 通过。
+
+真实 Agent、真实模型和 D4 中其余发布后召回组合仍待验收。
+
+## 2026-12-04 · 记忆晋升审核与发布（#218 C2）
+
+基于 [#233](https://github.com/TheLudlows/Origence/pull/233) 的 `21bd915d60d69b67d809a25f62a5dadec9db1000`。Linux、Rust 1.98.0、新数据库、真实回环 HTTP 和本机模型替身。
+
+- `cargo test --locked --offline --lib --test local -j 2 -- --test-threads=4` 通过 211 项单元测试和 200 项集成测试。通过 HTTP 与 Rust 服务入口并发提交确认复用同一发布作业，覆盖拒绝、取消、旧审核修订、未经授权审核、目标库归属、普通入库拒绝接管未发布的晋升条目，以及发布、源更正与撤回、独立文档撤回和私有来源隔离。
+- `python3 tools/anyseek_smoke.py --anyseek-binary <anyseek_server> --cargo-tests` 对独立 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` 通过 17 项测试。C2 用例覆盖相同流程，并暂停在 AnySeek 确认索引写入之后、SQLite 可见版本提交之前。此时与撤回来源后，另一个成员都无法读取或召回暂存文档。
+- `cargo fmt --all -- --check`、默认全目标、仅 `host` 的 `anyseek` 目标及仅 SQLite 全目标严格 Clippy 通过。
+
+C2 为叠加在 C1 上的草稿，常规 CI 仅对目标为 main 的 PR 触发。Windows C2、控制台、真实客户端及真实模型专项待验。
+
 ## 2026-12-04 · 记忆晋升草稿（#218 C1）
 
 基线 `57cc76d78096c3de2ef3865dce97bffd44723bb1`。Linux、Rust 1.98.0、合成新库、真实回环 HTTP 和本机模型替身。嵌入式与独立 AnySeek 共用同一套 C1 HTTP 断言。
