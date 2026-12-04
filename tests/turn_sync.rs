@@ -280,6 +280,55 @@ async fn turn_sync_pairs_both_clients_and_replays_lost_receipts_without_leaking_
             b"Origence turn sync: a turn could not be recorded\n" => "record-failed",
             _ => "unrecognized-stderr",
         };
+        for line in String::from_utf8_lossy(&submitted.stderr).lines() {
+            if let Some(fields) = line.strip_prefix("Origence session diagnostic: ") {
+                let words: Vec<_> = fields.split_ascii_whitespace().collect();
+                let allowed = match words.as_slice() {
+                    [phase, kind, status, headers, total] => {
+                        matches!(*phase, "headers" | "body" | "status")
+                            && matches!(
+                                *kind,
+                                "TimeoutError"
+                                    | "AbortError"
+                                    | "SyntaxError"
+                                    | "TypeError"
+                                    | "UND_ERR_CONNECT_TIMEOUT"
+                                    | "ECONNREFUSED"
+                                    | "ECONNRESET"
+                                    | "ETIMEDOUT"
+                                    | "other"
+                            )
+                            && [
+                                (*status, "status="),
+                                (*headers, "headers_ms="),
+                                (*total, "total_ms="),
+                            ]
+                            .iter()
+                            .all(|(value, prefix)| {
+                                value
+                                    .strip_prefix(prefix)
+                                    .and_then(|raw| raw.parse::<u32>().ok())
+                                    .is_some()
+                            })
+                    }
+                    ["scope", tenant, workspace, key, session, matches] => [
+                        (*tenant, "valid_tenant="),
+                        (*workspace, "valid_workspace="),
+                        (*key, "valid_key="),
+                        (*session, "valid_session="),
+                        (*matches, "requested_matches="),
+                    ]
+                    .iter()
+                    .all(|(value, prefix)| {
+                        matches!(value.strip_prefix(prefix), Some("true" | "false"))
+                    }),
+                    _ => false,
+                };
+                if allowed {
+                    println!("Origence session diagnostic: {fields}");
+                }
+            }
+        }
         panic!(
             "first enabled Codex UserPromptSubmit after {} ms reported {notice}; completed identity requests (route, status, ms): {:?}",
             started.elapsed().as_millis(),

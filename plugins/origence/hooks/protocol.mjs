@@ -69,13 +69,32 @@ export function host(base, token, workspace, signal) {
       if (workspace) headers["X-Origence-Workspace"] = workspace;
       if (key) headers["Idempotency-Key"] = key;
       if (body !== undefined) headers["Content-Type"] = "application/json";
-      const response = await fetch(new URL(path, base), {
-        headers, signal, redirect: "error", method: body === undefined ? "GET" : "POST",
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-      const result = await boundedJson(response.body, 8 * 1024 * 1024);
-      if (!response.ok) throw new HttpStatus(response.status);
-      return result;
+      const started = performance.now();
+      let phase = "headers";
+      let headerMs = 0;
+      let status = 0;
+      try {
+        const response = await fetch(new URL(path, base), {
+          headers, signal, redirect: "error", method: body === undefined ? "GET" : "POST",
+          body: body === undefined ? undefined : JSON.stringify(body),
+        });
+        headerMs = Math.round(performance.now() - started);
+        status = response.status;
+        phase = "body";
+        const result = await boundedJson(response.body, 8 * 1024 * 1024);
+        phase = "status";
+        if (!response.ok) throw new HttpStatus(response.status);
+        return result;
+      } catch (error) {
+        if (path === "/v1/session") {
+          const kind = ["TimeoutError", "AbortError", "SyntaxError", "TypeError",
+            "UND_ERR_CONNECT_TIMEOUT", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT",
+          ].find(value => value === error?.name || value === error?.cause?.code) ?? "other";
+          const elapsed = Math.round(performance.now() - started);
+          process.stderr.write(`Origence session diagnostic: ${phase} ${kind} status=${status} headers_ms=${headerMs} total_ms=${elapsed}\n`);
+        }
+        throw error;
+      }
     },
   };
 }
@@ -87,7 +106,10 @@ export async function identify(client, workspace) {
   const tenant = uuid(session.tenant_id);
   const sessionId = uuid(session.session_id);
   if (!actual || !logicalKey || !tenant || !sessionId || workspace && workspace !== actual)
-    throw new Error("session scope changed");
+    {
+      process.stderr.write(`Origence session diagnostic: scope valid_tenant=${!!tenant} valid_workspace=${!!actual} valid_key=${!!logicalKey} valid_session=${!!sessionId} requested_matches=${!workspace || workspace === actual}\n`);
+      throw new Error("session scope changed");
+    }
   return {
     host: client.withWorkspace(actual),
     target: { tenant, workspace: actual, logical_key: logicalKey, session: sessionId },
