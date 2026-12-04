@@ -30,6 +30,7 @@ import { editor, capture } from "./asset-editor.js";
 import { trackJob } from "./jobs.js";
 import { publicationStatus, type GlobalKnowledge } from "./global-knowledge.js";
 import { knowledgeBaseControls } from "./knowledge-bases.js";
+import { promotionDrafting } from "./memory-promotion.js";
 
 
 export async function assetsPage(
@@ -163,6 +164,8 @@ export async function assetsPage(
   );
   const direct = input("内容 UUID");
   const jobId = input("任务 UUID");
+  const draftId = input("晋升草稿 UUID");
+  draftId.required = true;
   let items: Asset[] = [],
     after: string | null = null;
   const render = () => {
@@ -265,6 +268,8 @@ export async function assetsPage(
           field("内容 ID", direct),
           submit("打开内容"),
         ),
+        kind === "memory" && form(() => ctx.navigate("memory-promotion", draftId.value.trim()),
+          field("晋升草稿 ID", draftId), submit("打开晋升草稿")),
         form(
           async () => {
             try {
@@ -560,6 +565,13 @@ export async function assetDetail(
   }
   if (asset.kind === "memory") root.append(reading, metadata);
   else root.append(metadata, reading);
+  if (base === "/v1" && asset.kind === "memory" && asset.can_promote)
+    root.append(promotionDrafting(asset, ctx));
+  if (asset.promotion_sources?.length) {
+    root.append(panel("原记忆来源", ...asset.promotion_sources.map(({ memory }) =>
+      button(`查看原记忆 v${memory.version} · ${short(memory.asset_id)}`,
+        () => ctx.navigate("asset", memory.asset_id, memory.version), "link"))));
+  }
   if (!evidence)
     root.append(panel(
       "版本比较",

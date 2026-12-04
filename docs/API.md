@@ -170,6 +170,28 @@ chunk IDs 筛选，返回前再复核权威状态。向量候选核对额外包�
 
 `POST /v1/search`、`/v1/resolve` 和对应的 MCP 工具接受可选的 `knowledge_base_id`，仅召回指定库的知识。该参数与 `memory_identity` 互斥。限定库时，正文、向量和摘要候选按库筛选，工作空间级图扩展关闭。`POST /v1/context` 和 MCP `context_bundle` 仅在请求包含知识路由时接受该参数，其余路由保留各自的授权范围。库限定在排序前生效，返回前再次核验，未知或跨空间库 ID 返回 404。省略库限定时正常检索整个工作空间。
 
+### 记忆晋升
+
+成员可以明确选定自己有权披露的已发布记忆版本，生成私有知识草稿。目标必须是当前工作空间内已命名的知识库。服务器核对记忆版本、SHA-256 摘要、来源有效性和成员归属。配置的成文模型只接收选定的记忆正文。
+
+成文模型已配置、且当前成员有权披露该精确版本时，记忆条目详情带有 `can_promote: true`。控制台从此版本发起，成员选择目标库并确认披露。成文后可在草稿页编辑、提交、刷新审阅状态并显式发布。部署管理员从当前工作空间的「晋升审核」按草稿 ID 审阅。
+
+| 方法和路径 | 请求和结果 |
+| --- | --- |
+| `POST /v1/memory-promotions` | 使用 `Idempotency-Key` 提交 `{knowledge_base_id,disclosure_confirmed:true,sources:[{asset_id,version,content_sha256}]}`，包含 1–8 个不同的精确版本。返回 `{draft_id,job_id}`，同一请求重试沿用回执 |
+| `GET /v1/jobs/{job_id}` | 成文作业状态。完成结果为 `draft_ready`。失败后通过同一作业的 `/retry` 重试 |
+| `GET /v1/memory-promotions/{draft}` | 成文后原逻辑 Key 读取草稿标题、Markdown、修订、目标库及带来源事件 ID 的固定版本。作业未完成或来源失效时返回 404 |
+| `PUT /v1/memory-promotions/{draft}` | 使用 `Idempotency-Key` 提交 `{expected_revision,title,markdown}`，返回新修订。首个修订为 1，过期的预期修订返回 409 |
+| `GET /admin/deployment/workspaces/{workspace}/memory-promotions/{draft}` | 部署管理员在指定工作空间按 ID 查看生成的草稿 |
+| `POST /v1/memory-promotions/{draft}/review` | 草稿所有者发送 `{expected_revision,action}` 和 `Idempotency-Key`。`submit` 提交审阅，`cancel` 取消未入队的审阅，`publish` 将获批修订提交到现有知识入库队列。重复发布同一修订返回原作业和文档 ID |
+| `POST /admin/deployment/workspaces/{workspace}/memory-promotions/{draft}/review` | 部署管理员发送 `{expected_revision,approve}` 批准或拒绝已提交的修订 |
+
+成文输入按序列化后的 32 KiB 限制核对，草稿 Markdown 最多 64 KiB。模型调用在事务外执行，保存结果前复核当前权限、成文作业和来源。作业失败、取消和重试保留原始会话。
+
+草稿详情的 `review` 字段展示当前修订的审阅状态。入队前可编辑，编辑后需要重新审阅。入队后的状态从原作业读取，仍可用 `/v1/jobs/{job_id}/cancel` 取消未发布的作业，显式取消后的发布作业不能重试。提交可见版本前复核获批修订、目标库和全部精确来源。只有成功发布的文档进入知识目录和检索。
+
+获批文档是独立的知识快照。源记忆更正或撤回后，已发布文档仍按其所属库的权限读取和召回。原始知识版本的条目详情中，`promotion_sources` 仅列出调用者当前有权读取的有效来源版本，链接继续走普通来源访问检查。撤回文档使用现有知识条目删除入口。
+
 ### 全局知识
 
 知识库归属当前工作空间。可写工作空间可将已发布知识的固定版本作为独立共享发布提交审核。提交同一版本返回原发布 ID 和状态，部署管理员负责审核。
@@ -305,6 +327,27 @@ search/resolve 可选 `components:{summaries:true,graph:true}`，两个字段默
 ## 错误
 
 领域错误使用 `{error:{code,message}}`，不暴露 SQL、密码、模型响应或文档正文：401 未认证，403 无权限，404 不存在或不可见，409 版本/幂等冲突，422 输入无效，503 模型等依赖不可用，500 内部/数据库错误。Axum 在进入 handler 前产生的 JSON/路径/请求大小错误使用框架默认格式和状态（例如 400/413/422）。
+
+## 成员私有长期记忆
+
+成员通过专用 HTTP、Rust 和 MCP 入口保存明确事实。归属为当前工作空间和认证得到的逻辑 Key，轮换后继续归原成员。
+
+| HTTP | 输入和结果 |
+| --- | --- |
+| `POST /v1/memories/private` | 使用 `Idempotency-Key` 提交 `{identity,content,expected_version}`。0 表示新建，当前版本用于更正。返回 `{memory_id,version}`。正文限 4096 UTF-8 字节。 |
+| `POST /v1/memories/private/recall` | 提交 `{query,limit?}`，返回 `{memories,scan_exhausted}`。先限定当前成员的活跃条目，再按词项在最多 512 项内召回。默认 10 条，上限 20。 |
+| `GET /v1/memories/private/{id}?version=N` | 读取当前或指定历史版，含内容、身份、逻辑 Key 和版本。 |
+| `DELETE /v1/memories/private/{id}` | 使用 `Idempotency-Key` 和 `{expected_version}` 撤回。结果返回新的版本号。该身份保留给原条目，撤回后当前及历史正文均不再通过此入口交付。 |
+| `GET /admin/deployment/workspaces/{id}/memories/private` | 部署管理员在选定空间分页读取当前活跃条目，支持 `after`、`limit`。追加 `/{memory_id}?version=N` 核对固定版本。 |
+
+Rust 入口见 `Service::{save_member_memory,recall_member_memories,member_memory,withdraw_member_memory}`。同空间其他成员无权读取或撤回，版本冲突返回 409。此入口交付成员明确保存的版本。公开 Retain、工作区 Identified 和普通 Search / Bundle 继续使用各自既有范围。私有记忆版本标识独立于发布来源事件。
+
+MCP 显式调用 `context_private_memory_save`，输入为 `{identity,content,expected_version,idempotency_key}`，返回 `{memory_id,version}`。
+版本 0 新建，使用当前版本号更正。完全相同的重试沿用原回执，过期版本或同键改内容返回 `VERSION_OR_IDEMPOTENCY_CONFLICT`。
+`context_private_memory_recall` 输入 `{query,limit?}`，返回该成员当前有效的 `{memories,scan_exhausted}`，使用上表的检索限额。
+身份和工作空间由认证决定。普通 Search、Resolve、Bundle 和 `context_memory_recall` 继续使用原有范围。
+
+召回的成员范围、有效状态、当前版本和正文在同一个 SQLite 授权读取快照中核对。Key 轮换或撤销后的新请求按当时的授权处理。
 
 ## 显式记忆身份
 

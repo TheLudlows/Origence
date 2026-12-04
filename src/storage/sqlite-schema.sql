@@ -132,6 +132,30 @@ CREATE TABLE oc_jobs (
     FOREIGN KEY (tenant_id, workspace_id, source_event_id) REFERENCES oc_events(tenant_id, workspace_id, id)
 );
 
+CREATE TABLE oc_memory_promotion_drafts (
+    tenant_id BLOB NOT NULL, workspace_id BLOB NOT NULL, id BLOB NOT NULL,
+    owner_key_id BLOB NOT NULL, knowledge_base_id BLOB NOT NULL, sources TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 0, title TEXT, markdown TEXT,
+    review_revision INTEGER, review_state TEXT, review_digest TEXT,
+    publication_job_id BLOB, publication_asset_id BLOB,
+    CHECK ((revision = 0 AND title IS NULL AND markdown IS NULL)
+        OR (revision BETWEEN 1 AND 4294967295 AND title IS NOT NULL AND markdown IS NOT NULL)),
+    CHECK ((review_state IS NULL AND review_revision IS NULL AND review_digest IS NULL)
+        OR (review_state IS NOT NULL AND review_state IN ('submitted','approved','rejected','cancelled')
+            AND review_revision IS NOT NULL AND review_revision BETWEEN 1 AND revision
+            AND review_digest IS NOT NULL)),
+    CHECK ((publication_job_id IS NULL) = (publication_asset_id IS NULL)),
+    CHECK (publication_job_id IS NULL OR COALESCE(review_state IN ('approved','cancelled'),0)),
+    PRIMARY KEY (tenant_id, workspace_id, id),
+    UNIQUE (tenant_id, workspace_id, publication_job_id),
+    UNIQUE (tenant_id, workspace_id, publication_asset_id),
+    FOREIGN KEY (tenant_id, workspace_id, id) REFERENCES oc_jobs(tenant_id, workspace_id, id),
+    FOREIGN KEY (tenant_id, workspace_id, publication_job_id) REFERENCES oc_jobs(tenant_id, workspace_id, id),
+    FOREIGN KEY (tenant_id, workspace_id, publication_asset_id) REFERENCES oc_assets(tenant_id, workspace_id, id),
+    FOREIGN KEY (tenant_id, workspace_id, knowledge_base_id)
+        REFERENCES oc_knowledge_bases(tenant_id, workspace_id, id)
+);
+
 CREATE TABLE oc_chunks (
     tenant_id BLOB NOT NULL, workspace_id BLOB NOT NULL, id BLOB NOT NULL,
     asset_id BLOB NOT NULL, version INTEGER NOT NULL, ordinal INTEGER NOT NULL,

@@ -60,6 +60,11 @@ TOOL_FIELDS = {
         "query": "string", "identity": "object", "version": "integer", "as_of_ms": "integer",
         "limit": "integer", "applicability_context": "array",
     },
+    "context_private_memory_save": {
+        "identity": "object", "content": "string",
+        "expected_version": "integer", "idempotency_key": "string",
+    },
+    "context_private_memory_recall": {"query": "string", "limit": "integer"},
     "context_session": {},
     "context_turn_get": {"turn_id": "string", "include_memory_candidates": "boolean"},
     "context_turn_archive": {"turn": "object"},
@@ -396,10 +401,17 @@ def check_tools(mcp):
             "context_get": ["asset_id"], "context_session": [],
             "context_memory_retain": ["idempotency_key"],
             "context_memory_recall": [],
+            "context_private_memory_save": ["identity", "content", "expected_version", "idempotency_key"],
             "context_turn_get": ["turn_id"], "context_turn_archive": ["turn"],
         }.get(name, ["query"])
         properties = schema_object(root, root, TOOL_FIELDS[name], required,
                                    closed=name != "context_get")
+        if name == "context_private_memory_save":
+            memory_identity_schema(root, properties["identity"])
+            continue
+        if name == "context_private_memory_recall":
+            require(nullable(root, properties["limit"]), "private recall limit must be optional")
+            continue
         if name == "context_session":
             continue
         if name == "context_turn_get":

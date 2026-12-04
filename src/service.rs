@@ -330,6 +330,11 @@ impl Service {
             {
                 return Err(AppError::Conflict("asset/version mismatch".into()));
             }
+            if row["current_version"].is_null() && tx.is_promotion_asset(id).await? {
+                return Err(AppError::Conflict(
+                    "promotion asset has not been published".into(),
+                ));
+            }
             if let Some(requested) = input.knowledge_base_id
                 && row["knowledge_base_id"] != json!(requested)
             {
@@ -351,6 +356,20 @@ impl Service {
                 input.knowledge_base_id,
             )
         };
+        let (source, job) = self.enqueue_knowledge_ingest(&mut tx, asset, input).await?;
+        Self::finish(
+            tx,
+            json!({"asset_id":asset,"source_event_id":source,"job_id":job,"knowledge_base_id":knowledge_base_id}),
+        )
+        .await
+    }
+
+    pub(crate) async fn enqueue_knowledge_ingest(
+        &self,
+        tx: &mut SqliteTx,
+        asset: Uuid,
+        input: KnowledgeInput,
+    ) -> Result<(Uuid, Uuid)> {
         let source = tx
             .create_event(
                 "knowledge",
@@ -359,7 +378,7 @@ impl Service {
             )
             .await?;
         let job = Self::enqueue(
-            &mut tx,
+            tx,
             JobPayload::Ingest {
                 format: input.format,
                 title: input.title,
@@ -372,11 +391,7 @@ impl Service {
         .await?;
         tx.audit("knowledge.ingest", asset, json!({"job_id":job}))
             .await?;
-        Self::finish(
-            tx,
-            json!({"asset_id":asset,"source_event_id":source,"job_id":job,"knowledge_base_id":knowledge_base_id}),
-        )
-        .await
+        Ok((source, job))
     }
     pub async fn restore(
         &self,
@@ -482,6 +497,29 @@ impl Service {
             && let Some(sequence) = verify.archive_turn_sequence(session, turn).await?
         {
             v["source_turn"] = json!({"session_id":session, "turn_id":turn, "sequence":sequence, "source_event_id":archive_source});
+        }
+        if v["kind"] == "knowledge"
+            && v["version"] == 1
+            && let Some(sources) = verify
+                .visible_promotion_sources(id, decode(v["source_event_id"].clone())?)
+                .await?
+        {
+            v["promotion_sources"] = json!(sources);
+        }
+        if v["kind"] == "memory"
+            && matches!(access, ReadAccess::Workspace(_))
+            && self.models.extraction_enabled()
+        {
+            let memory = crate::memory_promotion::MemoryVersion {
+                asset_id: id,
+                version: decode(v["version"].clone())?,
+                content_sha256: decode(v["content_hash"].clone())?,
+            };
+            match verify.check_promotable_memory(&memory).await {
+                Ok(_) => v["can_promote"] = json!(true),
+                Err(StorageError::NotFound | StorageError::Forbidden) => {}
+                Err(error) => return Err(error.into()),
+            }
         }
         verify.commit().await?;
         v["content"] = json!(content);
@@ -595,6 +633,13 @@ impl Service {
                 decode(row["source_event_id"].clone())?,
             )
             .await?;
+        }
+        if row["operation"] == "ingest" {
+            if action == "retry" {
+                tx.guard_promotion_publication(id).await?;
+            } else {
+                tx.cancel_promotion_publication(id).await?;
+            }
         }
         let generation = tx.set_job_action(id, action).await?;
         tx.audit(&op, id, json!({"generation":generation})).await?;

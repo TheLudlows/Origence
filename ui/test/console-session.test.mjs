@@ -211,8 +211,13 @@ test("a workspace Key signs in without an account and stays scoped after reload"
   assert.equal(mode, "workspace");
   assert.deepEqual(session.workspaces, [{ id: b, workspace_id: a, role: "workspace", name }]);
   assert.deepEqual(seen.sort(), ["/v1/whoami", "/v1/workspaces"]);
-  const request = (path, workspace = a) => fetch(ui + path, {
-    headers: { Cookie: cookie, "X-Origence-Session": session.binding, "X-Origence-Workspace": workspace },
+  const request = (path, workspace = a, method = "GET", body) => fetch(ui + path, {
+    method,
+    headers: {
+      Cookie: cookie, "X-Origence-Session": session.binding, "X-Origence-Workspace": workspace,
+      ...(body === undefined ? {} : { Origin: ui, "Content-Type": "application/json", "Idempotency-Key": "console-fixture" }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
   assert.equal((await request("/api/v1/assets", b)).status, 403);
   assert.equal((await request("/api/admin/keys")).status, 404);
@@ -223,6 +228,22 @@ test("a workspace Key signs in without an account and stays scoped after reload"
     body: JSON.stringify({ decision: "approve" }),
   })).status, 403);
   assert.equal((await request("/api/v1/assets")).status, 200);
+  const drafts = "/api/v1/memory-promotions";
+  const draft = `${drafts}/${b}`;
+  for (const [method, path, body] of [
+    ["POST", drafts, { knowledge_base_id: a, disclosure_confirmed: true, sources: [] }],
+    ["GET", draft],
+    ["PUT", draft, { expected_revision: 1, title: "Approved draft", markdown: "Fixture edit" }],
+    ["POST", `${draft}/review`, { expected_revision: 2, action: "publish" }],
+  ]) {
+    assert.equal((await request(path, a, method, body)).status, 200);
+    assert.equal(seen.at(-1), path.slice(4));
+  }
+  const beforeDenied = seen.length;
+  assert.equal((await request(`/api/admin/deployment/workspaces/${a}/memory-promotions/${b}/review`,
+    a, "POST", { expected_revision: 2, approve: true })).status, 403);
+  assert.equal((await request(draft, a, "DELETE")).status, 404);
+  assert.equal(seen.length, beforeDenied);
   assert.deepEqual((await (await request(sessionPath)).json()).session, session);
   listedWorkspace = b;
   assert.equal((await request(sessionPath)).status, 502);
@@ -234,8 +255,10 @@ test("a workspace Key signs in without an account and stays scoped after reload"
 
 test("administrator account sessions survive reload and enforce revocation and sign-out", async (t) => {
   let active = true;
+  const seen = [];
   const upstream = await listen(createServer((req, res) => {
     assert.equal(req.headers.authorization, `Bearer ${adminKey}`);
+    seen.push([req.method, req.url]);
     assert.equal(req.headers.cookie, undefined);
     if (!active) {
       res.statusCode = 401;
@@ -268,6 +291,14 @@ test("administrator account sessions survive reload and enforce revocation and s
   assert.deepEqual(await (await resume()).json(), profile);
   const adminPath = ui + "/api/admin/deployment/workspaces";
   assert.equal((await fetch(adminPath, { headers })).status, 200);
+  const draft = `/admin/deployment/workspaces/${a}/memory-promotions/${b}`;
+  assert.equal((await fetch(ui + "/api" + draft, { headers })).status, 200);
+  assert.equal((await fetch(ui + "/api" + draft + "/review", {
+    method: "POST",
+    headers: { ...headers, Origin: ui, "Content-Type": "application/json" },
+    body: JSON.stringify({ expected_revision: 1, approve: true }),
+  })).status, 200);
+  assert.deepEqual(seen.slice(-2), [["GET", draft], ["POST", draft + "/review"]]);
   assert.equal((await fetch(ui + "/api/v1/assets", { headers: { ...headers, "X-Origence-Workspace": a } })).status, 403);
   active = false;
   assert.equal((await fetch(adminPath, { headers })).status, 401);

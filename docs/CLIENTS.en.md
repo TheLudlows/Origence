@@ -89,6 +89,10 @@ to find a known published item. Pass the hit's `asset_id` and `version` to
 
 Use `context_resolve` to prepare context for an Agent. Hybrid retrieval can rerank hits using one-hop graph relationships. Use `context_search` for a hit list and `context_bundle` for an evidence bundle with pinned sources and versions.
 
+Use `context_private_memory_save` to explicitly save or correct a long-term memory for your member account. Use
+`context_private_memory_recall` to ask a question about your current private memories. Ordinary context tools retain their
+existing scope. [Private memory tool contract](API.en.md#private-member-long-term-memory)
+
 Call `context_skill_discover` explicitly to find published Skills by name or task description. After choosing a hit, use the
 same workspace Key to request its pinned download path. [Skill discovery contract](API.en.md#private-sessions-and-skills)
 

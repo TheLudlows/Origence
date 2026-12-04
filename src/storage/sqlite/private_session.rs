@@ -70,6 +70,9 @@ impl SqliteTx {
     }
     /// Private job details are visible only to the bound logical key.
     pub(super) async fn require_private_job(&mut self, job: Uuid) -> StorageResult<()> {
+        if self.require_private_memory_promotion(job).await? {
+            return Ok(());
+        }
         if self.require_archive_job_scope(job).await? {
             return Ok(());
         }
@@ -84,6 +87,30 @@ impl SqliteTx {
             self.require_private_session(session).await?;
         }
         Ok(())
+    }
+
+    pub(crate) async fn require_private_memory_promotion(
+        &mut self,
+        id: Uuid,
+    ) -> StorageResult<bool> {
+        let owner: Option<Uuid> = sqlite_db::query_scalar(
+            "SELECT owner_key_id FROM oc_memory_promotion_drafts WHERE tenant_id=? AND workspace_id=?
+             AND (id=? OR publication_job_id=?)",
+        )
+        .bind(self.scope.tenant_id)
+        .bind(self.scope.workspace_id)
+        .bind(id)
+        .bind(id)
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(sqlite_err)?;
+        let Some(owner) = owner else {
+            return Ok(false);
+        };
+        if self.private_key_id().await? != owner {
+            return Err(StorageError::NotFound);
+        }
+        Ok(true)
     }
 
     pub(crate) async fn require_archive_job_scope(&mut self, job: Uuid) -> StorageResult<bool> {

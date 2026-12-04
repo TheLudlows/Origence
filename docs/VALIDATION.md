@@ -3,6 +3,60 @@
 本页收录 2026-12-01 起的验证。各节所列提交为对应的验证基线。
 较早的结果见[历史验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md)。当前能力与后续工作见 [STATUS](STATUS.md)。
 
+## 2026-12-04 · 晋升文档的发布后复查（#218 D4）
+
+基于 [#235](https://github.com/TheLudlows/Origence/pull/235) 的 `1e1bb578c8a86cbe63c4a92df5cff6c235689e45`。原控制台转发没有放行晋升请求，成员与管理员回归均复现 404。加入明确的方法和路径后，`npm --prefix ui test` 的 30 项测试通过，成员 Cookie 仍不能调用管理员审阅。
+
+在 Linux 用真实控制台代理、Origence HTTP、临时库和本机模型替身分别验证嵌入式和独立 AnySeek。A 成文并提交修订，管理员登录后审批，A 发布。B 在发布后重新登录并按库查询，Search 和 Context Bundle 返回相同的文档版本、分块、来源事件和定位信息。源更正、撤回后 B 仍可复查文档，失效原引用被排除。文档单独撤回后，两条检索及固定版本读取均排除结果。原 C2 集成夹具补验两条召回结果的引用一致性，保留原审核、撤回竞态和幂等断言。嵌入式 C2 定向和固定版本独立 AnySeek 的 17 项 host smoke 通过。格式检查和两种模式对应测试目标的严格 Clippy 通过。
+
+转发补丁 `b82fd9f` 的证据仅覆盖控制台会话和 HTTP。后续 Chromium 验收使用现有页面和合成模型。成员 A 从固定版本选库、确认披露、编辑并提交修订 2。管理员在另一工作空间查不到该草稿，切到正确空间后审核修订 2。A 刷新后显式发布。成员 B 新登录后按库打开固定文档版本和获准的原记忆引用，但共享读权限不显示晋升入口。源撤回后文档保持可查，原记忆引用消失，单独撤回文档后新检索无命中。
+
+- 本机安装 Playwright 和 Chromium 后，`npm --prefix ui test` 构建控制台并运行 30 项 UI 测试。通过 `CHROMIUM=<chromium> NODE_PATH=<含 Playwright 的 node_modules> python3 tools/promotion_browser_smoke.py --binary <origence>` 运行嵌入式 Chromium 旅程。
+- 用 `python3 tools/anyseek_smoke.py --anyseek-binary <pinned-anyseek_server> --cargo-tests --run python3 tools/promotion_browser_smoke.py --binary <host-only-origence>` 运行独立 AnySeek 的 host suite 与相同 Chromium 旅程，17 项 host 测试和浏览器旅程均通过。复用相同的 `CHROMIUM` 和 `NODE_PATH`。
+- `cargo test --locked --offline --lib --test local -j 2 -- --test-threads=4` 通过 211 项单元测试和 200 项集成测试。默认和仅 SQLite 全目标严格 Clippy 通过。
+
+真实 Agent、真实模型和 D4 中其余发布后召回组合仍待验收。
+
+## 2026-12-04 · 记忆晋升审核与发布（#218 C2）
+
+基于 [#233](https://github.com/TheLudlows/Origence/pull/233) 的 `21bd915d60d69b67d809a25f62a5dadec9db1000`。Linux、Rust 1.98.0、新数据库、真实回环 HTTP 和本机模型替身。
+
+- `cargo test --locked --offline --lib --test local -j 2 -- --test-threads=4` 通过 211 项单元测试和 200 项集成测试。通过 HTTP 与 Rust 服务入口并发提交确认复用同一发布作业，覆盖拒绝、取消、旧审核修订、未经授权审核、目标库归属、普通入库拒绝接管未发布的晋升条目，以及发布、源更正与撤回、独立文档撤回和私有来源隔离。
+- `python3 tools/anyseek_smoke.py --anyseek-binary <anyseek_server> --cargo-tests` 对独立 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` 通过 17 项测试。C2 用例覆盖相同流程，并暂停在 AnySeek 确认索引写入之后、SQLite 可见版本提交之前。此时与撤回来源后，另一个成员都无法读取或召回暂存文档。
+- `cargo fmt --all -- --check`、默认全目标、仅 `host` 的 `anyseek` 目标及仅 SQLite 全目标严格 Clippy 通过。
+
+C2 为叠加在 C1 上的草稿，常规 CI 仅对目标为 main 的 PR 触发。Windows C2、控制台、真实客户端及真实模型专项待验。
+
+## 2026-12-04 · 记忆晋升草稿（#218 C1）
+
+基线 `57cc76d78096c3de2ef3865dce97bffd44723bb1`。Linux、Rust 1.98.0、合成新库、真实回环 HTTP 和本机模型替身。嵌入式与独立 AnySeek 共用同一套 C1 HTTP 断言。
+
+- 嵌入式 `cargo test --locked --offline --test local -j 2 memory_promotion::selected_memory_draft_is_private_editable_and_retries_without_publishing -- --exact` 通过。
+- 独立 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。以现有冒烟夹具启动独立进程，`python3 tools/anyseek_smoke.py --anyseek-binary <anyseek_server> --run bash -c 'cargo test --locked --offline --no-default-features --features host --test anyseek -j 2 memory_promotion::real_anyseek_memory_promotion -- --ignored --exact'` 通过。现有 host smoke 也会执行该用例。
+- 两种模式均验证了真实归档与 Retain、成员与目标库隔离、显式披露、精确来源版本及错误正文哈希、模型仅收到选定记忆、失败后按原作业重试、编辑幂等和修订冲突。模型调用期间撤回来源时拒绝落稿，撤回后拒绝成员读取、编辑和重新成文。原始归档仍可读取，草稿不进入知识目录、Search 或 Context Bundle。
+- `cargo fmt --all -- --check`、默认 `local` 和仅 `host` 的 `anyseek` 测试目标严格 Clippy 通过。实现提交 `b10b690` 上，`cargo test --locked --offline --lib --test local -j 2 -- --test-threads=4` 通过 211 项库单元测试和 199 项集成测试，默认和仅 SQLite 全目标严格 Clippy 通过。
+- 主干的 MCP 冒烟脚本仍有 #229 引入的 schema 字段不一致。将 [#231](https://github.com/TheLudlows/Origence/pull/231) 的 `45810bf` 脚本复制到临时目录，通过 `PYTHONPATH=tools python3 <脚本> --binary <C1 Origence> --local` 对 C1 的真实宿主复验，通过。
+
+C1 专项验证限 Linux 成员与管理员 HTTP 入口和草稿阶段。Windows C1 专项、控制台接入、实际 Agent、真实模型及 C2 审核发布待验收。
+
+## 2026-12-04 · 成员私有长期记忆（#218 D2）
+
+基线 `57cc76d78096c3de2ef3865dce97bffd44723bb1`，Linux Rust 1.98.0 和全新合成库。成员私有条目复用长期记忆主题、版本表和有界词项选择。管理员通过既有部署鉴权分页检查选定工作空间。普通工作区召回、已发布的 Retain 和工作区 Identified 继续使用原有范围。
+
+- `cargo test --locked --offline --no-default-features --features host --test local workspace_access::member_long_term_memory_is_versioned_and_scoped_through_http -- --exact` 通过。现有 `workspace_access::workspace_archive_extracts_once_across_restart_and_rotation` 和 `learning_loop::unified_long_term_memory_reuses_evidence_permissions_and_recall` 各一项通过。
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline --no-default-features --features host --lib --bin origence --test local -j 3 -- -D warnings` 和仅 `sqlite` 的库 Clippy 通过。
+- 独立 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` 的环回 HTTP 合成复验通过。两个成员分别写同一事实身份，另一成员及外空间读取返回 404，已发布召回零命中。部署管理员分页取得两条，仅持成员 Key 访问管理员目录返回 401。轮换后原 Key 返回 401，新 Key 保有归属。更正到 v2、指定版本读取和同版本宿主重开通过。旧版本写入返回 409。撤回生成 v3，历史读取返回 404，另一成员的条目仍可召回。
+- 同一候选重放 [D2 基线夹具](https://github.com/TheLudlows/Origence/issues/218#issuecomment-7416785014)，七条结果保持一致，覆盖工作区 Retain、私有问答/反馈及公开更正。现有 MCP 启动检查在基线和候选都因 #229 的知识库参数未进入旧夹具字段清单而失败。该轮 D2 交付为新库的 HTTP/Rust 接口。
+- D2 生产代码快照 `9c4056e0ed1839dff7addd7a9f5487406727a1f1`，Linux Rust 1.98.0。以默认特性构建 `cargo build --locked --offline --bin origence --example native_fixture`，用真实 `origence serve --local` 在新目录创建嵌入式 Catalog。HTTP 私有生命周期 5 组、[Retain 基线夹具](https://github.com/TheLudlows/Origence/issues/218#issuecomment-7416785014) 7 组通过。保留宿主重开、相同逻辑 Key、公开召回和撤回对照。
+- 扩展既有定向用例 `workspace_access::member_long_term_memory_is_versioned_and_scoped_through_http`，覆盖他人高分候选在返回限额前排除、同幂等键改变有效写入请求被拒、同一预期版本的两次更正恰有一次成功并读回胜者、管理员撤销后成员请求 401、其他成员与已授权的管理员读取不受影响。Search、Resolve、普通记忆 Bundle 和工作区长期召回均无私有内容。用 `cargo test --locked --offline --test local <用例名> -- --exact` 在默认配置使用真实嵌入式 Catalog，另以 `--no-default-features --features host` 走独立引擎合成替身，两种配置均通过。
+- 原 #232 [Linux CI](https://github.com/TheLudlows/Origence/actions/runs/47374140591/job/145184845659) 在旧 MCP schema 清单处失败。将 #231 精确头 `45810bf5a47f76c21c931f438c3184f746cdcdc0` 的检查脚本放在工作树外，用同一 D2 嵌入式二进制执行其 `--local` 检查，通过。该精确头尚未提供私有记忆 MCP 工具。
+
+### Streamable HTTP MCP 显式私有保存与召回
+
+在 D2 历史头 `61f97a05bd802a7eb45cdadc8dbaa2f395444aa7` 之后，Linux Rust 1.98.0、默认嵌入式 AnySeek 和新合成库上，`cargo test --locked --offline --test local -j 2 mcp_http::` 通过四项。新增用例经真实环回 HTTP 检查工具名单、字段和必填项、未知字段拒绝、同空间两成员及跨空间隔离、写后读、轮换后的同键回执、过期版本冲突和正确更正。撤销凭据后原成员返回 401，另一成员仍能召回自己的版本。普通 Search、Resolve、Bundle 和工作区长期召回均未命中私有内容。
+
+单独复制 [#231 精确脚本](https://github.com/TheLudlows/Origence/blob/45810bf5a47f76c21c931f438c3184f746cdcdc0/tools/mcp_smoke.py) 到工作树外运行。精确脚本因固定工具名单报 `MCP exposed unexpected tool names`；在本地副本增加两工具的字段、必填规则、私有保存的身份校验和召回可选限额校验后，嵌入式真实宿主的组合复验通过。这个结果基于两个提交和临时 schema 断言，单头 CI 仍依赖共享脚本协调。真实 Claude Code/Codex 客户端未运行。
+
 ## 2026-12-04 · 已发布 Skill 发现边界（#218 D3）
 
 基于 [#234 初版](https://github.com/TheLudlows/Origence/commit/c4f006fab12ff18296d0b1b87cfa914b19d4572c)，Linux Rust 1.98.0。`cargo test --locked --offline --no-default-features --features host --test skill-workflow -j 2` 两项通过。真实环回 HTTP 用例通过候选、审阅和发布接口建立两个 Skill 的多版本记录。未撤回行数为 64、65、66 时，`scan_exhausted` 分别为 `false`、`true`、`true`。逐档核对稳定顺序、固定版本及扫描外排除。撤回两条记录后恢复为 `false`。同空间成员使用发现返回的地址读取固定版本，其他工作区读取同一地址返回 404。撤回包和撤回来源后仍按各自的状态校验。

@@ -208,6 +208,233 @@ async fn streamable_http_negotiates_and_checks_auth_host_origin_method_and_size(
 }
 
 #[tokio::test]
+async fn private_memory_tools_use_only_the_authenticated_member_and_current_version() {
+    use std::collections::BTreeSet;
+
+    let directory = tempfile::tempdir().unwrap();
+    #[cfg(feature = "embedded-anyseek")]
+    let service = Service::open_embedded(directory.path(), Models::disabled())
+        .await
+        .unwrap();
+    #[cfg(not(feature = "embedded-anyseek"))]
+    let service = open_service(directory.path(), Models::disabled())
+        .await
+        .unwrap();
+    let scope = workspace(&service, Uuid::new_v4()).await;
+    let foreign = workspace(&service, scope.tenant_id).await;
+    let store = service.engine.relational();
+    let owner = store.seed_workspace_key(scope).await.unwrap();
+    let member = store.seed_workspace_key(scope).await.unwrap();
+    let outsider = store.seed_workspace_key(foreign).await.unwrap();
+    let peer = Peer::start(service.clone(), McpHttpConfig::default()).await;
+
+    let save = "context_private_memory_save";
+    let recall = "context_private_memory_recall";
+    let listing: Value = peer
+        .post(rpc("tools/list", json!({})))
+        .bearer_auth(&owner.token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    for (name, properties, required) in [
+        (
+            save,
+            &["content", "expected_version", "idempotency_key", "identity"][..],
+            &["content", "expected_version", "idempotency_key", "identity"][..],
+        ),
+        (recall, &["limit", "query"][..], &["query"][..]),
+    ] {
+        let schema = &listing["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["name"] == name)
+            .unwrap()["inputSchema"];
+        assert_eq!(schema["additionalProperties"], false);
+        assert_eq!(
+            schema["properties"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>(),
+            properties.iter().copied().collect()
+        );
+        assert_eq!(
+            schema["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap())
+                .collect::<BTreeSet<_>>(),
+            required.iter().copied().collect()
+        );
+    }
+
+    let question = json!({"query":"When is the Atlas briefing?", "limit":1});
+    let create = json!({
+        "idempotency_key":"atlas-v1", "expected_version":0,
+        "identity":{"subject":{"kind":"service","stable_id":"atlas"},"predicate":"briefing.time"},
+        "content":"Atlas briefing is in the morning."
+    });
+    let mut foreign_owner = create.clone();
+    foreign_owner["workspace_id"] = json!(foreign.workspace_id);
+    let mut inferred_owner = create.clone();
+    inferred_owner["identity"]["subject"]["key_id"] = json!(member.key_id);
+    let mut incomplete = create.clone();
+    incomplete
+        .as_object_mut()
+        .unwrap()
+        .remove("expected_version");
+    for (tool, invalid) in [
+        (save, foreign_owner),
+        (save, inferred_owner),
+        (save, incomplete),
+        (
+            recall,
+            json!({"query":"Atlas briefing","owner_logical_key_id":owner.key_id}),
+        ),
+    ] {
+        let error = peer
+            .call(&owner.token, None, tool, invalid)
+            .await
+            .unwrap_err();
+        assert_eq!(error["code"], -32602, "{error}");
+    }
+
+    let receipt = peer
+        .call(&owner.token, None, save, create.clone())
+        .await
+        .unwrap();
+    assert_eq!(receipt["version"], 1);
+    let found = peer
+        .call(&owner.token, None, recall, question.clone())
+        .await
+        .unwrap();
+    assert_eq!(found["memories"][0]["memory_id"], receipt["memory_id"]);
+    assert_eq!(
+        found["memories"][0]["owner_logical_key_id"],
+        json!(owner.key_id)
+    );
+    assert_eq!(found["memories"][0]["content"], create["content"]);
+    for key in [&member, &outsider] {
+        let result = peer
+            .call(&key.token, None, recall, question.clone())
+            .await
+            .unwrap();
+        assert_eq!(result["memories"], json!([]));
+    }
+    assert_eq!(
+        peer.call(
+            &owner.token,
+            Some(foreign.workspace_id),
+            recall,
+            question.clone()
+        )
+        .await
+        .unwrap_err(),
+        json!({"http_status":403})
+    );
+    let other_receipt = peer
+        .call(&member.token, None, save, create.clone())
+        .await
+        .unwrap();
+    assert_ne!(other_receipt["memory_id"], receipt["memory_id"]);
+
+    for (tool, field) in [
+        ("context_search", "hits"),
+        ("context_resolve", "sources"),
+        ("context_bundle", "items"),
+        ("context_memory_recall", "memories"),
+    ] {
+        let ordinary = peer
+            .call(&owner.token, None, tool, json!({"query":"Atlas briefing"}))
+            .await
+            .unwrap();
+        assert_eq!(ordinary[field], json!([]), "{tool}");
+    }
+
+    let replacement = store
+        .rotate_workspace_key(scope, owner.key_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        peer.call(&owner.token, None, recall, question.clone())
+            .await
+            .unwrap_err(),
+        json!({"http_status":401})
+    );
+    let token = &replacement.token;
+    assert_eq!(
+        peer.call(token, None, save, create.clone()).await.unwrap(),
+        receipt
+    );
+    let mut update = create;
+    update["content"] = json!("Atlas briefing is in the afternoon.");
+    let changed_key = peer
+        .call(token, None, save, update.clone())
+        .await
+        .unwrap_err();
+    assert!(
+        changed_key["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("VERSION_OR_IDEMPOTENCY_CONFLICT:")
+    );
+    update["idempotency_key"] = json!("atlas-v2");
+    let stale_version = peer
+        .call(token, None, save, update.clone())
+        .await
+        .unwrap_err();
+    assert!(
+        stale_version["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("VERSION_OR_IDEMPOTENCY_CONFLICT:")
+    );
+    update["expected_version"] = json!(1);
+    let corrected = peer.call(token, None, save, update.clone()).await.unwrap();
+    assert_eq!(
+        corrected,
+        json!({"memory_id":receipt["memory_id"],"version":2})
+    );
+    let recalled = peer
+        .call(token, None, recall, question.clone())
+        .await
+        .unwrap();
+    assert_eq!(recalled["memories"][0]["version"], 2);
+    assert_eq!(recalled["memories"][0]["content"], update["content"]);
+    assert_eq!(
+        recalled["memories"][0]["owner_logical_key_id"],
+        json!(owner.key_id)
+    );
+
+    let administrator = store.rotate_deployment_admin().await.unwrap();
+    service
+        .revoke_deployment_workspace_key(&administrator, scope.workspace_id, owner.key_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        peer.call(token, None, recall, question.clone())
+            .await
+            .unwrap_err(),
+        json!({"http_status":401})
+    );
+    assert_eq!(
+        peer.call(&member.token, None, recall, question)
+            .await
+            .unwrap()["memories"][0]["memory_id"],
+        other_receipt["memory_id"]
+    );
+    service.engine.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn memory_tools_use_workspace_permissions_and_publish_cited_conclusions() {
     let content = "Atlas 报销政策，中国，每晚最多报 80 元。";
     let identity = json!({

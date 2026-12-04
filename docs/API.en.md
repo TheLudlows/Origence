@@ -139,6 +139,28 @@ Set `knowledge_base_id` on `POST /v1/knowledge` to ingest into the selected base
 
 Search, Resolve, and their MCP tools accept an optional `knowledge_base_id` to retrieve only knowledge from that base. This parameter and `memory_identity` are mutually exclusive. The filter applies to body, vector, and summary candidates and disables workspace-wide graph expansion. Context Bundle and MCP `context_bundle` accept the parameter when the knowledge route is requested and apply it to that route. Filtering precedes ranking and membership is rechecked before delivery. Unknown IDs and IDs from another workspace return 404. Omitting the filter retains workspace-wide recall.
 
+### Memory promotion
+
+A member can explicitly select published versions of memory they own for a private knowledge draft. The target is a named knowledge base in the same workspace. The server verifies the version, SHA-256 digest, live source, and ownership of each selection. The configured drafting model receives only the selected memory text.
+
+The memory detail includes `can_promote: true` when a drafting model is configured and the current member can disclose that exact version. In the console, start from the version, select a target base, and confirm disclosure. The draft page supports editing, submitting, refreshing the review, and explicit publication. Deployment administrators open a draft by ID under promotion review in the selected workspace.
+
+| Method and path | Request and result |
+| --- | --- |
+| `POST /v1/memory-promotions` | Submit `{knowledge_base_id,disclosure_confirmed:true,sources:[{asset_id,version,content_sha256}]}` with an `Idempotency-Key` and 1–8 distinct exact versions. Returns `{draft_id,job_id}`. A retry of the same command returns the original receipt |
+| `GET /v1/jobs/{job_id}` | Read the drafting job state. Successful jobs have outcome `draft_ready`. Retry a failed job at its existing `/retry` endpoint |
+| `GET /v1/memory-promotions/{draft}` | The original logical key reads the title, Markdown, revision, target base, and pinned versions with source event IDs. Returns 404 for unfinished drafts and unavailable sources |
+| `PUT /v1/memory-promotions/{draft}` | Send `{expected_revision,title,markdown}` with an `Idempotency-Key` to get the new revision. The initial revision is 1. Stale edits return 409 |
+| `GET /admin/deployment/workspaces/{workspace}/memory-promotions/{draft}` | A deployment administrator reads a generated draft by ID in the selected workspace |
+| `POST /v1/memory-promotions/{draft}/review` | The draft owner sends `{expected_revision,action}` with an `Idempotency-Key`. Use `submit` to request review, `cancel` to cancel before enqueueing, and `publish` to enqueue the approved revision through knowledge ingest. Publishing the same revision again returns the original job and document IDs |
+| `POST /admin/deployment/workspaces/{workspace}/memory-promotions/{draft}/review` | A deployment administrator sends `{expected_revision,approve}` to approve or reject a submitted revision |
+
+Serialized model input is limited to 32 KiB and draft Markdown to 64 KiB. The model runs outside the transaction. Saving the result rechecks current permissions, the job attempt, and sources. Failure, cancellation, and retry preserve the original archived turns.
+
+Draft details show the current revision's review in `review`. An edit before enqueueing requires a new review. After enqueueing, read the original job's status and use `/v1/jobs/{job_id}/cancel` to cancel before publication. An explicitly cancelled publication job cannot be retried. Before making knowledge visible, the worker rechecks the approved revision, library, and all exact sources. The catalog and retrieval only include successfully published documents.
+
+A published document is an independent knowledge snapshot. Correcting or withdrawing the original memory leaves the document readable and retrievable under its own library's permissions. On the original knowledge version, `promotion_sources` lists only live references the caller may currently read through the ordinary source permissions. Use the existing asset delete endpoint to withdraw the document.
+
 ### Global knowledge
 
 Each knowledge library belongs to its workspace. A caller with a workspace Key can submit an exact published version as a separate shared release. Repeating a submission returns the original publication ID and review state. A deployment administrator moderates submissions.
@@ -259,6 +281,29 @@ Only knowledge ingest with an extraction model produces summaries and graph proj
 ## Errors
 
 Domain errors use `{error:{code,message}}` without exposing SQL, passwords, model responses, or document text. 401 unauthenticated, 403 forbidden, 404 absent or invisible, 409 version or idempotency conflict, 422 invalid input, 503 model or other dependency unavailable, and 500 internal or database error. Before the handler runs, Axum uses framework defaults for JSON, path, and request size errors, for example 400/413/422.
+
+## Private member long-term memory
+
+Members can save explicit facts through dedicated HTTP, Rust, and MCP interfaces. A memory belongs to the authenticated workspace and logical Key and stays with the member after rotation.
+
+| HTTP | Input and result |
+| --- | --- |
+| `POST /v1/memories/private` | Send `{identity,content,expected_version}` with an `Idempotency-Key`. Use 0 to create and the current version to correct. Returns `{memory_id,version}`. Content is limited to 4096 UTF-8 bytes. |
+| `POST /v1/memories/private/recall` | Send `{query,limit?}` to receive `{memories,scan_exhausted}`. Match terms within up to 512 active entries scoped to the member before ranking. The default result limit is 10 and the maximum is 20. |
+| `GET /v1/memories/private/{id}?version=N` | Read the current or an exact historical version with its content, identity, logical Key, and version. |
+| `DELETE /v1/memories/private/{id}` | Withdraw with an `Idempotency-Key` and `{expected_version}`. Returns the withdrawal version. The original identity remains reserved and all versions become unavailable through this read surface. |
+| `GET /admin/deployment/workspaces/{id}/memories/private` | The deployment administrator pages active memories in the selected workspace using `after` and `limit`. Append `/{memory_id}?version=N` to inspect an exact version. |
+
+Rust callers use `Service::{save_member_memory,recall_member_memories,member_memory,withdraw_member_memory}`. Other members are denied and version conflicts return 409. These interfaces return versions a member explicitly saved. Published Retain, workspace Identified, and the ordinary Search and Bundle keep their existing scope. A private revision uses its own identifier, separate from publication source events.
+
+Call `context_private_memory_save` explicitly with `{identity,content,expected_version,idempotency_key}` to receive
+`{memory_id,version}`. Use 0 to create and the current version to correct. An identical retry returns the original receipt.
+A stale version or a changed request with the same key returns `VERSION_OR_IDEMPOTENCY_CONFLICT`.
+Call `context_private_memory_recall` with `{query,limit?}` to receive the member's current `{memories,scan_exhausted}` using
+the same bounds as HTTP. Authentication determines the workspace and member. Ordinary Search, Resolve, Bundle, and
+`context_memory_recall` retain their existing scope.
+
+Recall checks member scope, active state, the current version, and content in one authorized SQLite read snapshot. New requests use the authorization in effect after Key rotation or revocation.
 
 ## Explicit memory identity
 

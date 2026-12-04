@@ -713,6 +713,343 @@ async fn administrator_restores_valid_history_and_withdraws_only_scoped_content_
 }
 
 #[tokio::test]
+async fn member_long_term_memory_is_versioned_and_scoped_through_http() {
+    let root = tempfile::tempdir().unwrap();
+    #[cfg(feature = "embedded-anyseek")]
+    let service = origence::service::Service::open_embedded(root.path(), Models::disabled())
+        .await
+        .unwrap();
+    #[cfg(not(feature = "embedded-anyseek"))]
+    let service = open_service(root.path(), Models::disabled()).await.unwrap();
+    let store = service.engine.relational();
+    let scope = Scope {
+        tenant_id: Uuid::new_v4(),
+        workspace_id: Uuid::new_v4(),
+    };
+    let owner = store
+        .create_key_workspace(scope, "Member memories")
+        .await
+        .unwrap();
+    let other_scope = Scope {
+        workspace_id: Uuid::new_v4(),
+        ..scope
+    };
+    let foreign = store
+        .create_key_workspace(other_scope, "Other workspace")
+        .await
+        .unwrap();
+    let admin_token = store.rotate_deployment_admin().await.unwrap();
+    let peer = service
+        .issue_deployment_workspace_key(&admin_token, scope.workspace_id)
+        .await
+        .unwrap();
+    let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", server.local_addr().unwrap());
+    let host = tokio::spawn({
+        let service = service.clone();
+        async move {
+            axum::serve(server, origence::api::router(service))
+                .await
+                .unwrap()
+        }
+    });
+    let alice = HostClient::new(&endpoint, owner.token.clone()).unwrap();
+    let bob = HostClient::new(&endpoint, peer["token"].as_str().unwrap().into()).unwrap();
+    let outsider = HostClient::new(&endpoint, foreign.token).unwrap();
+    let admin = HostClient::new(&endpoint, admin_token).unwrap();
+    let save = "/v1/memories/private";
+    let recall = "/v1/memories/private/recall";
+    let mut input = json!({
+        "identity":{"subject":{"kind":"service","stable_id":"atlas-members"},"predicate":"fixture.review","context":{}},
+        "content":"Atlas window is morning.", "expected_version":0,
+    });
+    let first = alice
+        .call(Method::POST, save, Some(&input), Some("write"))
+        .await
+        .unwrap();
+    assert_eq!(first["version"], 1);
+    let id = first["memory_id"].as_str().unwrap();
+    let detail = format!("{save}/{id}");
+    assert_eq!(
+        alice
+            .call(Method::POST, save, Some(&input), Some("write"))
+            .await
+            .unwrap(),
+        first
+    );
+
+    let mut changed_replay = input.clone();
+    changed_replay["expected_version"] = json!(1);
+    changed_replay["content"] = json!("Atlas window is an unrelated replacement.");
+    assert!(matches!(
+        alice
+            .call(Method::POST, save, Some(&changed_replay), Some("write"))
+            .await,
+        Err(AppError::Conflict(_))
+    ));
+
+    let question = json!({"query":"Atlas window"});
+    let found = alice
+        .call(Method::POST, recall, Some(&question), None)
+        .await
+        .unwrap();
+    assert_eq!(found["memories"][0]["memory_id"], id);
+    assert_eq!(found["memories"][0]["content"], input["content"]);
+    for client in [&bob, &outsider] {
+        let found = client
+            .call(Method::POST, recall, Some(&question), None)
+            .await
+            .unwrap();
+        assert_eq!(found["memories"], json!([]));
+        assert!(matches!(
+            client.call(Method::GET, &detail, None, None).await,
+            Err(AppError::NotFound)
+        ));
+    }
+    assert!(matches!(
+        bob.call(
+            Method::DELETE,
+            &detail,
+            Some(&json!({"expected_version":1})),
+            Some("peer-withdraw")
+        )
+        .await,
+        Err(AppError::NotFound)
+    ));
+    let shared = alice
+        .call(
+            Method::POST,
+            "/v1/memories/long-term/recall",
+            Some(&question),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(shared["memories"], json!([]));
+    let shared_id = format!("/v1/memories/long-term/{id}");
+    assert!(matches!(
+        alice.call(Method::GET, &shared_id, None, None).await,
+        Err(AppError::NotFound)
+    ));
+    let ordinary = alice
+        .call(Method::POST, "/v1/search", Some(&question), None)
+        .await
+        .unwrap();
+    assert_eq!(ordinary["hits"], json!([]));
+    let bundle = alice
+        .call(
+            Method::POST,
+            "/v1/context",
+            Some(&json!({"query":"Atlas window","routes":[{"route":"memory"}]})),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(bundle["items"], json!([]));
+    let resolved = alice
+        .call(Method::POST, "/v1/resolve", Some(&question), None)
+        .await
+        .unwrap();
+    assert_eq!(resolved["sources"], json!([]));
+
+    input["content"] = json!("Atlas window is night.");
+    let peer_saved = bob
+        .call(Method::POST, save, Some(&input), Some("write"))
+        .await
+        .unwrap();
+    assert_ne!(peer_saved["memory_id"], id);
+    let decoy_biased_query = json!({"query":"Atlas window night","limit":1});
+    let capped = alice
+        .call(Method::POST, recall, Some(&decoy_biased_query), None)
+        .await
+        .unwrap();
+    assert_eq!(capped["memories"][0]["memory_id"], id);
+
+    let base = format!(
+        "/admin/deployment/workspaces/{}/memories/private",
+        scope.workspace_id
+    );
+    let page = admin
+        .call(Method::GET, &format!("{base}?limit=1"), None, None)
+        .await
+        .unwrap();
+    let cursor = page["next_after"].as_str().unwrap();
+    let rest = admin
+        .call(
+            Method::GET,
+            &format!("{base}?limit=1&after={cursor}"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(rest["next_after"].is_null());
+    let mut admin_ids = [
+        page["items"][0]["memory_id"].as_str().unwrap(),
+        rest["items"][0]["memory_id"].as_str().unwrap(),
+    ];
+    admin_ids.sort();
+    let mut expected = [id, peer_saved["memory_id"].as_str().unwrap()];
+    expected.sort();
+    assert_eq!(admin_ids, expected);
+    assert_eq!(
+        admin
+            .call(Method::GET, &format!("{base}/{id}"), None, None)
+            .await
+            .unwrap()["content"],
+        "Atlas window is morning."
+    );
+    assert!(bob.call(Method::GET, &base, None, None).await.is_err());
+    assert!(matches!(
+        admin
+            .call(
+                Method::GET,
+                &format!(
+                    "/admin/deployment/workspaces/{}/memories/private/{id}",
+                    other_scope.workspace_id
+                ),
+                None,
+                None
+            )
+            .await,
+        Err(AppError::NotFound)
+    ));
+    let sdk_auth = service.auth(&owner.token).await.unwrap();
+    let saved = service
+        .member_memory(&sdk_auth, id.parse().unwrap(), None)
+        .await
+        .unwrap();
+    assert_eq!(saved.content, "Atlas window is morning.");
+
+    let rotated = alice
+        .call(Method::POST, "/v1/key/rotate", None, None)
+        .await
+        .unwrap();
+    assert!(alice.call(Method::GET, &detail, None, None).await.is_err());
+    let alice = HostClient::new(&endpoint, rotated["token"].as_str().unwrap().into()).unwrap();
+    assert_eq!(
+        alice.call(Method::GET, &detail, None, None).await.unwrap()["owner_logical_key_id"],
+        json!(saved.owner_logical_key_id)
+    );
+    input["content"] = json!("Atlas window is afternoon.");
+    assert!(matches!(
+        alice
+            .call(Method::POST, save, Some(&input), Some("stale"))
+            .await,
+        Err(AppError::Conflict(_))
+    ));
+    input["expected_version"] = json!(1);
+    let mut competing = input.clone();
+    competing["content"] = json!("Atlas window is evening.");
+    let (first_write, second_write) = tokio::join!(
+        alice.call(Method::POST, save, Some(&input), Some("correct-first")),
+        alice.call(Method::POST, save, Some(&competing), Some("correct-second")),
+    );
+    let (winner, content) = match (first_write, second_write) {
+        (Ok(winner), Err(AppError::Conflict(_))) => (winner, &input["content"]),
+        (Err(AppError::Conflict(_)), Ok(winner)) => (winner, &competing["content"]),
+        outcome => panic!("expected one successful correction and one conflict: {outcome:?}"),
+    };
+    assert_eq!(winner, json!({"memory_id":id,"version":2}));
+    let recalled = alice
+        .call(Method::POST, recall, Some(&question), None)
+        .await
+        .unwrap();
+    assert_eq!(&recalled["memories"][0]["content"], content);
+    assert_eq!(recalled["memories"][0]["version"], 2);
+    let history = format!("{detail}?version=1");
+    assert_eq!(
+        alice.call(Method::GET, &history, None, None).await.unwrap()["content"],
+        "Atlas window is morning."
+    );
+    assert!(matches!(
+        alice
+            .call(
+                Method::DELETE,
+                &detail,
+                Some(&json!({"expected_version":1})),
+                Some("stale-delete")
+            )
+            .await,
+        Err(AppError::Conflict(_))
+    ));
+    let withdrawn = alice
+        .call(
+            Method::DELETE,
+            &detail,
+            Some(&json!({"expected_version":2})),
+            Some("withdraw"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(withdrawn, json!({"memory_id":id,"version":3}));
+    assert_eq!(
+        alice
+            .call(
+                Method::DELETE,
+                &detail,
+                Some(&json!({"expected_version":2})),
+                Some("withdraw")
+            )
+            .await
+            .unwrap(),
+        withdrawn
+    );
+    assert!(matches!(
+        alice.call(Method::GET, &history, None, None).await,
+        Err(AppError::NotFound)
+    ));
+    assert_eq!(
+        alice
+            .call(Method::POST, recall, Some(&question), None)
+            .await
+            .unwrap()["memories"],
+        json!([])
+    );
+    assert_eq!(
+        bob.call(Method::POST, recall, Some(&question), None)
+            .await
+            .unwrap()["memories"][0]["content"],
+        "Atlas window is night."
+    );
+    let remaining = admin.call(Method::GET, &base, None, None).await.unwrap();
+    let remaining = remaining["items"].as_array().unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0]["memory_id"], peer_saved["memory_id"]);
+    let peer_member = remaining[0]["owner_logical_key_id"].as_str().unwrap();
+    let revoke = format!(
+        "/admin/deployment/workspaces/{}/keys/{peer_member}",
+        scope.workspace_id
+    );
+    let revoked = admin
+        .call(Method::DELETE, &revoke, None, None)
+        .await
+        .unwrap();
+    assert_eq!(revoked, json!({"member_id":peer_member,"revoked":true}));
+    let peer_detail = format!("{save}/{}", peer_saved["memory_id"].as_str().unwrap());
+    assert!(matches!(
+        bob.call(Method::GET, &peer_detail, None, None).await,
+        Err(AppError::Unauthorized)
+    ));
+    assert!(matches!(
+        bob.call(Method::POST, recall, Some(&question), None).await,
+        Err(AppError::Unauthorized)
+    ));
+    assert_eq!(
+        admin.call(Method::GET, &base, None, None).await.unwrap()["items"][0]["memory_id"],
+        peer_saved["memory_id"]
+    );
+    assert!(
+        alice
+            .call(Method::GET, "/v1/whoami", None, None)
+            .await
+            .is_ok()
+    );
+    host.abort();
+    service.engine.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn workspace_archive_extracts_once_across_restart_and_rotation() {
     use axum::{Json, Router, routing::post};
     use serde_json::Value;
