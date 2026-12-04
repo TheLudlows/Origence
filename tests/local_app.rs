@@ -1188,6 +1188,7 @@ async fn identity_filter_survives_top_100_distractors_and_stale_versions() {
     assert!(strength[0].score > strength[1].score);
 
     let search = |filter| SearchInput {
+        knowledge_base_id: None,
         components: Default::default(),
         memory_identity: filter,
         query: "approval".into(),
@@ -1218,6 +1219,7 @@ async fn identity_filter_survives_top_100_distractors_and_stale_versions() {
         .resolve(
             &reader_auth,
             ResolveInput {
+                knowledge_base_id: None,
                 components: Default::default(),
                 query: "approval".into(),
                 memory_identity: Some(identity.clone()),
@@ -1335,6 +1337,7 @@ async fn local_transactions_versions_retraction_and_idempotency() {
             &a,
             "zh",
             KnowledgeInput {
+                knowledge_base_id: None,
                 title: "policy".into(),
                 content: Some("生产发布必须经过审批".into()),
                 file_id: None,
@@ -1350,6 +1353,7 @@ async fn local_transactions_versions_retraction_and_idempotency() {
         .search(
             &a,
             SearchInput {
+                knowledge_base_id: None,
                 components: Default::default(),
                 memory_identity: None,
                 query: "发布审批".into(),
@@ -1437,6 +1441,7 @@ async fn local_transactions_versions_retraction_and_idempotency() {
         .search(
             &a,
             SearchInput {
+                knowledge_base_id: None,
                 components: Default::default(),
                 memory_identity: None,
                 query: "Release".into(),
@@ -1742,6 +1747,7 @@ async fn saved_publication_recovers_after_external_anyseek_graph_write() {
             &a,
             "ingest",
             KnowledgeInput {
+                knowledge_base_id: None,
                 title: "Atlas".into(),
                 content: Some("Atlas evidence".into()),
                 file_id: None,
@@ -1977,7 +1983,7 @@ async fn saved_publication_recovers_after_external_anyseek_graph_write() {
             .is_none()
     );
     assert!(
-        tx.vector_candidates("test", 2, 1, None)
+        tx.vector_candidates("test", 2, 1, None, None)
             .await
             .unwrap()
             .is_empty()

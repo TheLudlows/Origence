@@ -400,7 +400,7 @@ impl Service {
         // The event tracks the source's identity and visibility. Its text is
         // rendered from the immutable candidate in the learning catalog.
         let source = tx.create_event("learning", "", None).await?;
-        let asset = tx.insert_knowledge_asset(title).await?;
+        let asset = tx.insert_knowledge_asset(title, None).await?;
         let job = Self::enqueue(
             tx,
             JobPayload::Ingest {
@@ -451,6 +451,7 @@ impl Service {
                 auth,
                 &query,
                 ContextRoute::Learning,
+                None,
                 None,
                 ContextLimit::Assets(limit),
             )

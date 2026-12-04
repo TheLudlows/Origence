@@ -40,6 +40,14 @@ CREATE TABLE oc_deployment_admin (
     token_hash TEXT NOT NULL
 );
 
+CREATE TABLE oc_knowledge_bases (
+    tenant_id BLOB NOT NULL, workspace_id BLOB NOT NULL, id BLOB NOT NULL,
+    name TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, workspace_id, id),
+    UNIQUE (tenant_id, workspace_id, name),
+    FOREIGN KEY (tenant_id, workspace_id) REFERENCES oc_workspaces(tenant_id, id)
+);
+
 CREATE TABLE oc_files (
     tenant_id BLOB NOT NULL, workspace_id BLOB NOT NULL, id BLOB NOT NULL,
     name TEXT NOT NULL, media_type TEXT NOT NULL, hash TEXT NOT NULL, size INTEGER NOT NULL,
@@ -65,12 +73,17 @@ CREATE TABLE oc_assets (
     kind TEXT NOT NULL CHECK (kind IN ('memory','knowledge')),
     title TEXT NOT NULL, fact_key TEXT, current_version INTEGER,
     deleted INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
-    identity_key TEXT, identity_json TEXT, created_by BLOB,
+    identity_key TEXT, identity_json TEXT, created_by BLOB, knowledge_base_id BLOB,
+    CHECK (knowledge_base_id IS NULL OR kind = 'knowledge'),
     CHECK ((identity_key IS NULL AND identity_json IS NULL) OR
            (identity_key IS NOT NULL AND identity_json IS NOT NULL AND kind = 'memory')),
     PRIMARY KEY (tenant_id, workspace_id, id),
-    FOREIGN KEY (tenant_id, workspace_id) REFERENCES oc_workspaces(tenant_id, id)
+    FOREIGN KEY (tenant_id, workspace_id) REFERENCES oc_workspaces(tenant_id, id),
+    FOREIGN KEY (tenant_id, workspace_id, knowledge_base_id)
+        REFERENCES oc_knowledge_bases(tenant_id, workspace_id, id)
 );
+CREATE INDEX oc_assets_knowledge_base ON oc_assets(tenant_id, workspace_id, knowledge_base_id, id)
+WHERE knowledge_base_id IS NOT NULL;
 CREATE UNIQUE INDEX oc_memory_fact_slot ON oc_assets(tenant_id, workspace_id, fact_key)
 WHERE kind = 'memory';
 -- Tombstones retain their identity slot; deletion must not release this key.

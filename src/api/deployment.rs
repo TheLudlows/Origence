@@ -1,6 +1,8 @@
 //! HTTP endpoints for deployment administrators.
 use super::foundation::{PublishInput, ReviewDecision};
-use super::http::{CursorPage, Upload, file_download, key, token, uncached_json};
+use super::http::{
+    CursorPage, KnowledgeBaseInput, Upload, file_download, key, token, uncached_json,
+};
 use crate::{
     error::Result,
     memory_semantics::SemanticMemoryInput,
@@ -91,6 +93,10 @@ pub(super) fn routes() -> Router<Service> {
         .route(
             "/admin/deployment/workspaces/{workspace}/knowledge",
             post(knowledge),
+        )
+        .route(
+            "/admin/deployment/workspaces/{workspace}/knowledge-bases",
+            get(knowledge_bases).post(create_knowledge_base),
         )
         .route(
             "/admin/deployment/workspaces/{workspace}/files",
@@ -190,6 +196,7 @@ struct SequencePage {
 #[serde(deny_unknown_fields)]
 struct AssetPage {
     kind: String,
+    knowledge_base_id: Option<Uuid>,
     after: Option<Uuid>,
     limit: Option<usize>,
 }
@@ -379,6 +386,7 @@ async fn assets(
                 &page.kind,
                 page.after.unwrap_or_default(),
                 page.limit.unwrap_or(50),
+                page.knowledge_base_id,
             )
             .await?,
     ))
@@ -440,6 +448,42 @@ async fn knowledge(
         .await?;
     Ok(uncached_json(
         service.knowledge(&auth, key(&headers)?, input).await?,
+    ))
+}
+
+async fn knowledge_bases(
+    State(service): State<Service>,
+    headers: HeaderMap,
+    Path(workspace): Path<Uuid>,
+    Query(page): Query<CursorPage>,
+) -> Result<impl IntoResponse> {
+    let auth = service
+        .authorize_deployment_workspace(token(&headers)?, workspace)
+        .await?;
+    Ok(uncached_json(
+        service
+            .list_knowledge_bases(
+                &auth,
+                page.after.unwrap_or_default(),
+                page.limit.unwrap_or(50),
+            )
+            .await?,
+    ))
+}
+
+async fn create_knowledge_base(
+    State(service): State<Service>,
+    headers: HeaderMap,
+    Path(workspace): Path<Uuid>,
+    Json(input): Json<KnowledgeBaseInput>,
+) -> Result<impl IntoResponse> {
+    let auth = service
+        .authorize_deployment_workspace(token(&headers)?, workspace)
+        .await?;
+    Ok(uncached_json(
+        service
+            .create_knowledge_base(&auth, key(&headers)?, &input.name)
+            .await?,
     ))
 }
 

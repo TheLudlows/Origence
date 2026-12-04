@@ -142,6 +142,21 @@ chunk IDs 筛选，返回前再复核权威状态。向量候选核对额外包�
 
 恢复和撤回复用工作区的版本与来源规则。语义记忆通过显式语义写入更新。分页接口使用 `after` 和 `limit`。目录最多 100 项，问答页最多 32 轮。响应禁止缓存。管理员可在选定工作区读取已保存的原始问答。原始问答沿用会话保留规则。普通工作区接口继续使用工作区 Key。
 
+### 工作空间知识库
+
+可写成员可在自己的工作空间建库，部署管理员可在选定工作空间内建库。库名去除首尾空白后须为 1 至 256 个 UTF-8 字节，禁止控制字符。同空间库名按精确文本唯一，重名返回 409。
+
+| 方法与路径 | 请求与结果 |
+| --- | --- |
+| `POST /v1/knowledge-bases` | 使用 `Idempotency-Key` 提交 `{name}`，返回 `{knowledge_base_id,name}`。重试同一命令返回原 ID |
+| `GET /v1/knowledge-bases` | 按 ID 列出本空间的 `{items,next_after}`，支持 `limit`（1–100，默认 50）和 `after` |
+| `GET` 或 `POST /admin/deployment/workspaces/{id}/knowledge-bases` | 部署管理员在所选空间列库或建库，使用相同请求与结果 |
+| `GET /v1/assets?kind=knowledge&knowledge_base_id=<UUID>` | 只列指定库的已发布知识。管理员目录也支持该参数 |
+
+`POST /v1/knowledge` 可携带 `knowledge_base_id` 将新文档送入指定库，上传文件仍使用 `/v1/files`。省略或传 null 时，新文档进入工作空间的未分库目录，更新继承文档原归属。同一文档各版本归属固定，更新显式指定同空间其他库返回 409。知识入库回执、详情和目录返回 `knowledge_base_id`，未分库为 null。
+
+`POST /v1/search`、`/v1/resolve` 和对应的 MCP 工具接受可选的 `knowledge_base_id`，仅召回指定库的知识。该参数与 `memory_identity` 互斥。限定库时，正文、向量和摘要候选按库筛选，工作空间级图扩展关闭。`POST /v1/context` 和 MCP `context_bundle` 仅在请求包含知识路由时接受该参数，其余路由保留各自的授权范围。库限定在排序前生效，返回前再次核验，未知或跨空间库 ID 返回 404。省略库限定时正常检索整个工作空间。
+
 ### 全局知识
 
 知识库归属当前工作空间。可写工作空间可将已发布知识的固定版本作为独立共享发布提交审核。提交同一版本返回原发布 ID 和状态，部署管理员负责审核。
@@ -204,7 +219,7 @@ Node.js UI 只通过这些及下表既有 HTTP 接口访问服务；不直接打
 | `POST /v1/memories/long-term/lookup` | 按完整身份读取事实详情。 |
 | `GET /v1/memories/long-term/{id}` | 按 ID 读取事实详情。 |
 | `POST /v1/captures/semantic` | `{content,targets:[{identity}]}` → source/job；受限模型分类并复用 记忆语义，详见下节 |
-| `POST /v1/knowledge` | `{title,content或file_id,format:"text"或"markdown"或"pdf",asset_id:null或UUID,expected_version:null或整数}` |
+| `POST /v1/knowledge` | `{title,content或file_id,format:"text"或"markdown"或"pdf",asset_id:null或UUID,expected_version:null或整数,knowledge_base_id?:UUID}` |
 | `POST /v1/files?name=...&format=...` | 原始二进制请求体，非 multipart；返回 file_id；文件名仅作元数据 |
 | `GET /v1/files/{id}` | 校验 hash 后返回 attachment/octet-stream，存储路径由 scope 和内容 hash 生成 |
 | `GET /v1/assets/{id}?version=N` | 已发布当前/历史版本，含 content/hash/title/source/restored_from |

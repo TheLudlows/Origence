@@ -48,7 +48,10 @@ async fn commit_rechecks_permission_and_rolls_back_after_revocation() {
     tx.begin_command("memory.create", "commit-key", "hash")
         .await
         .unwrap();
-    let asset = tx.insert_knowledge_asset("Must roll back").await.unwrap();
+    let asset = tx
+        .insert_knowledge_asset("Must roll back", None)
+        .await
+        .unwrap();
     tx.enqueue(WorkItem {
         job_id: Uuid::new_v4(),
         kind: "publish".into(),

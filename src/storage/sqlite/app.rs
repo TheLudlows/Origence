@@ -167,9 +167,12 @@ impl SqliteTx {
     }
 
     pub async fn asset_metadata(&mut self, id: Uuid) -> StorageResult<Value> {
-        let row: Option<(String, Option<i32>, bool)> = sqlite_db::query_as("SELECT kind,current_version,deleted FROM oc_assets WHERE tenant_id=? AND workspace_id=? AND id=?").bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(id).fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?;
-        let (kind, current_version, deleted) = row.ok_or(StorageError::NotFound)?;
-        Ok(json!({"kind":kind,"current_version":current_version,"deleted":deleted}))
+        let row: Option<(String, Option<i32>, bool, Option<Uuid>)> = sqlite_db::query_as("SELECT kind,current_version,deleted,knowledge_base_id FROM oc_assets WHERE tenant_id=? AND workspace_id=? AND id=?").bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(id).fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?;
+        let (kind, current_version, deleted, knowledge_base_id) =
+            row.ok_or(StorageError::NotFound)?;
+        Ok(
+            json!({"kind":kind,"current_version":current_version,"deleted":deleted,"knowledge_base_id":knowledge_base_id}),
+        )
     }
     pub async fn save_publication(&mut self, job: Uuid, plan: &Value) -> StorageResult<()> {
         if self.save_message_publication_inner(job, plan).await? {
@@ -220,13 +223,14 @@ impl SqliteTx {
         dimension: usize,
         generation: i64,
         asset_filter: Option<Uuid>,
+        knowledge_base_id: Option<Uuid>,
     ) -> StorageResult<Vec<Uuid>> {
         let ids: Vec<read_model::AssociationKey> = sqlite_db::query_scalar(
             "SELECT artifact_id FROM oc_index_entries WHERE tenant_id=? AND workspace_id=? AND model_id=? AND dimension=? AND generation=? AND state='ready'",
         ).bind(self.scope.tenant_id).bind(self.scope.workspace_id)
             .bind(profile).bind(dimension).bind(generation)
             .fetch_all(&mut *self.tx).await.map_err(sqlite_err)?;
-        self.index_candidate_ids(&ids, asset_filter, "vector", generation)
+        self.index_candidate_ids(&ids, asset_filter, knowledge_base_id, "vector", generation)
             .await
     }
 

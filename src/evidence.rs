@@ -95,6 +95,10 @@ pub struct EvidenceInput {
     pub routes: Vec<RouteBudget>,
     #[serde(default)]
     pub memory_identity: Option<MemoryIdentity>,
+    /// Limits the Knowledge route. The other routes retain their own scopes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub knowledge_base_id: Option<Uuid>,
     /// Business time for consolidated memory, in Unix milliseconds (UTC).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub as_of_ms: Option<i64>,
@@ -146,6 +150,9 @@ impl EvidenceInput {
             && !seen.contains(&EvidenceRoute::Session)
         {
             return Err("session filters require the session route");
+        }
+        if self.knowledge_base_id.is_some() && !seen.contains(&EvidenceRoute::Knowledge) {
+            return Err("knowledge_base_id requires the knowledge route");
         }
         Ok(())
     }

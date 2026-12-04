@@ -17,8 +17,8 @@ const uuid = "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
 const deploymentWorkspacePath = new RegExp(`^/admin/deployment/workspaces/${uuid}$`);
 const deploymentKeys = new RegExp(`^/admin/deployment/workspaces/${uuid}/keys$`);
 const deploymentKey = new RegExp(`^/admin/deployment/workspaces/${uuid}/keys/${uuid}$`);
-const deploymentPath = new RegExp(`^/admin/deployment/workspaces(?:/${uuid}/(?:session-threads|sessions(?:/${uuid}/(?:threads/${uuid}/)?turns)?|assets|skill-reviews(?:/${uuid})?))?$`);
-const deploymentContentPost = new RegExp(`^/admin/deployment/workspaces/${uuid}/(?:knowledge|files|memories/(?:identified|semantic)|assets/${uuid}/restore|jobs/${uuid}/(?:retry|cancel)|skill-reviews/${uuid}/(?:decision|publish))$`);
+const deploymentPath = new RegExp(`^/admin/deployment/workspaces(?:/${uuid}/(?:session-threads|sessions(?:/${uuid}/(?:threads/${uuid}/)?turns)?|assets|knowledge-bases|skill-reviews(?:/${uuid})?))?$`);
+const deploymentContentPost = new RegExp(`^/admin/deployment/workspaces/${uuid}/(?:knowledge|knowledge-bases|files|memories/(?:identified|semantic)|assets/${uuid}/restore|jobs/${uuid}/(?:retry|cancel)|skill-reviews/${uuid}/(?:decision|publish))$`);
 const deploymentContentItem = new RegExp(`^/admin/deployment/workspaces/${uuid}/(?:assets|events)/${uuid}$`);
 const deploymentInspection = new RegExp(`^/admin/deployment/workspaces/${uuid}/(?:(?:files|skill-candidates)/${uuid}|content/(?:sources|files|skills))$`);
 const deploymentJob = new RegExp(`^/admin/deployment/workspaces/${uuid}/jobs/${uuid}$`);
@@ -26,7 +26,7 @@ const globalReviewRead = new RegExp(`^/admin/deployment/global-knowledge(?:/${uu
 const globalReviewWrite = new RegExp(`^/admin/deployment/global-knowledge/${uuid}/review$`);
 const rules: [string, RegExp][] = [
   ["GET", /^\/health\/(live|ready)$/],
-  ["GET", /^\/v1\/(whoami|session|session-threads|assets)$/],
+  ["GET", /^\/v1\/(whoami|session|session-threads|assets|knowledge-bases)$/],
   ["POST", /^\/v1\/key\/rotate$/],
   ["GET", new RegExp(`^/v1/global-knowledge(?:/${uuid})?$`)],
   ["POST", /^\/v1\/global-knowledge$/],
@@ -34,7 +34,7 @@ const rules: [string, RegExp][] = [
   ["DELETE", new RegExp(`^/v1/sessions/${uuid}(?:/turns/${uuid})?$`)],
   [
     "POST",
-    /^\/v1\/(search|context|knowledge|files|memories\/(identified|semantic|lookup)|captures\/(identified|semantic))$/,
+    /^\/v1\/(search|context|knowledge|knowledge-bases|files|memories\/(identified|semantic|lookup)|captures\/(identified|semantic))$/,
   ],
   ["GET", new RegExp(`^/v1/(assets|events|jobs|files)/${uuid}$`)],
   ["GET", new RegExp(`^/v1/memories/long-term/${uuid}$`)],

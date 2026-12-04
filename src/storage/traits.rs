@@ -130,7 +130,11 @@ pub trait DomainTx {
     }
 
     /// Insert a new `knowledge` asset with `title`, returning its id.
-    async fn insert_knowledge_asset(&mut self, title: &str) -> StorageResult<Uuid>;
+    async fn insert_knowledge_asset(
+        &mut self,
+        title: &str,
+        knowledge_base_id: Option<Uuid>,
+    ) -> StorageResult<Uuid>;
 
     // -- files ----------------------------------------------------------------
 

@@ -166,6 +166,7 @@ impl SqliteTx {
         generation: i64,
         route: ContextRoute,
         identity: Option<&MemoryIdentity>,
+        knowledge_base_id: Option<Uuid>,
     ) -> StorageResult<Vec<Uuid>> {
         let route_ids = read_model::unique_ids(self.context_route_rows(route, identity).await?);
         // Apply the route/identity set before loading full chunk payloads and
@@ -187,7 +188,7 @@ impl SqliteTx {
             }
             indexed.extend(query.fetch_all(&mut *self.tx).await.map_err(sqlite_err)?);
         }
-        self.index_candidate_ids(&indexed, None, "vector", generation)
+        self.index_candidate_ids(&indexed, None, knowledge_base_id, "vector", generation)
             .await
     }
 

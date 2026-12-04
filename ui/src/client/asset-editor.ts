@@ -1,4 +1,4 @@
-import { api, ApiError } from "./api.js";
+import { api, ApiError, idempotencyKey } from "./api.js";
 import {
   button,
   el,
@@ -14,6 +14,7 @@ import {
 } from "./components.js";
 import type { Asset, Receipt } from "./types.js";
 import { trackJob } from "./jobs.js";
+import type { KnowledgeBase } from "./knowledge-bases.js";
 
 let dialogCount = 0;
 
@@ -50,21 +51,10 @@ function dialog(title: string, ctx: ViewContext) {
   };
 }
 
-/** Keep the same receipt identity when a user retries an unchanged form. */
-function operation() {
-  let previous = "",
-    key = "";
-  return (value: unknown) => {
-    const fingerprint = JSON.stringify(value);
-    if (fingerprint !== previous) {
-      previous = fingerprint;
-      key = crypto.randomUUID();
-    }
-    return key;
-  };
-}
-
-export function editor(kind: Asset["kind"], ctx: ViewContext, asset?: Asset, base = "/v1") {
+export function editor(
+  kind: Asset["kind"], ctx: ViewContext, asset?: Asset, base = "/v1",
+  knowledgeBases?: { choices: KnowledgeBase[]; selected: string },
+) {
   const view = dialog(
     `${asset ? "更新" : "新建"}${kind === "memory" ? "记忆" : "知识"}`,
     ctx,
@@ -78,8 +68,8 @@ export function editor(kind: Asset["kind"], ctx: ViewContext, asset?: Asset, bas
   const result = el("div", "operation-result");
   result.setAttribute("aria-live", "polite");
   const save = submit(asset ? "提交新版本" : "提交发布");
-  const keyFor = operation(),
-    uploadKeyFor = operation();
+  const keyFor = idempotencyKey(),
+    uploadKeyFor = idempotencyKey();
   const fields: HTMLElement[] = [];
   const name = input("文档标题", asset?.title ?? "");
   name.required = kind === "knowledge";
@@ -89,6 +79,9 @@ export function editor(kind: Asset["kind"], ctx: ViewContext, asset?: Asset, bas
     ["pdf", "PDF"],
   ]);
   const file = input("", "", "file");
+  const library = kind === "knowledge" && !asset && knowledgeBases
+    ? select([["", "未分库"], ...knowledgeBases.choices.map(({ knowledge_base_id, name }): [string, string] => [knowledge_base_id, name])], knowledgeBases.selected)
+    : undefined;
   file.accept = ".txt,.md,.markdown,.pdf";
   const identity = asset?.identity;
   const subject = select(
@@ -142,6 +135,7 @@ export function editor(kind: Asset["kind"], ctx: ViewContext, asset?: Asset, bas
       field("语义值（语义事实必填）", value),
     );
   } else {
+    if (library) fields.push(field("目标知识库", library));
     fields.push(
       field("文档标题", name),
       field("格式", format),
@@ -202,6 +196,7 @@ export function editor(kind: Asset["kind"], ctx: ViewContext, asset?: Asset, bas
             asset_id: asset?.asset_id ?? null,
             expected_version: asset?.version ?? null,
           };
+          if (library?.value) payload.knowledge_base_id = library.value;
           if (selected) {
             if (selected.size > 10 * 1024 * 1024)
               throw new Error("文件不能超过 10 MiB");
@@ -303,7 +298,7 @@ export function capture(ctx: ViewContext) {
   targets.value = "[]";
   const result = el("div");
   const save = submit("提交提取");
-  const keyFor = operation();
+  const keyFor = idempotencyKey();
   body.append(
     form(
       async () => {

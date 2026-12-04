@@ -42,7 +42,7 @@ async fn cleanup_plan_retains_shared_owners_after_source_retraction() {
     let mut sources = Vec::new();
     for title in ["first", "second"] {
         let source_id = tx.create_event("knowledge", title, None).await.unwrap();
-        let asset = tx.insert_knowledge_asset(title).await.unwrap();
+        let asset = tx.insert_knowledge_asset(title, None).await.unwrap();
         tx.insert_version(asset, 1, title, source_id, None, None)
             .await
             .unwrap();

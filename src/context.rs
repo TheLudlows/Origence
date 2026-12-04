@@ -45,7 +45,11 @@ impl Service {
             Permission::Read
         };
         // A forbidden raw-session request fails before any model/native IO.
-        self.read(auth, permission).await?.rollback().await?;
+        let mut preflight = self.read(auth, permission).await?;
+        preflight
+            .require_knowledge_base(input.knowledge_base_id)
+            .await?;
+        preflight.rollback().await?;
         let query = self
             .prepare_context_query(auth, &input.query, &input.mode, input.allow_partial)
             .await?;
@@ -87,6 +91,9 @@ impl Service {
                             &query,
                             kind,
                             input.memory_identity.as_ref(),
+                            input
+                                .knowledge_base_id
+                                .filter(|_| kind == ContextRoute::Knowledge),
                             ContextLimit::Chunks(route.limit),
                         ),
                     )
@@ -124,6 +131,16 @@ impl Service {
         };
         let mut tx = self.read(auth, permission).await?;
         tx.verify_native_candidates(&ranked_native).await?;
+        if let Some(id) = input.knowledge_base_id {
+            tx.verify_knowledge_base_assets(
+                id,
+                assets
+                    .iter()
+                    .filter(|candidate| candidate.route == ContextRoute::Knowledge)
+                    .map(|candidate| candidate.hit.asset_id),
+            )
+            .await?;
+        }
         let mut items = Vec::new();
         let mut memory_accounting = bundle
             .routes

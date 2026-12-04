@@ -49,6 +49,7 @@ mod improve;
 #[cfg(test)]
 mod job_improve_tests;
 mod job_queue;
+mod knowledge_bases;
 mod learning_visibility;
 mod ledger;
 mod lifecycle;

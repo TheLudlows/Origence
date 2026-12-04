@@ -87,7 +87,7 @@ async fn normalization_status_does_not_claim_semantic_truth() {
     let mut tx = store.begin(auth).await.unwrap();
     let identity = serde_json::from_value(json!({"subject":{"kind":"service","stable_id":"billing"},"predicate":"release.approval","context":{}})).unwrap();
     let explicit = tx.identity_slot(&identity).await.unwrap().0;
-    let knowledge = tx.insert_knowledge_asset("knowledge").await.unwrap();
+    let knowledge = tx.insert_knowledge_asset("knowledge", None).await.unwrap();
     let source = tx.create_event("structured", "source", None).await.unwrap();
     for (asset, status) in [
         (legacy, "legacy_unidentified"),

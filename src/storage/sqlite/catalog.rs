@@ -7,9 +7,11 @@ impl SqliteTx {
         kind: &str,
         after: Uuid,
         limit: usize,
+        knowledge_base_id: Option<Uuid>,
     ) -> StorageResult<Value> {
         self.check_permission(Permission::Read).await?;
-        self.asset_catalog_in_scope(kind, after, limit).await
+        self.asset_catalog_in_scope(kind, after, limit, knowledge_base_id)
+            .await
     }
 
     pub(crate) async fn asset_catalog_in_scope(
@@ -17,17 +19,27 @@ impl SqliteTx {
         kind: &str,
         after: Uuid,
         limit: usize,
+        knowledge_base_id: Option<Uuid>,
     ) -> StorageResult<Value> {
         if !matches!(kind, "memory" | "knowledge") || !(1..=100).contains(&limit) {
             return Err(StorageError::InvalidArgument("invalid catalog page"));
         }
+        if knowledge_base_id.is_some() && kind != "knowledge" {
+            return Err(StorageError::InvalidArgument(
+                "knowledge base filter requires knowledge",
+            ));
+        }
+        self.require_knowledge_base(knowledge_base_id).await?;
         let ids: Vec<Uuid> = sqlite_db::query_scalar(
             "SELECT id FROM oc_assets WHERE tenant_id=? AND workspace_id=? AND kind=? \
+             AND (? IS NULL OR knowledge_base_id=?) \
              AND NOT deleted AND current_version IS NOT NULL AND id>? ORDER BY id LIMIT ?",
         )
         .bind(self.scope.tenant_id)
         .bind(self.scope.workspace_id)
         .bind(kind)
+        .bind(knowledge_base_id)
+        .bind(knowledge_base_id)
         .bind(after)
         .bind((limit + 1) as i64)
         .fetch_all(&mut *self.tx)

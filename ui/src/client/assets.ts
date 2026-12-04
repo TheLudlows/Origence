@@ -29,6 +29,7 @@ import { sourcePreview, sourcePreviewTarget, textDelta } from "./source.js";
 import { editor, capture } from "./asset-editor.js";
 import { trackJob } from "./jobs.js";
 import { publicationStatus, type GlobalKnowledge } from "./global-knowledge.js";
+import { knowledgeBaseControls } from "./knowledge-bases.js";
 
 
 export async function assetsPage(
@@ -50,12 +51,22 @@ export async function assetsPage(
   ]);
   const hits = el("div");
   let currentSearch: AbortController | undefined;
+  let catalogRead: AbortController | undefined;
+  const bases = kind === "knowledge" ? knowledgeBaseControls("/v1", ctx.signal, () => {
+    currentSearch?.abort();
+    hits.replaceChildren();
+    items = [];
+    after = null;
+    list.replaceChildren();
+    void load();
+  }) : undefined;
   const retrieve = form(
     async () => {
       currentSearch?.abort();
       const searchRequest = new AbortController();
       currentSearch = searchRequest;
       const searchQuery = query.value;
+      const library = bases?.selected();
       hits.replaceChildren(el("p", "muted", "正在检索…"));
       try {
         const result = await api.post<{
@@ -64,16 +75,16 @@ export async function assetsPage(
           effective_mode?: string;
         }>(
           "/v1/search",
-          { query: searchQuery, mode: mode.value, limit: 50 },
+          { query: searchQuery, mode: mode.value, limit: 50, knowledge_base_id: library || undefined },
           AbortSignal.any([ctx.signal, searchRequest.signal]),
         );
-        if (ctx.signal.aborted) return;
+        if (ctx.signal.aborted || searchRequest.signal.aborted) return;
         const matches = result.hits.filter((item) => item.kind === kind);
         hits.replaceChildren(
           el(
             "p",
             "muted",
-            `“${searchQuery}” · 记忆与知识的前 50 项命中，仅显示${kindLabel} · 实际模式 ${result.effective_mode ?? mode.value}`,
+            `“${searchQuery}” · ${library ? "当前知识库" : `记忆与知识的前 50 项命中，仅显示${kindLabel}`} · 实际模式 ${result.effective_mode ?? mode.value}`,
           ),
         );
         for (const warning of result.warnings ?? [])
@@ -107,7 +118,7 @@ export async function assetsPage(
           );
         }
       } catch (e) {
-        message(hits, e);
+        if (!ctx.signal.aborted && !searchRequest.signal.aborted) message(hits, e);
       }
     },
     el("div", "form-grid", field("查询", query), field("检索方式", mode)),
@@ -200,28 +211,33 @@ export async function assetsPage(
   };
   const more = button("加载下一页", () => load());
   const load = async () => {
+    catalogRead?.abort();
+    const request = new AbortController();
+    catalogRead = request;
+    const signal = AbortSignal.any([ctx.signal, request.signal]);
     more.disabled = true;
     error.replaceChildren();
     try {
+      const library = bases?.selected();
       const page = await api.get<Page<Asset>>(
-        `/v1/assets?kind=knowledge&limit=25${after ? "&after=" + after : ""}`,
-        ctx.signal,
+        `/v1/assets?kind=knowledge&limit=25${after ? "&after=" + after : ""}${library ? "&knowledge_base_id=" + encodeURIComponent(library) : ""}`,
+        signal,
       );
-      if (ctx.signal.aborted) return;
+      if (signal.aborted) return;
       items.push(...page.items);
       after = page.next_after;
       more.hidden = !after;
       render();
     } catch (e) {
-      if (!ctx.signal.aborted) message(error, e);
+      if (!signal.aborted) message(error, e);
     } finally {
-      more.disabled = false;
+      if (!signal.aborted) more.disabled = false;
     }
   };
   search.addEventListener("input", render);
   const memories = kind === "memory" ? memoryCatalog("/v1", ctx.signal,
     asset => ctx.navigate("asset", asset.asset_id, asset.version), { form: applyFilter, value: () => appliedFilter }) : null;
-  const catalog = memories?.root ?? panel("已发布知识", labelControl(search, "筛选已加载的知识"), list, more);
+  const catalog = memories?.root ?? panel("已发布知识", bases?.root, labelControl(search, "筛选已加载的知识"), list, more);
   if (!memories) catalog.classList.add("knowledge-catalog");
   root.append(
     heading(
@@ -234,7 +250,7 @@ export async function assetsPage(
         : null,
       button(
         kind === "memory" ? "＋ 新建记忆" : "＋ 新建 / 上传",
-        () => editor(kind, ctx),
+        () => editor(kind, ctx, undefined, "/v1", bases && { choices: bases.choices(), selected: bases.selected() }),
         "primary",
       ),
     ),

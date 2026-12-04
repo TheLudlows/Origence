@@ -58,7 +58,7 @@ impl Service {
                 "message batch embedding profile is not configured".into(),
             ));
         }
-        let asset_id = tx.insert_knowledge_asset("Message batch").await?;
+        let asset_id = tx.insert_knowledge_asset("Message batch", None).await?;
         let source_event_id = tx.create_event(super::SOURCE_KIND, &source, None).await?;
         let job_id = Self::enqueue(
             &mut tx,

@@ -275,10 +275,13 @@ async fn vector_candidate_ids_are_filtered_by_exact_identity_before_native_top_k
     let mut tx = store.begin(auth).await.unwrap();
     let target_asset = tx.identity_candidate_asset(&i).await.unwrap();
     assert_eq!(target_asset, Some(target));
-    let unfiltered = tx.vector_candidates("profile", 3, 1, None).await.unwrap();
+    let unfiltered = tx
+        .vector_candidates("profile", 3, 1, None, None)
+        .await
+        .unwrap();
     assert_eq!(unfiltered.len(), 2);
     let filtered = tx
-        .vector_candidates("profile", 3, 1, target_asset)
+        .vector_candidates("profile", 3, 1, target_asset, None)
         .await
         .unwrap();
     assert_eq!(filtered, vec![records[1].0]);

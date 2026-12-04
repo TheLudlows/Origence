@@ -94,6 +94,11 @@ impl Service {
         input: SearchInput,
     ) -> Result<SearchPreparation> {
         if let Some(identity) = &input.memory_identity {
+            if input.knowledge_base_id.is_some() {
+                return Err(AppError::Invalid(
+                    "knowledge base and memory identity filters are mutually exclusive".into(),
+                ));
+            }
             identity
                 .validate()
                 .map_err(|_| AppError::Invalid("invalid memory identity filter".into()))?;
@@ -115,6 +120,9 @@ impl Service {
         // Resolve the scoped identity before branch candidate limits and native top-k.
         // The final authorized read below still verifies visibility and identity.
         let mut authorized = self.read(a, Permission::Read).await?;
+        authorized
+            .require_knowledge_base(input.knowledge_base_id)
+            .await?;
         let asset_filter = if let Some(identity) = input.memory_identity.as_ref() {
             authorized.identity_candidate_asset(identity).await?
         } else {
@@ -177,7 +185,13 @@ impl Service {
                 let eligibility_started = std::time::Instant::now();
                 for generation in tx.vector_generations(profile, vector.len()).await? {
                     let ids = tx
-                        .vector_candidates(profile, vector.len(), generation, asset_filter)
+                        .vector_candidates(
+                            profile,
+                            vector.len(),
+                            generation,
+                            asset_filter,
+                            input.knowledge_base_id,
+                        )
                         .await?;
                     let sources = tx.native_candidate_sources(&ids).await?;
                     vector_eligible.push((generation, ids, sources));
@@ -186,7 +200,9 @@ impl Service {
             }
             if lexical_enabled {
                 for generation in tx.full_text_generations().await? {
-                    let ids = tx.full_text_candidates(generation, asset_filter).await?;
+                    let ids = tx
+                        .full_text_candidates(generation, asset_filter, input.knowledge_base_id)
+                        .await?;
                     let sources = tx.native_candidate_sources(&ids).await?;
                     lexical_eligible.push((generation, ids, sources));
                 }
@@ -298,8 +314,10 @@ impl Service {
         let branches_started = std::time::Instant::now();
         let summaries_enabled =
             effective == "hybrid" && input.memory_identity.is_none() && input.components.summaries;
-        let graph_enabled =
-            effective == "hybrid" && input.memory_identity.is_none() && input.components.graph;
+        let graph_enabled = effective == "hybrid"
+            && input.memory_identity.is_none()
+            && input.knowledge_base_id.is_none()
+            && input.components.graph;
         let graph = if graph_enabled {
             Some(Box::pin(self.find_graph_candidates(a, &terms)).await?)
         } else {
@@ -397,6 +415,14 @@ impl Service {
             verify.verify_native_candidates(&ranked_native).await?;
             verify.verify_content_hits(&hits).await?;
         }
+        if let Some(id) = input.knowledge_base_id {
+            verify
+                .verify_knowledge_base_assets(
+                    id,
+                    ranked_native.iter().map(|entry| entry.hit.asset_id),
+                )
+                .await?;
+        }
         let mut live_entities = Vec::new();
         for mut e in entities {
             let evidence = verify.graph_evidence(decode(e["id"].clone())?).await?;
@@ -465,6 +491,7 @@ impl Service {
             .search(
                 a,
                 SearchInput {
+                    knowledge_base_id: input.knowledge_base_id,
                     components: input.components,
                     memory_identity: input.memory_identity,
                     query: input.query,

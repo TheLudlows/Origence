@@ -199,8 +199,13 @@ impl DomainTx for SqliteTx {
         self.identity_slot_inner(identity).await
     }
 
-    async fn insert_knowledge_asset(&mut self, title: &str) -> StorageResult<Uuid> {
-        self.insert_knowledge_asset_inner(title).await
+    async fn insert_knowledge_asset(
+        &mut self,
+        title: &str,
+        knowledge_base_id: Option<Uuid>,
+    ) -> StorageResult<Uuid> {
+        self.insert_knowledge_asset_inner(title, knowledge_base_id)
+            .await
     }
 
     async fn insert_file(

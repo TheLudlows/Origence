@@ -37,7 +37,7 @@ impl Fixture {
         let mut originals = Vec::new();
         for ordinal in 0..2 {
             let content = format!("Atlas original {ordinal}");
-            let asset = tx.insert_knowledge_asset(&content).await.unwrap();
+            let asset = tx.insert_knowledge_asset(&content, None).await.unwrap();
             let root = tx.create_event("knowledge", &content, None).await.unwrap();
             let source = SourceVersion {
                 source_id: root,

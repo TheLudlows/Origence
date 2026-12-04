@@ -11,6 +11,7 @@ import { skillReviewPage } from "./skill-review.js";
 import { sessionsPage } from "./sessions.js";
 import { memoryCatalog } from "./memory-catalog.js";
 import { downloadSource } from "./source.js";
+import { knowledgeBaseControls } from "./knowledge-bases.js";
 
 const prefix = "/admin/deployment/workspaces";
 type Workspace = { workspace_id: string; name: string };
@@ -144,17 +145,32 @@ export function deploymentConsole(root: HTMLElement, account: string, signal: Ab
         });
     });
     const assets = (kind: Asset["kind"]) => show(label(kind), (target, viewSignal) => {
+      const bases = kind === "knowledge" ? knowledgeBaseControls(base, viewSignal, loadKnowledge) : undefined;
       target.append(el("div", "actions",
-        button(`新建${label(kind)}`, () => editor(kind, editContext(kind, viewSignal), undefined, base))));
-      if (kind === "memory") {
+        button(`新建${label(kind)}`, () => editor(kind, editContext(kind, viewSignal), undefined, base,
+          bases && { choices: bases.choices(), selected: bases.selected() }))));
+      if (!bases) {
         const catalog = memoryCatalog(base, viewSignal, a => openAsset(kind, a.asset_id, a.version));
         target.append(catalog.root);
         void catalog.reload();
         return;
       }
-      paged<Asset, string>(target, viewSignal, (after) => api.get<Page<Asset>>(cursor(`${base}/assets?kind=${kind}`, after), viewSignal),
-        (asset) => button(asset.title || short(asset.asset_id), () => openAsset(kind, asset.asset_id, asset.version), "catalog-row"),
-        () => empty(`暂无已发布${label(kind)}`, `当前工作区：${workspace.name}`));
+      const list = el("div");
+      let libraryRead: AbortController | undefined;
+      target.append(bases.root, list);
+      loadKnowledge();
+
+      function loadKnowledge() {
+        libraryRead?.abort();
+        libraryRead = new AbortController();
+        const signal = AbortSignal.any([viewSignal, libraryRead.signal]);
+        const library = bases?.selected();
+        const path = `${base}/assets?kind=knowledge${library ? "&knowledge_base_id=" + encodeURIComponent(library) : ""}`;
+        list.replaceChildren();
+        paged<Asset, string>(list, signal, (after) => api.get<Page<Asset>>(cursor(path, after), signal),
+          (asset) => button(asset.title || short(asset.asset_id), () => openAsset(kind, asset.asset_id, asset.version), "catalog-row"),
+          () => empty("暂无已发布知识", `当前工作区：${workspace.name}`));
+      }
     });
     const keys = () => show("API Key", (target, viewSignal) => {
       const result = el("div");

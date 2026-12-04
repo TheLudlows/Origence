@@ -85,3 +85,17 @@ export class Api {
   }
 }
 export const api = new Api();
+
+/** Keep the same receipt identity when a user retries an unchanged form. */
+export function idempotencyKey() {
+  let previous = "";
+  let key = "";
+  return (value: unknown) => {
+    const fingerprint = JSON.stringify(value);
+    if (fingerprint !== previous) {
+      previous = fingerprint;
+      key = crypto.randomUUID();
+    }
+    return key;
+  };
+}

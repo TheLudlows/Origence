@@ -76,6 +76,8 @@ pub struct KnowledgeInput {
     pub format: String,
     pub asset_id: Option<Uuid>,
     pub expected_version: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub knowledge_base_id: Option<Uuid>,
 }
 fn text_format() -> String {
     "text".into()
@@ -121,6 +123,9 @@ pub struct SearchInput {
     pub components: RetrievalComponents,
     #[serde(default)]
     pub memory_identity: Option<crate::memory_identity::MemoryIdentity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub knowledge_base_id: Option<Uuid>,
     pub query: String,
     #[serde(default = "default_limit")]
     pub limit: usize,
@@ -143,6 +148,9 @@ pub struct ResolveInput {
     pub components: RetrievalComponents,
     #[serde(default)]
     pub memory_identity: Option<crate::memory_identity::MemoryIdentity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub knowledge_base_id: Option<Uuid>,
     pub query: String,
     #[serde(default = "default_budget")]
     pub budget_tokens: usize,

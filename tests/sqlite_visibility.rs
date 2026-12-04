@@ -86,7 +86,7 @@ async fn assert_visibility(
     assert_eq!(tx.visible_hit(ids.chunk).await.unwrap().is_some(), visible);
     for filter in [None, Some(ids.asset)] {
         assert_eq!(
-            tx.vector_candidates("profile-visibility", 7, 11, filter)
+            tx.vector_candidates("profile-visibility", 7, 11, filter, None)
                 .await
                 .unwrap(),
             if visible { vec![ids.chunk] } else { vec![] }
@@ -150,7 +150,7 @@ async fn sqlite_visibility_binds_scope_filters_and_vector_publication_independen
         ("profile-visibility", 7, 11, Some(Uuid::new_v4())),
     ] {
         assert!(
-            tx.vector_candidates(profile, dimension, generation, filter)
+            tx.vector_candidates(profile, dimension, generation, filter, None)
                 .await
                 .unwrap()
                 .is_empty()
@@ -264,7 +264,7 @@ async fn sqlite_visibility_preserves_invalid_support_and_malformed_locator_resul
     tx.rollback().await.unwrap();
     let mut tx = store.begin_read(auth.clone()).await.unwrap();
     assert!(matches!(
-        tx.vector_candidates("profile-visibility", 7, 11, None)
+        tx.vector_candidates("profile-visibility", 7, 11, None, None)
             .await,
         Err(StorageError::Backend(_))
     ));

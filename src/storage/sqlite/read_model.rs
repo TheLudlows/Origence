@@ -440,6 +440,7 @@ async fn current_root_rows(
     scope: Scope,
     ids: &[AssociationKey],
     asset_filter: Option<Uuid>,
+    knowledge_base_id: Option<Uuid>,
 ) -> StorageResult<Vec<(sqlite_db::Row, sqlite_db::Row)>> {
     let filter = asset_filter
         .map(AssociationKey::from_uuid)
@@ -477,12 +478,23 @@ async fn current_root_rows(
     let current = associate_query(
         conn,
         scope,
-        "SELECT id,(id=? AND current_version=?) AS m0,(id=? AND current_version=?) AS m1,(id=? AND current_version=?) AS m2,(id=? AND current_version=?) AS m3,(id=? AND current_version=?) AS m4,(id=? AND current_version=?) AS m5,(id=? AND current_version=?) AS m6,(id=? AND current_version=?) AS m7 FROM oc_assets WHERE tenant_id=? AND workspace_id=? AND NOT deleted AND ((id=? AND current_version=?) OR (id=? AND current_version=?) OR (id=? AND current_version=?) OR (id=? AND current_version=?) OR (id=? AND current_version=?) OR (id=? AND current_version=?) OR (id=? AND current_version=?) OR (id=? AND current_version=?))",
+        "SELECT id,knowledge_base_id,(id=? AND current_version=?) AS m0,(id=? AND current_version=?) AS m1,(id=? AND current_version=?) AS m2,(id=? AND current_version=?) AS m3,(id=? AND current_version=?) AS m4,(id=? AND current_version=?) AS m5,(id=? AND current_version=?) AS m6,(id=? AND current_version=?) AS m7 FROM oc_assets WHERE tenant_id=? AND workspace_id=? AND NOT deleted AND ((id=? AND current_version=?) OR (id=? AND current_version=?) OR (id=? AND current_version=?) OR (id=? AND current_version=?) OR (id=? AND current_version=?) OR (id=? AND current_version=?) OR (id=? AND current_version=?) OR (id=? AND current_version=?))",
         2,
         &requests,
     )
     .await?;
-    let current: HashSet<_> = current.into_iter().map(|(index, _)| index).collect();
+    let mut eligible = HashSet::new();
+    for (index, asset) in current {
+        if let Some(id) = knowledge_base_id
+            && asset
+                .try_get::<Option<Uuid>>("knowledge_base_id")
+                .map_err(sqlite_err)?
+                != Some(id)
+        {
+            continue;
+        }
+        eligible.insert(index);
+    }
     let mut roots: HashMap<_, _> = live_root_rows(conn, scope, &requests)
         .await?
         .into_iter()
@@ -491,7 +503,7 @@ async fn current_root_rows(
         .into_iter()
         .enumerate()
         .filter_map(|(index, row)| {
-            if current.contains(&index) {
+            if eligible.contains(&index) {
                 roots.remove(&index).map(|root| (row, root))
             } else {
                 None
@@ -508,7 +520,7 @@ pub(super) async fn current_chunk_roots(
 ) -> StorageResult<HashMap<Uuid, SourceVersion>> {
     let keys: Vec<_> = ids.iter().copied().map(AssociationKey::from_uuid).collect();
     let mut roots = HashMap::new();
-    for (row, root) in current_root_rows(conn, scope, &keys, None).await? {
+    for (row, root) in current_root_rows(conn, scope, &keys, None, None).await? {
         roots.insert(
             row.try_get("id").map_err(sqlite_err)?,
             SourceVersion {
@@ -1058,7 +1070,7 @@ impl SqliteTx {
             .into_iter()
             .map(|(_, row)| row.try_get("id").map_err(sqlite_err))
             .collect::<StorageResult<Vec<AssociationKey>>>()?;
-        let current = current_root_rows(&mut self.tx, self.scope, &ids, None).await?;
+        let current = current_root_rows(&mut self.tx, self.scope, &ids, None, None).await?;
         let requests = current
             .iter()
             .map(|(row, _)| Ok(vec![row.try_get("id").map_err(sqlite_err)?]))
@@ -1156,13 +1168,21 @@ impl SqliteTx {
         &mut self,
         ids: &[AssociationKey],
         asset_filter: Option<Uuid>,
+        knowledge_base_id: Option<Uuid>,
         surface: &str,
         generation: i64,
     ) -> StorageResult<Vec<Uuid>> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        let rows = current_root_rows(&mut self.tx, self.scope, ids, asset_filter).await?;
+        let rows = current_root_rows(
+            &mut self.tx,
+            self.scope,
+            ids,
+            asset_filter,
+            knowledge_base_id,
+        )
+        .await?;
         let requests = rows
             .iter()
             .map(|(row, root)| {
@@ -1216,7 +1236,7 @@ impl SqliteTx {
             return Ok(HashMap::new());
         }
         let keys: Vec<_> = ids.iter().copied().map(AssociationKey::from_uuid).collect();
-        let rows = current_root_rows(&mut self.tx, self.scope, &keys, None).await?;
+        let rows = current_root_rows(&mut self.tx, self.scope, &keys, None, None).await?;
         let requests = rows
             .iter()
             .map(|(row, _)| Ok(vec![row.try_get("id").map_err(sqlite_err)?]))

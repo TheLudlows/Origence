@@ -110,6 +110,21 @@ Accepted jobs continue in their original workspace after administrator credentia
 
 Restore and withdrawal follow the workspace's version and source rules. Semantic memories are updated through explicit semantic writes. Paginated endpoints accept `after` and `limit`. Catalog pages contain up to 100 items and archive pages up to 32 turns. Responses disable caching. Administrators can read saved original turns in the selected workspace. Original turns follow the existing session retention rules. Regular workspace endpoints use workspace keys.
 
+### Workspace knowledge bases
+
+Members with write access can create knowledge bases in their workspace. The deployment administrator can do so in the selected workspace. Names must be 1–256 UTF-8 bytes after trimming and may contain no control characters. Exact duplicate names in a workspace return 409.
+
+| Method and path | Request and result |
+| --- | --- |
+| `POST /v1/knowledge-bases` | Submit `{name}` with an `Idempotency-Key` and receive `{knowledge_base_id,name}`. A retry of the same command returns the original ID |
+| `GET /v1/knowledge-bases` | List workspace bases by ID as `{items,next_after}`. Accepts `limit` (1–100, default 50) and `after` |
+| `GET` or `POST /admin/deployment/workspaces/{id}/knowledge-bases` | List or create bases in the selected workspace with the same request and response |
+| `GET /v1/assets?kind=knowledge&knowledge_base_id=<UUID>` | List published documents from the selected base. The administrator catalog accepts the same filter |
+
+Set `knowledge_base_id` on `POST /v1/knowledge` to ingest into the selected base. File bytes still use `/v1/files`. An omitted or null ID puts a new document in the unfiled workspace collection and preserves membership on update. All versions of a document retain the same base. An update that specifies another base in the workspace returns 409. Knowledge receipts, details, and catalogs return `knowledge_base_id`, which is null for unfiled documents.
+
+Search, Resolve, and their MCP tools accept an optional `knowledge_base_id` to retrieve only knowledge from that base. This parameter and `memory_identity` are mutually exclusive. The filter applies to body, vector, and summary candidates and disables workspace-wide graph expansion. Context Bundle and MCP `context_bundle` accept the parameter when the knowledge route is requested and apply it to that route. Filtering precedes ranking and membership is rechecked before delivery. Unknown IDs and IDs from another workspace return 404. Omitting the filter retains workspace-wide recall.
+
 ### Global knowledge
 
 Each knowledge library belongs to its workspace. A caller with a workspace Key can submit an exact published version as a separate shared release. Repeating a submission returns the original publication ID and review state. A deployment administrator moderates submissions.
@@ -157,7 +172,7 @@ The Node.js UI uses these and the HTTP endpoints below. It never opens databases
 | `POST /v1/memories/long-term/lookup` | Read fact details by exact identity. |
 | `GET /v1/memories/long-term/{id}` | Read fact details by ID. |
 | `POST /v1/captures/semantic` | `{content,targets:[{identity}]}` → source/job. Bounded model classification reuses memory semantics, described below. |
-| `POST /v1/knowledge` | `{title,content或file_id,format:"text"或"markdown"或"pdf",asset_id:null或UUID,expected_version:null或整数}` |
+| `POST /v1/knowledge` | `{title,content or file_id,format:"text" or "markdown" or "pdf",asset_id:null or UUID,expected_version:null or integer,knowledge_base_id?:UUID}` |
 | `POST /v1/files?name=...&format=...` | Raw binary body without multipart. Returns file_id. Filename is metadata only. |
 | `GET /v1/files/{id}` | Verifies hash and returns attachment/octet-stream. Storage paths derive from scope and content hash. |
 | `GET /v1/assets/{id}?version=N` | Current or historical published version with content/hash/title/source/restored_from |

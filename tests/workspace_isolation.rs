@@ -16,6 +16,7 @@ fn id(value: &Value, field: &str) -> Uuid {
 }
 fn query() -> SearchInput {
     SearchInput {
+        knowledge_base_id: None,
         query: "Atlas".into(),
         limit: 100,
         mode: "keyword".into(),
@@ -46,6 +47,308 @@ async fn workspace_pair(
         (scope, service.auth(&key.token).await.unwrap())
     };
     (create("Alice").await, create("Bob").await)
+}
+
+#[cfg(feature = "embedded-anyseek")]
+#[tokio::test]
+async fn knowledge_bases_scope_upload_catalog_and_recall_before_ranking() {
+    use axum::{Json, Router, routing::post};
+    use origence::client::HostClient;
+    use reqwest::Method;
+    use serde_json::json;
+
+    let model_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let models = Models::configured(
+        format!("http://{}", model_listener.local_addr().unwrap()),
+        "fixture".into(),
+        Some("fixture".into()),
+        None,
+        2,
+    )
+    .unwrap();
+    let model = tokio::spawn(async {
+        let app = Router::new().route(
+            "/embeddings",
+            post(|Json(input): Json<Value>| async move {
+                let text = input["input"].to_string();
+                let embedding = if text.contains("预定时间") {
+                    [0.5, 1.0]
+                } else {
+                    [1.0, 0.0]
+                };
+                Json(json!({"data":[{"embedding":embedding}]}))
+            }),
+        );
+        axum::serve(model_listener, app).await.unwrap();
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let service = Service::open_embedded(dir.path(), models).await.unwrap();
+    let ((first_scope, first), (_, foreign)) = workspace_pair(&service).await;
+    let target = service
+        .create_knowledge_base(&first, "base-one", "运维手册")
+        .await
+        .unwrap();
+    assert_eq!(
+        service
+            .create_knowledge_base(&first, "base-one", "运维手册")
+            .await
+            .unwrap(),
+        target,
+    );
+    assert!(matches!(
+        service
+            .create_knowledge_base(&first, "duplicate-name", "运维手册")
+            .await,
+        Err(AppError::Conflict(_))
+    ));
+    let target_id = id(&target, "knowledge_base_id");
+    let other = service
+        .create_knowledge_base(&first, "base-two", "发布说明")
+        .await
+        .unwrap();
+    let other_id = id(&other, "knowledge_base_id");
+    let foreign_id = id(
+        &service
+            .create_knowledge_base(&foreign, "same-name", "运维手册")
+            .await
+            .unwrap(),
+        "knowledge_base_id",
+    );
+    let store = service.engine.relational();
+    let admin = store.rotate_deployment_admin().await.unwrap();
+    let member = service
+        .issue_deployment_workspace_key(&admin, first_scope.workspace_id)
+        .await
+        .unwrap();
+    let member_key = member["token"].as_str().unwrap();
+    let member_auth = service.auth(member_key).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client = HostClient::new(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        member_key.into(),
+    )
+    .unwrap();
+    let app = origence::api::router(service.clone());
+    let server = tokio::spawn(async { axum::serve(listener, app).await.unwrap() });
+
+    let page = client
+        .call(Method::GET, "/v1/knowledge-bases?limit=1", None, None)
+        .await
+        .unwrap();
+    let next = page["next_after"].as_str().unwrap();
+    let rest = client
+        .call(
+            Method::GET,
+            &format!("/v1/knowledge-bases?limit=1&after={next}"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(rest["next_after"], Value::Null);
+    let mut listed = [
+        id(&page["items"][0], "knowledge_base_id"),
+        id(&rest["items"][0], "knowledge_base_id"),
+    ];
+    let mut expected = [target_id, other_id];
+    listed.sort();
+    expected.sort();
+    assert_eq!(listed, expected);
+
+    let file = service
+        .upload(
+            &member_auth,
+            "file",
+            "runbook.md",
+            "markdown",
+            "Atlas 预定时间为周三。".as_bytes(),
+        )
+        .await
+        .unwrap();
+    let body = json!({"title":"Atlas 指南","format":"markdown","file_id":file["file_id"],"knowledge_base_id":target_id});
+    let receipt = client
+        .call(Method::POST, "/v1/knowledge", Some(&body), Some("upload"))
+        .await
+        .unwrap();
+    let asset_id = id(&receipt, "asset_id");
+    assert_eq!(receipt["knowledge_base_id"], json!(target_id));
+    let mut invalid = body.clone();
+    invalid["knowledge_base_id"] = json!(foreign_id);
+    assert!(matches!(
+        client
+            .call(
+                Method::POST,
+                "/v1/knowledge",
+                Some(&invalid),
+                Some("foreign")
+            )
+            .await,
+        Err(AppError::NotFound)
+    ));
+    for (key, base, content) in [
+        (
+            "other",
+            Some(other_id),
+            "Atlas Atlas Atlas 另一份发布说明。",
+        ),
+        ("unfiled", None, "Atlas 未分库。"),
+    ] {
+        client.call(Method::POST, "/v1/knowledge", Some(&json!({
+            "title":"Atlas 指南", "format":"text", "content":content, "knowledge_base_id":base,
+        })), Some(key)).await.unwrap();
+    }
+    let search = |base| json!({"query":"Atlas","limit":1,"mode":"vector","knowledge_base_id":base});
+    let pending = client
+        .call(
+            Method::POST,
+            "/v1/search",
+            Some(&json!({
+                "query":"Atlas","knowledge_base_id":target_id
+            })),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(pending["hits"], json!([]));
+    while worker::process_next(&service).await.unwrap() {}
+    assert_eq!(
+        service
+            .job(&member_auth, id(&receipt, "job_id"))
+            .await
+            .unwrap()["state"],
+        "completed"
+    );
+    let all = service.search(&member_auth, query()).await.unwrap();
+    assert_eq!(all["hits"].as_array().unwrap().len(), 3);
+    let global_vector = client
+        .call(Method::POST, "/v1/search", Some(&search(None)), None)
+        .await
+        .unwrap();
+    assert_ne!(global_vector["hits"][0]["asset_id"], json!(asset_id));
+    for mode in ["keyword", "vector", "hybrid"] {
+        let mut input = search(Some(target_id));
+        input["mode"] = json!(mode);
+        let scoped = client
+            .call(Method::POST, "/v1/search", Some(&input), None)
+            .await
+            .unwrap();
+        assert_eq!(scoped["hits"].as_array().unwrap().len(), 1);
+        assert_eq!(scoped["hits"][0]["asset_id"], json!(asset_id));
+        assert_eq!(scoped["active_components"]["graph"], false);
+        let bundle = client
+            .call(
+                Method::POST,
+                "/v1/context",
+                Some(&json!({
+                    "query":"Atlas", "mode":mode, "knowledge_base_id":target_id,
+                    "routes":[{"route":"knowledge","limit":1,"max_bytes":3000}],"budget":4000,
+                })),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(bundle["items"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            bundle["items"][0]["provenance"]["asset_id"],
+            json!(asset_id)
+        );
+    }
+    let resolved = client
+        .call(
+            Method::POST,
+            "/v1/resolve",
+            Some(&json!({
+                "query":"Atlas","knowledge_base_id":target_id
+            })),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(resolved["sources"].as_array().unwrap().len(), 1);
+    assert!(
+        resolved["rendered_context"]
+            .as_str()
+            .unwrap()
+            .contains("预定时间")
+    );
+    let catalog = client
+        .call(
+            Method::GET,
+            &format!("/v1/assets?kind=knowledge&knowledge_base_id={target_id}"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(catalog["items"].as_array().unwrap().len(), 1);
+    assert_eq!(catalog["items"][0]["knowledge_base_id"], json!(target_id));
+    assert!(matches!(
+        client
+            .call(
+                Method::POST,
+                "/v1/search",
+                Some(&search(Some(foreign_id))),
+                None
+            )
+            .await,
+        Err(AppError::NotFound)
+    ));
+    assert!(matches!(
+        service
+            .search(
+                &foreign,
+                SearchInput {
+                    knowledge_base_id: Some(target_id),
+                    ..query()
+                }
+            )
+            .await,
+        Err(AppError::NotFound)
+    ));
+
+    let update = json!({
+        "title":"Atlas 指南", "format":"text", "content":"Atlas 预定时间延至周五。",
+        "asset_id":asset_id, "expected_version":1,
+    });
+    let mut move_asset = update.clone();
+    move_asset["knowledge_base_id"] = json!(other_id);
+    assert!(matches!(
+        client
+            .call(
+                Method::POST,
+                "/v1/knowledge",
+                Some(&move_asset),
+                Some("wrong-base")
+            )
+            .await,
+        Err(AppError::Conflict(_))
+    ));
+    let latest = client
+        .call(Method::POST, "/v1/knowledge", Some(&update), Some("update"))
+        .await
+        .unwrap();
+    assert_eq!(latest["knowledge_base_id"], json!(target_id));
+    while worker::process_next(&service).await.unwrap() {}
+    let version = service.get(&member_auth, asset_id, None).await.unwrap();
+    assert_eq!(version["version"], 2);
+    assert_eq!(version["knowledge_base_id"], json!(target_id));
+    let asset_path = format!("/v1/assets/{asset_id}");
+    client
+        .call(Method::DELETE, &asset_path, None, Some("withdraw"))
+        .await
+        .unwrap();
+    let gone = client
+        .call(
+            Method::POST,
+            "/v1/search",
+            Some(&search(Some(target_id))),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(gone["hits"], json!([]));
+    server.abort();
+    model.abort();
 }
 
 #[tokio::test]
@@ -80,6 +383,7 @@ async fn upload_worker_and_search_stay_scoped_across_workspace_key_rotation() {
             Err(AppError::NotFound)
         ));
         let input = KnowledgeInput {
+            knowledge_base_id: None,
             title: session.into(),
             content: None,
             file_id: Some(file_id),
@@ -131,6 +435,7 @@ async fn upload_worker_and_search_stay_scoped_across_workspace_key_rotation() {
             &alice,
             "pending",
             KnowledgeInput {
+                knowledge_base_id: None,
                 title: "pending".into(),
                 content: Some("Atlas pending".into()),
                 file_id: None,
@@ -214,6 +519,7 @@ async fn workspaces_isolate_summary_graph_and_repeated_queries() {
         (&bob, "Atlas BOB_ONLY forbids approval."),
     ] {
         let input = KnowledgeInput {
+            knowledge_base_id: None,
             title: "same title".into(),
             content: Some(content.into()),
             file_id: None,
@@ -287,6 +593,7 @@ async fn workspaces_isolate_summary_graph_and_repeated_queries() {
                             .resolve(
                                 auth,
                                 ResolveInput {
+                                    knowledge_base_id: None,
                                     query: "Atlas".into(),
                                     mode: mode.into(),
                                     components,

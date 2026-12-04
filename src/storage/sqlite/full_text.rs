@@ -83,12 +83,19 @@ impl SqliteTx {
         &mut self,
         generation: i64,
         asset_filter: Option<Uuid>,
+        knowledge_base_id: Option<Uuid>,
     ) -> StorageResult<Vec<Uuid>> {
         let ids: Vec<read_model::AssociationKey> = db::query_scalar("SELECT artifact_id FROM oc_artifact_ledger WHERE tenant_id=? AND workspace_id=? AND generation=? AND surface='full_text' AND state='committed'")
             .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(generation)
             .fetch_all(&mut *self.tx).await.map_err(sqlite_err)?;
-        self.index_candidate_ids(&ids, asset_filter, "full_text", generation)
-            .await
+        self.index_candidate_ids(
+            &ids,
+            asset_filter,
+            knowledge_base_id,
+            "full_text",
+            generation,
+        )
+        .await
     }
 
     pub(crate) async fn full_text_hits(
@@ -114,6 +121,7 @@ impl SqliteTx {
         generation: i64,
         route: crate::context_retrieval::ContextRoute,
         identity: Option<&crate::memory_identity::MemoryIdentity>,
+        knowledge_base_id: Option<Uuid>,
     ) -> StorageResult<Vec<Uuid>> {
         let route_ids = unique_ids(self.context_route_rows(route, identity).await?);
         let mut indexed = Vec::new();
@@ -131,7 +139,7 @@ impl SqliteTx {
             }
             indexed.extend(query.fetch_all(&mut *self.tx).await.map_err(sqlite_err)?);
         }
-        self.index_candidate_ids(&indexed, None, "full_text", generation)
+        self.index_candidate_ids(&indexed, None, knowledge_base_id, "full_text", generation)
             .await
     }
 }
