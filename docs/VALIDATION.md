@@ -22,6 +22,8 @@ GitHub runner 的耗时待该分支触发工作流后测量。
 - Windows 本地 `tools/plugin_smoke.py --binary <origence> --codex <codex> --claude <claude>` 通过完整插件验收和动态端口 MCP 探针。由于 8080 已被占用，在隔离副本中把固定端口和插件配置一起换成 53680。使用本机 Codex 0.174.0 和 Claude Code 2.1.336。此次本地验证未运行写入 Windows 用户环境的安装器验收。
 - Linux 容器使用 Rust 1.98.0，从固定提交 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` 构建 AnySeek 服务。`tools/anyseek_smoke.py --anyseek-binary <anyseek_server> --cargo-tests --binary <host>` 一次通过 15 项测试，0 项忽略，HTTP/MCP 检索、历史版本、撤回和真实服务重启检查通过。GitHub runner 使用 Rust 1.99.1 构建独立服务。
 
+同一 PR 移除独立的 `fast-check` 作业。无默认特性和仅 SQLite 的全套测试、旧存储依赖禁用检查、Rust 格式检查及 Python 工具与评测单元测试随该作业退出自动运行。Windows 作业仍编译仅 SQLite 的库，Linux 和 Windows 原生作业仍执行严格 Clippy 和默认特性测试。[删除前的 GitHub Actions 作业](https://github.com/TheLudlows/Origence/actions/runs/47362146425/job/145142251955) 通过，耗时约 3 分 20 秒，包含并行于其他作业的运行时间。
+
 ## 2026-12-04 · 本机控制台默认管理员登录
 
 基线为 `ead454b`。Windows 上用 Node.js 24.15.0 执行 `npm --prefix ui run check` 和 `npm --prefix ui test`，全部 30 项测试通过。新增的进程测试覆盖直接启动时读取指定实例的 Key、用固定密码登录并保留无账号库的启动方式，以及显式关闭自动配置。既有测试覆盖通配监听、公开 origin 和远程 API 拒绝固定密码。

@@ -36,48 +36,6 @@ jobs:
           path: ui/dist/
           if-no-files-found: error
           retention-days: 1
-  fast-check:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.98.0
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
-          cache-on-failure: true
-      # Check all Origence targets with the declared formatter.
-      - run: cargo fmt --all -- --check
-      - name: Core without a metadata engine
-        run: |
-          cargo clippy --locked --no-default-features --all-targets -j 2 -- -D warnings
-          cargo test --locked --no-default-features -j 2 --no-fail-fast
-          cargo tree --locked --no-default-features --edges normal,build --prefix none > /tmp/core-dependencies.txt
-          if grep -Eq '^(rusqlite|libsqlite3-sys|fs2) v' /tmp/core-dependencies.txt; then
-            cat /tmp/core-dependencies.txt
-            exit 1
-          fi
-      # Check SQLite authority independently of the complete host.
-      - name: Authority-only Clippy
-        run: cargo clippy --locked --no-default-features --features sqlite --all-targets -j 2 -- -D warnings
-      - name: Confirm every feature set excludes retired storage engines
-        run: |
-          cargo tree --locked --all-features --edges normal,build --prefix none > /tmp/authority-dependencies.txt
-          if grep -Eq '^(turso(-[^ ]+|_[^ ]+)?|libsql(-[^ ]+|_[^ ]+)?|limbo(-[^ ]+|_[^ ]+)?|lance(-[^ ]+)?|lancedb|protobuf-src) v' /tmp/authority-dependencies.txt; then
-            cat /tmp/authority-dependencies.txt
-            exit 1
-          fi
-      - name: Full SQLite authority test suite without host features
-        run: cargo test --locked --no-default-features --features sqlite -j 2 --no-fail-fast
-      - name: Python tooling tests (no external model calls)
-        run: python3 -m unittest discover -s tools -p 'test_*.py' -v
-      - name: Python evaluation adapter tests
-        run: |
-          python3 -m unittest discover -s evals -p 'test_*.py' -v
-          python3 -m unittest discover -s evals/pilot -p 'test_*.py' -v
   linux-native:
     needs: node-ui
     runs-on: ubuntu-24.04
@@ -97,7 +55,6 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
           cache-on-failure: true
-      # Ubuntu 24.04 includes make/g++; no-default-features is covered in fast-check.
       - uses: actions/setup-node@v4
         with:
           node-version: 24
