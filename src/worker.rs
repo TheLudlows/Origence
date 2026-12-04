@@ -93,6 +93,9 @@ async fn guard(tx: &mut SqliteTx, claim: &ClaimedJob, payload: &JobPayload) -> R
     tx.valid_targets(claim.asset, claim.source).await?;
     tx.guard_learning_publication(claim.asset, claim.source)
         .await?;
+    if payload.kind() == JobKind::Ingest {
+        tx.guard_promotion_publication(claim.job_id).await?;
+    }
     if let JobPayload::ArchiveExtract {
         session_id,
         archive_turn,

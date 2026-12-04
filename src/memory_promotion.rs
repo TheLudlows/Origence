@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use uuid::Uuid;
+mod publication;
+pub use publication::{PromotionAction, PromotionActionInput, PromotionReviewDecision};
 
 const MAX_SOURCES: usize = 8;
 pub(crate) const MAX_MODEL_INPUT_BYTES: usize = 32 * 1024;
@@ -78,6 +80,10 @@ pub(crate) struct DraftContent {
 }
 
 impl DraftContent {
+    pub(crate) fn review_digest(&self) -> String {
+        crate::storage::hash(json!([self.title, self.markdown]).to_string())
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         if self.title.trim().is_empty() || self.title.len() > 512 || self.title.contains('\0') {
             return Err(AppError::Invalid("invalid draft title".into()));
@@ -171,11 +177,15 @@ impl Service {
             tx.recheck_memory_promotion(draft.knowledge_base_id, &draft.sources)
                 .await?;
         }
+        let review = tx.promotion_review(id).await?;
+        let review = review.filter(|review| review.revision == draft.revision).map(|review| {
+            json!({"state":review.state,"revision":review.revision,"job_id":review.job_id,"asset_id":review.asset_id})
+        });
         tx.commit().await?;
         Ok(json!({
             "draft_id": id, "knowledge_base_id": draft.knowledge_base_id,
             "sources": draft.sources, "revision": draft.revision, "title": draft.content.title,
-            "markdown": draft.content.markdown,
+            "markdown": draft.content.markdown, "review": review,
         }))
     }
 

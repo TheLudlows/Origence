@@ -1,7 +1,10 @@
 use super::http::{auth, key, token, uncached_json};
 use crate::{
     error::Result,
-    memory_promotion::{EditMemoryPromotionInput, MemoryPromotionInput},
+    memory_promotion::{
+        EditMemoryPromotionInput, MemoryPromotionInput, PromotionActionInput,
+        PromotionReviewDecision,
+    },
     service::{ReadAccess, Service},
 };
 use axum::{
@@ -17,9 +20,14 @@ pub(super) fn routes() -> Router<Service> {
     Router::new()
         .route("/v1/memory-promotions", post(start))
         .route("/v1/memory-promotions/{draft}", get(read).put(edit))
+        .route("/v1/memory-promotions/{draft}/review", post(review_action))
         .route(
             "/admin/deployment/workspaces/{workspace}/memory-promotions/{draft}",
             get(inspect),
+        )
+        .route(
+            "/admin/deployment/workspaces/{workspace}/memory-promotions/{draft}/review",
+            post(review_decision),
         )
 }
 
@@ -72,5 +80,32 @@ async fn inspect(
     };
     Ok(uncached_json(
         service.read_memory_promotion(access, draft).await?,
+    ))
+}
+
+async fn review_action(
+    State(service): State<Service>,
+    headers: HeaderMap,
+    Path(draft): Path<Uuid>,
+    Json(input): Json<PromotionActionInput>,
+) -> Result<impl IntoResponse> {
+    let member = auth(&service, &headers).await?;
+    Ok(uncached_json(
+        service
+            .memory_promotion_action(&member, key(&headers)?, draft, input)
+            .await?,
+    ))
+}
+
+async fn review_decision(
+    State(service): State<Service>,
+    headers: HeaderMap,
+    Path((workspace, draft)): Path<(Uuid, Uuid)>,
+    Json(input): Json<PromotionReviewDecision>,
+) -> Result<impl IntoResponse> {
+    Ok(uncached_json(
+        service
+            .decide_memory_promotion(token(&headers)?, workspace, draft, input)
+            .await?,
     ))
 }

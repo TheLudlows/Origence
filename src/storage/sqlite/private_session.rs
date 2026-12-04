@@ -94,10 +94,12 @@ impl SqliteTx {
         id: Uuid,
     ) -> StorageResult<bool> {
         let owner: Option<Uuid> = sqlite_db::query_scalar(
-            "SELECT owner_key_id FROM oc_memory_promotion_drafts WHERE tenant_id=? AND workspace_id=? AND id=?",
+            "SELECT owner_key_id FROM oc_memory_promotion_drafts WHERE tenant_id=? AND workspace_id=?
+             AND (id=? OR publication_job_id=?)",
         )
         .bind(self.scope.tenant_id)
         .bind(self.scope.workspace_id)
+        .bind(id)
         .bind(id)
         .fetch_optional(&mut *self.tx)
         .await
