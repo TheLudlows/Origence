@@ -139,6 +139,26 @@ Set `knowledge_base_id` on `POST /v1/knowledge` to ingest into the selected base
 
 Search, Resolve, and their MCP tools accept an optional `knowledge_base_id` to retrieve only knowledge from that base. This parameter and `memory_identity` are mutually exclusive. The filter applies to body, vector, and summary candidates and disables workspace-wide graph expansion. Context Bundle and MCP `context_bundle` accept the parameter when the knowledge route is requested and apply it to that route. Filtering precedes ranking and membership is rechecked before delivery. Unknown IDs and IDs from another workspace return 404. Omitting the filter retains workspace-wide recall.
 
+### Knowledge review
+
+Named bases default to optional review with direct ingestion available. A deployment administrator can require review for a selected base. The service enforces the policy on direct ingestion, updates, history restoration, and queued direct writes. To restore content in a required base, read the authorized pinned version and submit it as an update against the current version. Withdrawal retains the existing immediate behavior. An already approved memory promotion presents its exact approval to the same publication guard.
+
+| Endpoint | Input and result |
+| --- | --- |
+| `GET /v1/knowledge-bases/{id}/review-policy` | Returns `{required,version}`. Defaults to `{required:false,version:1}`. |
+| `POST /v1/knowledge-review-files?name=…&format=…` | Raw bytes up to 10 MiB. Returns `{attachment_id,size,format}`. Review attachments are private to the review and unavailable through `/v1/files`. |
+| `POST /v1/knowledge-reviews` | `{knowledge_base_id,asset_id?,expected_version?,document:{title,format,content or attachment_id}}`. Omit both asset and expected version for a new document and specify both for an update. PDF requires an attachment with a text layer. |
+| `GET /v1/knowledge-reviews/{id}?revision=…&after=…` | Selects the current revision by default. Returns up to eight located `parts` per page with a `next_after` cursor, the comparison and its evidence coverage, and an approval digest after preparation. |
+| `GET /v1/knowledge-reviews/{id}/original?revision=…` | Downloads the authorized revision's original bytes. |
+| `PUT /v1/knowledge-reviews/{id}` | `{expected_revision,document}` creates an immutable new revision and invalidates the earlier approval. |
+| `POST /v1/knowledge-reviews/{id}/action` | `{expected_revision,action}`. `submit` queues preparation, `cancel` invalidates the active review, and `publish` binds the approved revision to one knowledge ingestion job. |
+
+The deployment administrator uses the equivalent scoped paths under `/admin/deployment/workspaces/{workspace}`. `GET /knowledge-reviews` lists submitted reviews with `after` and `limit`. `PUT /knowledge-bases/{id}/review-policy` accepts `{required,expected_version}`. `POST /knowledge-reviews/{id}/decision` accepts `{expected_revision,digest,approve,reason}`. Use the exact `approval_digest` and revision returned by the draft. A deployment administrator who authors a draft still explicitly approves and publishes it.
+
+Mutations require `Idempotency-Key`. The preparation job returns `review_ready`. The publication job uses the ordinary status and retry endpoints. A failed job can retry while its approval, policy, and sources are still live. Explicit cancellation invalidates the approval for publication. Conflicts return 409 and out-of-scope drafts return 404.
+
+Preparation freezes parsed text and source locators. The comparison uses lines for text and Markdown and pages for PDFs. The same-base check selects up to eight published candidates in asset order and checks at most 2,000 lines per document. It reports up to twelve exact-overlap or possible-conflict hints and identifies incomplete coverage. Numeric comparisons require matching explicit scope and effective date, declared with `Scope:` and `Effective:` (or `范围：` and `生效：`). Reviewers can page through the full parsed text and download the original. The Worker publishes the approved text and checks policy, membership, baseline, and approval again after indexing. The new version receives its own source and remains independent of comparison references once published.
+
 ### Memory promotion
 
 A member can explicitly select published versions of memory they own for a private knowledge draft. The target is a named knowledge base in the same workspace. The server verifies the version, SHA-256 digest, live source, and ownership of each selection. The configured drafting model receives only the selected memory text.

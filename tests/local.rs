@@ -12,6 +12,8 @@ mod foundation_http;
 mod global_knowledge;
 mod identity_vector_regression;
 mod initialization;
+#[cfg(feature = "embedded-anyseek")]
+mod knowledge_review;
 mod learning_loop;
 mod local_app;
 mod local_ledger;

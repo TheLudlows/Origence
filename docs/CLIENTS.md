@@ -112,6 +112,8 @@ origence-setup upload --file "docs/runbook.md" --knowledge-base "9aadb6b6-637f-4
 
 回执含作业、文档、来源事件和原文件 ID，以及 `job_path` 和 `file_path`。命令短暂等待，`state: "published"` 表示该作业已完成发布。仍为 `accepted` 时可用原 Key 查询 `job_path`。若请求回执丢失，用原文件名、字节、目标库和同一逻辑 Key 重跑，复用原作业的结果。若作业失败，按原 `job_path` 加 `/retry` 发起重试并查询同一作业。参见[任务与读取可见性](API.md#任务与读取可见性)。
 
+命名库支持显式送审。强制评审库要求使用 `--review`，命令返回稿件 ID 和准备任务。更新已有文档时另外传 `--asset <文档 UUID> --expected-version <当前版本>`。到控制台打开稿件，部署管理员批准确切修订后，由稿件作者显式发布。回执可以用 [知识评审 API](API.md#知识评审) 查阅。
+
 ### 自动归档会话
 
 插件只上报配对后的问答，不创建 Run，也不上报工具和子 Agent 事件。

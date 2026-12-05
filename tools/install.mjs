@@ -19,7 +19,7 @@ const agents = {
 };
 const usage = `Usage: origence-setup install [--agent claude|codex|both] [--endpoint URL] [--token KEY | --from-env]
        origence-setup uninstall [--json]
-       origence-setup upload --file PATH --knowledge-base UUID
+       origence-setup upload --file PATH --knowledge-base UUID [--review [--asset UUID --expected-version N]]
 
 --agent CLIENT             Install Claude Code (default), Codex, or both
 --endpoint URL             Origence API origin, without /mcp (default ${defaultEndpoint})

@@ -224,3 +224,50 @@ CREATE TABLE oc_artifact_ledger (
     PRIMARY KEY (tenant_id, workspace_id, source_id, version, artifact_id, surface, generation)
 );
 CREATE INDEX oc_ledger_state ON oc_artifact_ledger(state, next_retry_at);
+
+CREATE TABLE oc_knowledge_review_policies (
+    tenant_id BLOB NOT NULL, workspace_id BLOB NOT NULL, library BLOB NOT NULL,
+    required INTEGER NOT NULL CHECK (required IN (0,1)), version INTEGER NOT NULL CHECK (version > 0),
+    PRIMARY KEY (tenant_id, workspace_id, library),
+    FOREIGN KEY (tenant_id, workspace_id, library) REFERENCES oc_knowledge_bases(tenant_id, workspace_id, id)
+);
+CREATE TABLE oc_knowledge_review_files (
+    tenant_id BLOB NOT NULL, workspace_id BLOB NOT NULL, id BLOB NOT NULL,
+    author BLOB NOT NULL, name TEXT NOT NULL, format TEXT NOT NULL, hash TEXT NOT NULL, size INTEGER NOT NULL,
+    PRIMARY KEY (tenant_id, workspace_id, id),
+    FOREIGN KEY (tenant_id, workspace_id) REFERENCES oc_workspaces(tenant_id, id)
+);
+CREATE TABLE oc_knowledge_reviews (
+    tenant_id BLOB NOT NULL, workspace_id BLOB NOT NULL, id BLOB NOT NULL,
+    library BLOB NOT NULL, author BLOB NOT NULL, target_asset BLOB,
+    base_version INTEGER, base_hash TEXT, revision INTEGER NOT NULL CHECK (revision > 0),
+    state TEXT NOT NULL CHECK (state IN ('draft','preparing','submitted','approved','rejected','queued','cancelled','published')),
+    publish_job BLOB, publish_asset BLOB, publish_source BLOB, publish_file BLOB,
+    PRIMARY KEY (tenant_id, workspace_id, id),
+    UNIQUE (tenant_id, workspace_id, publish_job),
+    UNIQUE (tenant_id, workspace_id, publish_source),
+    UNIQUE (tenant_id, workspace_id, publish_file),
+    CHECK ((target_asset IS NULL) = (base_version IS NULL) AND (base_version IS NULL) = (base_hash IS NULL)),
+    CHECK ((publish_job IS NULL) = (publish_asset IS NULL) AND (publish_job IS NULL) = (publish_source IS NULL)),
+    FOREIGN KEY (tenant_id, workspace_id, library) REFERENCES oc_knowledge_bases(tenant_id, workspace_id, id),
+    FOREIGN KEY (tenant_id, workspace_id, target_asset) REFERENCES oc_assets(tenant_id, workspace_id, id),
+    FOREIGN KEY (tenant_id, workspace_id, publish_job) REFERENCES oc_jobs(tenant_id, workspace_id, id),
+    FOREIGN KEY (tenant_id, workspace_id, publish_asset) REFERENCES oc_assets(tenant_id, workspace_id, id),
+    FOREIGN KEY (tenant_id, workspace_id, publish_source) REFERENCES oc_events(tenant_id, workspace_id, id),
+    FOREIGN KEY (tenant_id, workspace_id, publish_file) REFERENCES oc_files(tenant_id, workspace_id, id)
+);
+CREATE INDEX oc_knowledge_reviews_pending ON oc_knowledge_reviews(tenant_id, workspace_id, state, id);
+CREATE INDEX oc_knowledge_staged_assets ON oc_knowledge_reviews(tenant_id, workspace_id, publish_asset)
+    WHERE publish_asset IS NOT NULL AND state <> 'published';
+CREATE TABLE oc_knowledge_review_revisions (
+    tenant_id BLOB NOT NULL, workspace_id BLOB NOT NULL, draft BLOB NOT NULL, revision INTEGER NOT NULL,
+    input TEXT NOT NULL, input_digest TEXT NOT NULL,
+    policy_version INTEGER, prepare_job BLOB, prepared TEXT, digest TEXT, decision TEXT, reason TEXT,
+    PRIMARY KEY (tenant_id, workspace_id, draft, revision),
+    UNIQUE (tenant_id, workspace_id, prepare_job),
+    CHECK ((prepare_job IS NULL) = (policy_version IS NULL)),
+    CHECK ((prepared IS NULL) = (digest IS NULL)),
+    CHECK ((decision IS NULL) = (reason IS NULL)),
+    FOREIGN KEY (tenant_id, workspace_id, draft) REFERENCES oc_knowledge_reviews(tenant_id, workspace_id, id),
+    FOREIGN KEY (tenant_id, workspace_id, prepare_job) REFERENCES oc_jobs(tenant_id, workspace_id, id)
+);

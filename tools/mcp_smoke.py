@@ -8,6 +8,7 @@ import argparse
 from contextlib import contextmanager
 from anyseek_fixture_env import configure_fixture
 from native_fixture import admin_env, workspace as seed_workspace
+from knowledge_review_smoke import exercise as exercise_knowledge_review
 import json
 import os
 from pathlib import Path
@@ -734,6 +735,7 @@ def main():
             exercise(mcp, asset_id, workspace_id)
             exercise_knowledge_bases(host, mcp, other_mcp, asset_id)
             exercise_global_knowledge(host, mcp, other_mcp, admin)
+            exercise_knowledge_review(host, admin, directory)
             writer_session = exercise_private_archive(mcp, other_mcp, turn)
             token = host.request("/v1/key/rotate", {})["token"]
             forbidden.append(token)

@@ -13,6 +13,7 @@ use std::{sync::atomic::Ordering, time::Duration};
 use uuid::Uuid;
 mod consolidation;
 mod improve;
+pub(crate) mod knowledge_review;
 mod memory_promotion;
 mod semantic_capture;
 
@@ -93,8 +94,17 @@ async fn guard(tx: &mut SqliteTx, claim: &ClaimedJob, payload: &JobPayload) -> R
     tx.valid_targets(claim.asset, claim.source).await?;
     tx.guard_learning_publication(claim.asset, claim.source)
         .await?;
-    if payload.kind() == JobKind::Ingest {
-        tx.guard_promotion_publication(claim.job_id).await?;
+    if matches!(payload.kind(), JobKind::Ingest | JobKind::Restore) {
+        let promotion = payload.kind() == JobKind::Ingest
+            && tx.guard_promotion_publication(claim.job_id).await?;
+        knowledge_review::guard_publication(
+            tx,
+            claim.job_id,
+            claim.asset.ok_or(AppError::NotFound)?,
+            claim.source,
+            promotion,
+        )
+        .await?;
     }
     if let JobPayload::ArchiveExtract {
         session_id,
@@ -155,6 +165,7 @@ async fn guard(tx: &mut SqliteTx, claim: &ClaimedJob, payload: &JobPayload) -> R
             | JobKind::Improve
             | JobKind::ConsolidateMemory
             | JobKind::MemoryPromotion
+            | JobKind::PrepareKnowledgeReview
     ) {
         let current = tx
             .asset_current_version(claim.asset.ok_or(AppError::NotFound)?)
@@ -351,6 +362,9 @@ async fn process_claim(service: &Service, claim: &mut ClaimedJob) -> Result<()> 
     if matches!(payload, JobPayload::ConsolidateMemory { .. }) {
         return Box::pin(consolidation::process(service, claim, payload, tx)).await;
     }
+    if matches!(payload, JobPayload::PrepareKnowledgeReview { .. }) {
+        return Box::pin(knowledge_review::prepare(service, claim, payload, tx)).await;
+    }
     if matches!(payload, JobPayload::MemoryPromotion { .. }) {
         return Box::pin(memory_promotion::process(service, claim, payload, tx)).await;
     }
@@ -449,24 +463,31 @@ async fn process_claim(service: &Service, claim: &mut ClaimedJob) -> Result<()> 
                 service.read_chunk_content(claim.scope, &references).await?
             }
             JobPayload::Ingest { format, .. } => {
-                let file = tx
-                    .event_file(claim.source.ok_or(AppError::NotFound)?)
-                    .await?;
-                tx.commit().await?;
-                if let Some(id) = file["file_id"].as_str() {
-                    if file["media_type"] != format.as_str() {
-                        return Err(AppError::Invalid(
-                            "file format does not match ingest request".into(),
-                        ));
-                    }
-                    service
-                        .file(&a, Uuid::parse_str(id).map_err(anyhow::Error::from)?)
-                        .await?;
-                    let key =
-                        Service::blob_key(&a, file["hash"].as_str().ok_or(AppError::NotFound)?);
-                    parsing::parse_file(&service.engine.blobs().path_for(&key)?, format).await?
+                if let Some(chunks) =
+                    knowledge_review::approved_chunks(&mut tx, claim.job_id).await?
+                {
+                    tx.commit().await?;
+                    chunks
                 } else {
-                    parsing::chunks(file["content"].as_str().unwrap_or(""), format)?
+                    let file = tx
+                        .event_file(claim.source.ok_or(AppError::NotFound)?)
+                        .await?;
+                    tx.commit().await?;
+                    if let Some(id) = file["file_id"].as_str() {
+                        if file["media_type"] != format.as_str() {
+                            return Err(AppError::Invalid(
+                                "file format does not match ingest request".into(),
+                            ));
+                        }
+                        service
+                            .file(&a, Uuid::parse_str(id).map_err(anyhow::Error::from)?)
+                            .await?;
+                        let key =
+                            Service::blob_key(&a, file["hash"].as_str().ok_or(AppError::NotFound)?);
+                        parsing::parse_file(&service.engine.blobs().path_for(&key)?, format).await?
+                    } else {
+                        parsing::chunks(file["content"].as_str().unwrap_or(""), format)?
+                    }
                 }
             }
             JobPayload::ArchiveExtract { .. }
@@ -475,6 +496,7 @@ async fn process_claim(service: &Service, claim: &mut ClaimedJob) -> Result<()> 
             | JobPayload::Improve { .. }
             | JobPayload::ConsolidateMemory { .. }
             | JobPayload::MemoryPromotion { .. }
+            | JobPayload::PrepareKnowledgeReview { .. }
             | JobPayload::Cleanup { .. } => {
                 return Err(AppError::Invalid("invalid publication operation".into()));
             }
@@ -857,6 +879,17 @@ async fn publish_prepared(
     let entries = ledger(claim, &publication)?;
     let mut tx = service.write(&a, Permission::Write).await?;
     guard(&mut tx, claim, payload).await?;
+    let review_file = if payload.kind() == JobKind::Ingest {
+        knowledge_review::verify_publication(claim, &mut tx, &publication, payload).await?
+    } else {
+        None
+    };
+    if let Some(file) = review_file {
+        tx.commit().await?;
+        service.review_blob(&a, &file).await?;
+        tx = service.write(&a, Permission::Write).await?;
+        guard(&mut tx, claim, payload).await?;
+    }
     if let Some(seal) = seal {
         tx.save_lexical_publication(claim.job_id, &json!(seal))
             .await?;
@@ -921,6 +954,9 @@ async fn publish_prepared(
             return Err(AppError::Conflict(
                 "publication superseded by another version".into(),
             ));
+        }
+        if payload.kind() == JobKind::Ingest {
+            knowledge_review::complete(&mut tx, claim.job_id, memory.version).await?;
         }
         let source = source_for(claim, memory.version)?;
         let content = memory

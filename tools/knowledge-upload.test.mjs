@@ -72,6 +72,7 @@ test("client upload keeps the file, job and source IDs through a lost acceptance
       assert.equal(url.searchParams.get("knowledge_base_id"), book);
       return json(res, { items: [] });
     }
+    if (url.pathname.endsWith("/review-policy")) return json(res, { required: false, version: 1 });
     if (url.pathname === "/v1/files") {
       assert.equal(req.method, "POST");
       assert.equal(req.headers["content-type"], "application/octet-stream");
@@ -121,6 +122,7 @@ test("client refuses a foreign book before upload and reports ingest failure wit
       return allowed ? json(res, { items: [] }) : json(res, { error: "fixture-knowledge-upload-key" }, 404);
     }
     assert.ok(allowed, "Unauthorized operation reached the server.");
+    if (req.url.endsWith("/review-policy")) return json(res, { required: false, version: 1 });
     if (req.method === "POST") writes.push(req.url.split("?")[0]);
     if (req.url.startsWith("/v1/files?")) return json(res, { file_id: file });
     if (req.url === "/v1/knowledge") {

@@ -12,7 +12,7 @@ static JIEBA: LazyLock<jieba_rs::Jieba> = LazyLock::new(jieba_rs::Jieba::new);
 pub const MAX_TEXT: usize = 1_000_000;
 pub const MAX_FILE: usize = 10 * 1024 * 1024;
 pub(crate) const MAX_PDF_PAGES: usize = 200;
-const PDF_PARSER: &str = "pdf-oxide-0.3.78-v1";
+pub(crate) const PDF_PARSER: &str = "pdf-oxide-0.3.78-v1";
 
 pub fn validate_text(text: &str) -> Result<()> {
     if text.trim().is_empty() || text.len() > MAX_TEXT || text.contains('\0') {
@@ -85,6 +85,10 @@ fn parse_pdf(path: &Path) -> Result<Vec<Chunk>> {
     if bytes.len() > MAX_FILE {
         return Err(AppError::Invalid("file too large".into()));
     }
+    parse_pdf_bytes(bytes)
+}
+
+fn parse_pdf_bytes(bytes: Vec<u8>) -> Result<Vec<Chunk>> {
     let (doc, count) = open_pdf(bytes)?;
     let mut result = Vec::new();
     let mut total = 0;
@@ -153,6 +157,24 @@ fn extract_pdf_page(doc: &PdfDocument, page: usize) -> Result<String> {
         ));
     }
     Ok(text)
+}
+
+#[cfg(feature = "host")]
+pub(crate) async fn parse_review_bytes(bytes: Vec<u8>, format: String) -> Result<Vec<Chunk>> {
+    if bytes.is_empty() || bytes.len() > MAX_FILE {
+        return Err(AppError::Invalid("invalid knowledge file size".into()));
+    }
+    tokio::task::spawn_blocking(move || {
+        if format == "pdf" {
+            parse_pdf_bytes(bytes)
+        } else {
+            let text = String::from_utf8(bytes)
+                .map_err(|_| AppError::Invalid("file must use UTF-8".into()))?;
+            chunks(&text, &format)
+        }
+    })
+    .await
+    .map_err(|error| AppError::Internal(error.into()))?
 }
 
 pub async fn parse_file(path: &Path, format: &str) -> Result<Vec<Chunk>> {
