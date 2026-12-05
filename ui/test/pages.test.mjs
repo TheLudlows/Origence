@@ -593,7 +593,7 @@ test("deployment navigation opens a sole workspace and scopes sidebar actions", 
   [...root.querySelectorAll(".workspace-item")].find((button) => button.textContent === beta.name).click();
   const memory = [...workspaceNav().querySelectorAll("button")].find((button) => button.textContent === "记忆");
   assert.doesNotMatch(workspaceNav().textContent, /调用链路|运行总览/);
-  assert.match(workspaceNav().textContent, /Skill 审核|会话/);
+  assert.match(workspaceNav().textContent, /Skill|会话/);
   memory.click();
   await settle();
   assert.equal(activeWorkspace(), beta.name);

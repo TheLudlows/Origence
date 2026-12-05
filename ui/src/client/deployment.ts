@@ -217,13 +217,13 @@ export function deploymentConsole(root: HTMLElement, account: string, signal: Ab
       }
       loadKeys();
     });
-    const inspection = () => show("来源、附件和草稿", (target, viewSignal) => {
+    const inspection = () => show("内容管理", (target, viewSignal) => {
       const catalog = el("div");
       const detail = el("div");
       let request: AbortController | undefined;
       const entries = [
-        ["sources", "来源"],
-        ["files", "附件"],
+        ["sources", "来源记录"],
+        ["files", "上传文件"],
         ["skills", "Skill 草稿"],
       ] as const;
       function open(kind: typeof entries[number][0]) {
@@ -271,9 +271,9 @@ export function deploymentConsole(root: HTMLElement, account: string, signal: Ab
     const knowledgeControl = sectionButton("知识", () => assets("knowledge"));
     workspaceNav.replaceChildren(
       sessionsControl, memoryControl, knowledgeControl,
-      sectionButton("来源、附件和草稿", inspection),
+      sectionButton("内容管理", inspection),
       sectionButton("晋升审核", () => show("晋升审核", (target, signal) => memoryPromotionReview(target, base, signal))),
-      sectionButton("Skill 审核", () => show("Skill 审核", (target, signal) => skillReviewPage(target, `${base}/skill-reviews`, signal))),
+      sectionButton("Skill", () => show("Skill 审核与发布", (target, signal) => skillReviewPage(target, `${base}/skill-reviews`, signal))),
       sectionButton("API Key", keys),
     );
     markPage(workspace.name, "会话", sessionsControl);

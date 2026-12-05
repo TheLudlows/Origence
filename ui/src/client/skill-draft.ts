@@ -244,7 +244,7 @@ function editCandidate(
     receipt.replaceChildren(el("p", "", `修订 ${revision} 已提交审阅。`),
       field("审阅 ID", Object.assign(idInput(packet.review_id), { readOnly: true })),
       el("p", "code", `审阅包摘要 ${packet.digest}`),
-      el("p", "muted", "管理员可在此工作区的 Skill 审核中查看审阅包。"));
+      el("p", "muted", "管理员可在此工作区的 Skill 页面中审核并发布审阅包。"));
   }), field("目标 Skill ID", skill), field("版本号", version), send);
   editor.addEventListener("input", (event) => {
     if (event.target !== disclosure) disclosure.checked = false;
