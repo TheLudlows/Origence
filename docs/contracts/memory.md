@@ -10,7 +10,7 @@
 
 | 字段 | 规则 |
 | --- | --- |
-| scope | tenant/workspace 来自认证；授权 principal 与被描述对象不同 |
+| scope | tenant/workspace 与稳定逻辑 Key 来自认证；记忆归属该 Key，授权 principal 与被描述对象不同 |
 | subject | kind + stable_id；名字、别名和相似度不作为唯一身份 |
 | predicate | workspace 管理的受控属性；语法有效不等于已登记 |
 | context | 显式适用条件，规范编码并精确匹配，不合并生产/测试等不同条件 |
@@ -21,6 +21,7 @@
 [MemoryIdentity](../../src/memory_identity.rs) 以固定 JSON tuple 编码版本、scope、subject、
 predicate 与排序后的 context，再 SHA-256，前缀为 `memory-identity:v1:`。
 不折叠大小写或 Unicode，不把正文、principal 或版本条件加入身份。
+存储身份槽在该规范键之外按稳定逻辑 Key 分区，同 workspace 的不同 Key 可保存同一身份而互不覆盖。
 
 语义近似不授予覆盖权、别名绑定或跨主体合并权。
 

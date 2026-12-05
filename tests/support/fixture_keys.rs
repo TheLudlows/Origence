@@ -83,9 +83,11 @@ impl FixtureKeys for SqliteStore {
     /// Seed an existing unidentified asset for read and collision tests.
     async fn seed_legacy_memory(&self, scope: Scope, fact_key: &str) -> StorageResult<Uuid> {
         let id = Uuid::new_v4();
+        let owner: Option<Uuid> = sqlite_db::query_scalar("SELECT logical_key_id FROM oc_api_keys WHERE tenant_id=? AND workspace_id=? ORDER BY created_at,id LIMIT 1")
+            .bind(scope.tenant_id).bind(scope.workspace_id).fetch_optional(self.pool()).await.map_err(fixture_error)?;
         sqlite_db::query(
-            "INSERT INTO oc_assets(tenant_id,workspace_id,id,kind,title,fact_key,created_at) \
-             VALUES(?,?,?,'memory',?,?,?)",
+            "INSERT INTO oc_assets(tenant_id,workspace_id,id,kind,title,fact_key,created_at,created_by) \
+             VALUES(?,?,?,'memory',?,?,?,?)",
         )
         .bind(scope.tenant_id)
         .bind(scope.workspace_id)
@@ -93,6 +95,7 @@ impl FixtureKeys for SqliteStore {
         .bind(fact_key)
         .bind(fact_key)
         .bind(fixture_time())
+        .bind(owner)
         .execute(self.pool())
         .await
         .map_err(fixture_error)?;

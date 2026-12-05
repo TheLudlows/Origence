@@ -5,9 +5,8 @@ use super::http::{
 };
 use crate::{
     error::Result,
-    memory_semantics::SemanticMemoryInput,
     service::{ReadAccess, Service},
-    types::{IdentifiedMemoryInput, KnowledgeInput, RestoreInput},
+    types::{KnowledgeInput, RestoreInput},
 };
 use axum::{
     Json, Router,
@@ -89,14 +88,6 @@ pub(super) fn routes() -> Router<Service> {
         .route(
             "/admin/deployment/workspaces/{workspace}/memories/private/{id}",
             get(member_memory),
-        )
-        .route(
-            "/admin/deployment/workspaces/{workspace}/memories/identified",
-            post(identified_memory),
-        )
-        .route(
-            "/admin/deployment/workspaces/{workspace}/memories/semantic",
-            post(semantic_memory),
         )
         .route(
             "/admin/deployment/workspaces/{workspace}/knowledge",
@@ -444,38 +435,6 @@ async fn asset(
     Ok(uncached_json(
         service
             .inspect_asset(token(&headers)?, workspace, asset, query.version)
-            .await?,
-    ))
-}
-
-async fn identified_memory(
-    State(service): State<Service>,
-    headers: HeaderMap,
-    Path(workspace): Path<Uuid>,
-    Json(input): Json<IdentifiedMemoryInput>,
-) -> Result<impl IntoResponse> {
-    let auth = service
-        .authorize_deployment_workspace(token(&headers)?, workspace)
-        .await?;
-    Ok(uncached_json(
-        service
-            .identified_memory(&auth, key(&headers)?, input)
-            .await?,
-    ))
-}
-
-async fn semantic_memory(
-    State(service): State<Service>,
-    headers: HeaderMap,
-    Path(workspace): Path<Uuid>,
-    Json(input): Json<SemanticMemoryInput>,
-) -> Result<impl IntoResponse> {
-    let auth = service
-        .authorize_deployment_workspace(token(&headers)?, workspace)
-        .await?;
-    Ok(uncached_json(
-        service
-            .semantic_memory(&auth, key(&headers)?, input)
             .await?,
     ))
 }

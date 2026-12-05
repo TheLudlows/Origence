@@ -6,6 +6,10 @@ Applies to a single host using SQLite as the authority, Blob storage, and AnySee
 
 ## Current scope
 
+Memories and structured identity slots belong to stable logical keys; internal index commits do not share them. The existing serialized durable worker extracts archived turns and registers automatic save jobs without another worker or retry loop. Extraction and searchable storage are separate job stages, each retryable by its own ID. Original turns and independent memory sources are preserved; restart, rotation, and archive replay reuse receipts. Only knowledge promotion requires review and publication. Existing cancellation, shutdown, and model-call guarantees remain unchanged.
+
+This layout supports fresh databases. Startup rejects the previous workspace-wide identity indexes and ownerless long-term memory schema without changing tables, converting memories, or replaying old candidates. Existing data directories remain untouched. Preserve paired SQLite, Blob, and AnySeek backups before switching; data conversion requires separate authorization.
+
 Startup requires the complete current schema. Open existing data directories with the version
 that created them. Use a fresh data directory for the schema with named knowledge bases.
 SQLite backups capture the base catalog and document membership. Restore them with the Blob and AnySeek backups from the same cut.

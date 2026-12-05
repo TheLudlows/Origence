@@ -491,7 +491,10 @@ async fn turn_sync_pairs_both_clients_and_replays_lost_receipts_without_leaking_
         .call(Method::GET, &format!("{detail}?limit=1"), None, None)
         .await
         .unwrap();
-    assert_eq!(first_page["turns"], json!([first_view]));
+    let mut expected_first = first_view.clone();
+    expected_first["memory_extraction"] = first_page["turns"][0]["memory_extraction"].clone();
+    assert_eq!(expected_first["memory_extraction"]["operation"], "extract");
+    assert_eq!(first_page["turns"], json!([expected_first]));
     let second_page = service
         .session_thread_turns(
             &owner_auth,
@@ -537,7 +540,16 @@ async fn turn_sync_pairs_both_clients_and_replays_lost_receipts_without_leaking_
         .remove("memory_extraction")
         .unwrap();
     assert_eq!(extraction["operation"], "extract");
-    assert_eq!(admin_first_page, first_page);
+    let mut owner_first_page = first_page.clone();
+    assert_eq!(
+        owner_first_page["turns"][0]["memory_extraction"],
+        extraction
+    );
+    owner_first_page["turns"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("memory_extraction");
+    assert_eq!(admin_first_page, owner_first_page);
     server.abort();
     assert!(server.await.unwrap_err().is_cancelled());
     service.engine.shutdown().await.unwrap();

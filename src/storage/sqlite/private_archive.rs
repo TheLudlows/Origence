@@ -133,7 +133,7 @@ impl SqliteTx {
             .map_err(|_| StorageError::Unavailable("invalid retained archive provenance".into()))?;
         let archive_source: Uuid = sqlite_db::query_scalar(
             "SELECT source_event_id FROM oc_jobs WHERE tenant_id=? AND workspace_id=? AND id=? \
-             AND operation='extract' AND outcome='awaiting_retain'",
+             AND operation='extract' AND outcome='memories_queued'",
         )
         .bind(self.scope.tenant_id)
         .bind(self.scope.workspace_id)

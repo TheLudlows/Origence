@@ -546,7 +546,7 @@ export async function assetDetail(
       asset.kind === "memory" ? memoryTitle(asset) : asset.title || `${kindLabel}详情`,
       evidence ? `${kindLabel} · ${id}` : `${kindLabel} · v${asset.version} · ${id}`,
       button("返回列表", () => ctx.navigate(asset.kind)),
-      !evidence ? button("更新内容", update, "primary") : null,
+      !evidence && !(workspaceName && asset.kind === "memory") ? button("更新内容", update, "primary") : null,
       !workspaceName && asset.kind === "knowledge" ? share : null,
     ),
     publicationFeedback,

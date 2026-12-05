@@ -66,7 +66,8 @@ async fn database() -> (tempfile::TempDir, Pool) {
     // foreign keys so the fail-closed read path can be exercised directly. Identity
     // CHECK constraints are omitted to retain corrupt and wrong-kind fixtures.
     for sql in [
-        "CREATE TABLE oc_assets(tenant_id BLOB NOT NULL,workspace_id BLOB NOT NULL,id BLOB NOT NULL,kind TEXT NOT NULL,title TEXT NOT NULL,fact_key TEXT,current_version INTEGER,deleted INTEGER NOT NULL DEFAULT 0,identity_key TEXT,identity_json TEXT,knowledge_base_id BLOB,PRIMARY KEY(tenant_id,workspace_id,id))",
+        "CREATE TABLE oc_api_keys(id BLOB,logical_key_id BLOB,tenant_id BLOB,workspace_id BLOB,revoked INTEGER,PRIMARY KEY(tenant_id,workspace_id,id))",
+        "CREATE TABLE oc_assets(tenant_id BLOB NOT NULL,workspace_id BLOB NOT NULL,id BLOB NOT NULL,kind TEXT NOT NULL,title TEXT NOT NULL,fact_key TEXT,current_version INTEGER,deleted INTEGER NOT NULL DEFAULT 0,identity_key TEXT,identity_json TEXT,knowledge_base_id BLOB,created_by BLOB DEFAULT x'00000000000000000000000000000001',PRIMARY KEY(tenant_id,workspace_id,id))",
         // Non-unique only in this permissive corruption fixture; production
         // admission requires the exact unique partial identity index.
         "CREATE INDEX oc_memory_identity_slot ON oc_assets(tenant_id,workspace_id,identity_key) WHERE identity_key IS NOT NULL",
@@ -89,10 +90,19 @@ fn scope() -> Scope {
 }
 
 async fn transaction(pool: &Pool, scope: Scope) -> SqliteTx {
+    let has_keys: bool =
+        db::query_scalar("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='oc_api_keys')")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    if has_keys {
+        db::query("INSERT INTO oc_api_keys(id,logical_key_id,tenant_id,workspace_id,revoked) VALUES(?,?,?,?,0) ON CONFLICT DO NOTHING")
+        .bind(Uuid::from_u128(1)).bind(Uuid::from_u128(1)).bind(scope.tenant_id).bind(scope.workspace_id).execute(pool).await.unwrap();
+    }
     SqliteTx {
         tx: pool.begin_with("BEGIN IMMEDIATE").await.unwrap(),
         scope,
-        principal_id: Uuid::new_v4(),
+        principal_id: Uuid::from_u128(1),
         required: Vec::new(),
         command: None,
     }

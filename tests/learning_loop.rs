@@ -395,7 +395,6 @@ fn improve_input(improve_id: Uuid, max_feedback: usize) -> ImproveInput {
 fn feedback_source(session_id: Uuid, improve: ImproveInput) -> LongTermRetainInput {
     LongTermRetainInput {
         content: None,
-        archive_candidate: None,
         experience: Some(ExperienceSource::Feedback {
             session_id,
             improve,
@@ -751,7 +750,7 @@ async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
         serde_json::to_value(s.recall_long_term_memories(auth, input).await.unwrap()).unwrap()
     };
     let recalled = recall(&owner).await;
-    assert_eq!(recalled["memories"].as_array().unwrap().len(), 2);
+    assert_eq!(recalled["memories"].as_array().unwrap().len(), 3);
     let fact = &recalled["memories"][0];
     assert_eq!(fact["kind"], "fact");
     assert_eq!(fact["state"]["value"], "2 reviewers");
@@ -790,7 +789,12 @@ async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
     for private in [id(&turn, "source_event_id"), id(&turn, "turn_id"), session] {
         assert!(!serialized.contains(&private.to_string()));
     }
-    assert!(!serialized.contains(ANSWER));
+    assert_eq!(recalled["memories"][2]["kind"], "evidence");
+    assert_eq!(recalled["memories"][2]["content"], ANSWER);
+    assert_eq!(
+        recalled["memories"][2]["citation"]["asset_id"],
+        original["hits"][0]["asset_id"]
+    );
     let tool_recall = peer
         .call(&token, None, "context_memory_recall", request.clone())
         .await
@@ -962,8 +966,9 @@ async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
     assert_eq!(remaining["memories"][1], *lesson);
     crate::support::invalidate_archive_proof(&s, &owner, id(&turn, "source_event_id")).await;
     let remaining = recall(&owner).await;
-    assert_eq!(remaining["memories"].as_array().unwrap().len(), 1);
+    assert_eq!(remaining["memories"].as_array().unwrap().len(), 2);
     assert_eq!(remaining["memories"][0]["kind"], "fact");
+    assert_eq!(remaining["memories"][1]["kind"], "evidence");
     let history = s
         .session_turn(&owner, downstream_session, downstream_id)
         .await

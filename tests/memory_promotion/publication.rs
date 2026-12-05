@@ -423,19 +423,21 @@ async fn check_publication(
     assert_eq!(found["title"], "Approved release");
     assert_eq!(found["version"], 1);
     assert!(id(&found, "content").contains(marker));
-    assert_eq!(found["promotion_sources"].as_array().unwrap().len(), 1);
+    assert_eq!(found["promotion_sources"], json!([]));
+    let own_document = get(&room.owner, &document).await;
     assert_eq!(
-        found["promotion_sources"][0]["source_event_id"],
+        own_document["promotion_sources"][0]["source_event_id"],
         source["source_event_id"]
     );
-    assert_eq!(found["promotion_sources"][0]["memory"]["version"], 1);
+    assert_eq!(own_document["promotion_sources"][0]["memory"]["version"], 1);
     check_recall_citation(&room, &query, &found).await;
 
     let updated = room.memory("release", "newreleasefixture", 1).await;
     assert_eq!(source["asset_id"], updated["asset_id"]);
     assert_eq!(get(&room.peer, &document).await, found);
     let source_event = format!("/v1/events/{}", id(&source, "source_event_id"));
-    assert_eq!(get(&room.peer, &source_event).await["content"], marker);
+    missing(&room.peer, &source_event).await;
+    assert_eq!(get(&room.owner, &source_event).await["content"], marker);
     room.withdraw(&source_event).await;
     missing(&room.peer, &source_event).await;
     let after = get(&room.peer, &document).await;

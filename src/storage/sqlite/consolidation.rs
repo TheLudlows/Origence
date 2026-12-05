@@ -81,6 +81,7 @@ impl SqliteTx {
         source: Uuid,
         facts: &[GroundedFact],
     ) -> StorageResult<Vec<MemoryRevision>> {
+        let owner = self.private_key_id().await?;
         let body: String = sqlite_db::query_scalar(
             "SELECT content FROM oc_events
              WHERE tenant_id=? AND workspace_id=? AND id=? AND kind=? AND state='active' AND file_id IS NULL",
@@ -125,10 +126,10 @@ impl SqliteTx {
         // can replay the saved extraction plan only before that commit.
         let mut revisions = Vec::with_capacity(grouped.len());
         for (key, entries) in grouped {
-            let topic = match self.long_term_slot(&key, Uuid::nil()).await? {
+            let topic = match self.long_term_slot(&key, owner).await? {
                 Some(slot) => slot,
                 None => {
-                    self.create_long_term_slot(&key, &entries[0].1.identity, Uuid::nil())
+                    self.create_long_term_slot(&key, &entries[0].1.identity, owner)
                         .await?
                 }
             };
@@ -224,10 +225,11 @@ impl SqliteTx {
         version: Option<i32>,
         as_of_ms: i64,
     ) -> StorageResult<Option<MemoryView>> {
+        let owner = self.private_key_id().await?;
         let key = identity
             .key(self.scope)
             .map_err(|_| StorageError::InvalidArgument("invalid long-term memory identity"))?;
-        let Some(topic) = self.long_term_slot(&key, Uuid::nil()).await? else {
+        let Some(topic) = self.long_term_slot(&key, owner).await? else {
             return Ok(None);
         };
         self.read_long_term_memory(topic, version, as_of_ms).await
@@ -239,6 +241,7 @@ impl SqliteTx {
         version: Option<i32>,
         as_of_ms: i64,
     ) -> StorageResult<Option<MemoryView>> {
+        let owner = self.private_key_id().await?;
         let row: Option<(String, i32, String)> = sqlite_db::query_as(
             "SELECT identity_key,current_version,identity_json FROM oc_long_term_memories
              WHERE tenant_id=? AND workspace_id=? AND id=? AND owner_logical_key_id=?",
@@ -246,13 +249,16 @@ impl SqliteTx {
         .bind(self.scope.tenant_id)
         .bind(self.scope.workspace_id)
         .bind(memory_id)
-        .bind(Uuid::nil())
+        .bind(owner)
         .fetch_optional(&mut *self.tx)
         .await
         .map_err(sqlite_err)?;
         let Some((key, current, stored)) = row else {
             return Ok(None);
         };
+        if key.starts_with("authored:") {
+            return Ok(None);
+        }
         let topic = self.decode_long_term_slot(&key, memory_id, current, &stored)?;
         self.read_long_term_memory(topic, version, as_of_ms).await
     }
@@ -261,18 +267,25 @@ impl SqliteTx {
         &mut self,
         limit: usize,
     ) -> StorageResult<Vec<FactSearchRow>> {
-        let rows: Vec<(Uuid, Uuid, String)> = sqlite_db::query_as(
-            "SELECT memory_id,source_event_id,json_extract(statement,'$.quote')
-             FROM oc_long_term_memory_facts
-             WHERE tenant_id=? AND workspace_id=? AND withdrawn_version IS NULL
-             ORDER BY memory_id,introduced_version,source_event_id,ordinal LIMIT ?",
-        )
-        .bind(self.scope.tenant_id)
-        .bind(self.scope.workspace_id)
-        .bind(limit as i64)
-        .fetch_all(&mut *self.tx)
-        .await
-        .map_err(sqlite_err)?;
+        let owner = self.private_key_id().await?;
+        let mut after = Uuid::nil();
+        let mut rows: Vec<(Uuid, Uuid, String)> = Vec::new();
+        loop {
+            let topics: Vec<Uuid> = sqlite_db::query_scalar("SELECT id FROM oc_long_term_memories WHERE tenant_id=? AND workspace_id=? AND owner_logical_key_id=? AND member_terms IS NULL AND id>? ORDER BY id LIMIT 128")
+                .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(owner).bind(after).fetch_all(&mut *self.tx).await.map_err(sqlite_err)?;
+            for topic in &topics {
+                let batch = sqlite_db::query_as("SELECT memory_id,source_event_id,json_extract(statement,'$.quote') FROM oc_long_term_memory_facts WHERE tenant_id=? AND workspace_id=? AND memory_id=? AND withdrawn_version IS NULL ORDER BY introduced_version,source_event_id,ordinal LIMIT ?")
+                    .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(*topic).bind((limit-rows.len()) as i64).fetch_all(&mut *self.tx).await.map_err(sqlite_err)?;
+                rows.extend(batch);
+                if rows.len() == limit {
+                    break;
+                }
+            }
+            if rows.len() == limit || topics.len() < 128 {
+                break;
+            }
+            after = *topics.last().ok_or(StorageError::NotFound)?;
+        }
         Ok(rows
             .into_iter()
             .map(|(memory_id, source_event_id, quote)| FactSearchRow {
@@ -384,8 +397,15 @@ impl SqliteTx {
         .fetch_optional(&mut *self.tx)
         .await
         .map_err(sqlite_err)?;
-        row.map(|(id, current, stored)| self.decode_long_term_slot(key, id, current, &stored))
-            .transpose()
+        row.map(|(id, current, stored)| {
+            self.decode_long_term_slot(
+                key.strip_prefix("authored:").unwrap_or(key),
+                id,
+                current,
+                &stored,
+            )
+        })
+        .transpose()
     }
 
     fn decode_long_term_slot(

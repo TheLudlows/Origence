@@ -70,20 +70,32 @@ impl SqliteTx {
         &mut self,
         identity: &MemoryIdentity,
     ) -> StorageResult<Value> {
+        let owner = if super::deployment::is_admin_actor(self.principal_id) {
+            None
+        } else {
+            Some(self.private_key_id().await?)
+        };
         let key = identity
             .key(self.scope)
             .map_err(|_| StorageError::Conflict("invalid memory identity".into()))?;
         let row = sqlite_db::query(
             "SELECT id,kind,identity_key,identity_json FROM oc_assets \
-             WHERE tenant_id=? AND workspace_id=? AND identity_key=?",
+             WHERE tenant_id=? AND workspace_id=? AND identity_key=? AND (? IS NULL OR created_by=?) ORDER BY id LIMIT 2",
         )
         .bind(self.scope.tenant_id)
         .bind(self.scope.workspace_id)
         .bind(key)
-        .fetch_optional(&mut *self.tx)
+        .bind(owner)
+        .bind(owner)
+        .fetch_all(&mut *self.tx)
         .await
-        .map_err(sqlite_err)?
-        .ok_or(StorageError::NotFound)?;
+        .map_err(sqlite_err)?;
+        if row.len() > 1 {
+            return Err(StorageError::Conflict(
+                "select an exact memory ID for this identity".into(),
+            ));
+        }
+        let row = row.into_iter().next().ok_or(StorageError::NotFound)?;
         let asset = row.try_get("id").map_err(sqlite_err)?;
         if checked_identity(self.scope, &row)?.as_ref() != Some(identity) {
             return Err(StorageError::Unavailable(
@@ -97,6 +109,7 @@ impl SqliteTx {
         &mut self,
         identity: &MemoryIdentity,
     ) -> StorageResult<(Uuid, Option<i32>)> {
+        let owner = self.private_key_id().await?;
         let key = identity
             .key(self.scope)
             .map_err(|_| StorageError::Conflict("invalid memory identity".into()))?;
@@ -105,11 +118,12 @@ impl SqliteTx {
         let existing = sqlite_db::query(
             "SELECT id,current_version,deleted,kind,identity_key,identity_json FROM oc_assets \
              INDEXED BY oc_memory_identity_slot WHERE tenant_id=? AND workspace_id=? \
-             AND identity_key=? AND kind='memory' AND identity_key IS NOT NULL",
+             AND identity_key=? AND created_by=? AND kind='memory' AND identity_key IS NOT NULL",
         )
         .bind(self.scope.tenant_id)
         .bind(self.scope.workspace_id)
         .bind(&key)
+        .bind(owner)
         .fetch_optional(&mut *self.tx)
         .await
         .map_err(sqlite_err)?;
@@ -133,11 +147,12 @@ impl SqliteTx {
             return Ok((asset, version));
         }
         let collision: bool = sqlite_db::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM oc_assets WHERE tenant_id=? AND workspace_id=? AND kind='memory' AND fact_key=?)",
+            "SELECT EXISTS(SELECT 1 FROM oc_assets WHERE tenant_id=? AND workspace_id=? AND kind='memory' AND fact_key=? AND created_by=?)",
         )
         .bind(self.scope.tenant_id)
         .bind(self.scope.workspace_id)
         .bind(&key)
+        .bind(owner)
         .fetch_one(&mut *self.tx)
         .await
         .map_err(sqlite_err)?;
@@ -160,7 +175,7 @@ impl SqliteTx {
         .bind(now_ms())
         .bind(&key)
         .bind(encoded)
-        .bind(self.principal_id)
+        .bind(owner)
         .execute(&mut *self.tx)
         .await
         .map_err(sqlite_err)?;

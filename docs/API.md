@@ -109,7 +109,7 @@ chunk IDs 筛选，返回前再复核权威状态。向量候选核对额外包�
 
 ## 角色
 
-每个工作区可以签发多个成员 Key。每个逻辑成员仅有一把有效凭据。认证的 `role` 为 `workspace`。Key 可读本空间已发布内容，可创建内容及更正自己创建的知识和记忆。私有归档、反馈和未确认候选按逻辑成员隔离。唯一部署管理员可选择本部署的任一工作区查看全部内容。通过来源接口撤回原始会话仍会被拒绝。
+每个工作区可以签发多个成员 Key。每个逻辑成员仅有一把有效凭据。认证的 `role` 为 `workspace`。Key 可读自己的记忆与本空间已发布知识，可创建内容及更正自己创建的知识和记忆。归档、反馈、记忆与经验按逻辑成员隔离。唯一部署管理员可选择任一工作区检查和撤回内容，但没有无归属的新建记忆入口；同身份存在多个所有者时，应按精确记忆 ID 检查。通过来源接口撤回原始会话仍会被拒绝。
 
 ## 接口
 
@@ -145,7 +145,6 @@ chunk IDs 筛选，返回前再复核权威状态。向量候选核对额外包�
 
 | 方法与路径 | 操作 |
 | --- | --- |
-| `POST /memories/identified`、`POST /memories/semantic` | 创建或更新有明确身份的记忆 |
 | `POST /files`、`POST /knowledge` | 上传知识文件，创建知识或提交新版 |
 | `DELETE /assets/{asset}` | 删除本区的记忆或知识条目 |
 | `POST /assets/{asset}/restore` | 将来源仍有效的历史版本恢复为新版本，提交目标版本、预期当前版本和恢复原因 |
@@ -172,7 +171,7 @@ chunk IDs 筛选，返回前再复核权威状态。向量候选核对额外包�
 
 ### 记忆晋升
 
-成员可以明确选定自己有权披露的已发布记忆版本，生成私有知识草稿。目标必须是当前工作空间内已命名的知识库。服务器核对记忆版本、SHA-256 摘要、来源有效性和成员归属。配置的成文模型只接收选定的记忆正文。
+成员可以明确选定自己有权披露的已保存记忆版本，生成私有知识草稿。目标必须是当前工作空间内已命名的知识库。服务器核对记忆版本、SHA-256 摘要、来源有效性和成员归属。配置的成文模型只接收选定的记忆正文。
 
 成文模型已配置、且当前成员有权披露该精确版本时，记忆条目详情带有 `can_promote: true`。控制台从此版本发起，成员选择目标库并确认披露。成文后可在草稿页编辑、提交、刷新审阅状态并显式发布。部署管理员从当前工作空间的「晋升审核」按草稿 ID 审阅。
 
@@ -340,12 +339,12 @@ search/resolve 可选 `components:{summaries:true,graph:true}`，两个字段默
 | `DELETE /v1/memories/private/{id}` | 使用 `Idempotency-Key` 和 `{expected_version}` 撤回。结果返回新的版本号。该身份保留给原条目，撤回后当前及历史正文均不再通过此入口交付。 |
 | `GET /admin/deployment/workspaces/{id}/memories/private` | 部署管理员在选定空间分页读取当前活跃条目，支持 `after`、`limit`。追加 `/{memory_id}?version=N` 核对固定版本。 |
 
-Rust 入口见 `Service::{save_member_memory,recall_member_memories,member_memory,withdraw_member_memory}`。同空间其他成员无权读取或撤回，版本冲突返回 409。此入口交付成员明确保存的版本。公开 Retain、工作区 Identified 和普通 Search / Bundle 继续使用各自既有范围。私有记忆版本标识独立于发布来源事件。
+Rust 入口见 `Service::{save_member_memory,recall_member_memories,member_memory,withdraw_member_memory}`。同空间其他成员无权读取或撤回，版本冲突返回 409。此入口交付成员明确保存的版本，统一 `context_memory_recall` 也可按 `authored` 类型召回。Retain、Identified、Search 与 Bundle 中的记忆同样限定于所属 Key。明确保存的版本标识独立于索引来源事件。
 
 MCP 显式调用 `context_private_memory_save`，输入为 `{identity,content,expected_version,idempotency_key}`，返回 `{memory_id,version}`。
 版本 0 新建，使用当前版本号更正。完全相同的重试沿用原回执，过期版本或同键改内容返回 `VERSION_OR_IDEMPOTENCY_CONFLICT`。
 `context_private_memory_recall` 输入 `{query,limit?}`，返回该成员当前有效的 `{memories,scan_exhausted}`，使用上表的检索限额。
-身份和工作空间由认证决定。普通 Search、Resolve、Bundle 和 `context_memory_recall` 继续使用原有范围。
+身份和工作空间由认证决定。普通 Search、Resolve、Bundle 限定于该 Key 的记忆和工作区知识；`context_memory_recall` 还包括该 Key 明确保存的 `authored` 版本。
 
 召回的成员范围、有效状态、当前版本和正文在同一个 SQLite 授权读取快照中核对。Key 轮换或撤销后的新请求按当时的授权处理。
 
@@ -466,7 +465,7 @@ content 上限 64 KiB UTF-8，最多 20 个 targets；空 targets 合法，但�
 
 受理返回 `{state:"accepted",source_event_id,job_id}`。任务完成时 `result.memories` 按模型候选顺序返回 asset_id、version、target、requested_operation、state（published/duplicate）、semantic_status、identity 和 normalization_status。空候选返回空数组；全部重复也可 completed，不代表产生了新版本。lookup/get/search/resolve 继续使用既有接口，搜索身份过滤字段为 `memory_identity`。
 
-locator 沿用记忆语义原始来源与字节范围，自动提取的新成员附加 `extraction:{parser:"semantic-capture:v2",model:"配置的模型名称"}`；集合中的旧成员保留自己的来源版本及 extraction，不标成新模型/新输入。来源撤回沿用记忆语义整快照隐藏、无自动历史回退。检索跨调用方/跨会话可复用同 workspace 已发布记忆，但本接口不保存结构化 SessionTurn/Feedback，也不是 Improve/Learning 经验蒸馏接口。
+locator 沿用记忆语义原始来源与字节范围，自动提取的新成员附加 `extraction:{parser:"semantic-capture:v2",model:"配置的模型名称"}`；集合中的旧成员保留自己的来源版本及 extraction，不标成新模型/新输入。来源撤回沿用记忆语义整快照隐藏、无自动历史回退。检索可跨会话和客户端复用同一稳定逻辑 Key 的记忆，同 workspace 的其他 Key 不可读取，但本接口不保存结构化 SessionTurn/Feedback，也不是 Improve/Learning 经验蒸馏接口。
 
 ## 会话归档与幂等反馈
 
@@ -501,9 +500,9 @@ SessionTurn 由调用方显式提交。`state:"archived"` 和 `state:"recorded"`
 
 归档成功返回 HTTP 200 和 `{session_id,turn_id,source_event_id,state:"archived"}`。同一授权逻辑 key 下，重试相同轮次、正文及有序证据返回原标识，改变请求内容返回 409。AnySeek 原子提交正文和投影。回执丢失时，携原请求重试。
 
-归档回执包含 `memory_job_id`。持久 Worker 自动生成私有候选。原逻辑 Key 可用 `GET /v1/jobs/{job_id}` 查询结果，或用 MCP `context_turn_get` 的 `include_memory_candidates: true` 读取该轮的 `memory_extraction`。完成的作业返回 `outcome:"awaiting_retain"` 和 `result.candidates:[{candidate_id,content}]`，列表可以为空。提取失败时原始问答仍可读，按作业规则重试沿用原作业 ID。
+归档回执包含 `memory_job_id`。持久 Worker 自动提取并登记该稳定逻辑 Key 的记忆，无需逐条确认。原逻辑 Key 可用 `GET /v1/jobs/{job_id}` 查询结果，或用 MCP `context_turn_get` 的 `include_memory_status: true` 读取该轮的 `memory_extraction`；线程分页也返回提取状态。完成的提取作业返回 `outcome:"memories_queued"` 和 `result.memories:[{asset_id,source_event_id,job_id,content}]`，列表可以为空。每条的 `job_id` 可查询保存进度或按既有规则重试。提取失败时原始问答仍可读，重试沿用原提取作业 ID。
 
-确认某条候选可共享后，向 Retain 提交 `{"archive_candidate":{"job_id":"<提取作业 UUID>","candidate_id":"<选中候选 UUID>"}}`。服务检查当前逻辑 Key 和原始归档证明，受理后返回独立的 `source_event_id`、`asset_id` 与发布 `job_id`。发布完成后可从工作区 Search 或 Context Bundle 召回选中的正文。对同一候选换幂等键重试也复用原作业。撤回 Retain 的来源可以隐藏派生记忆，归档原文仍保留。
+记忆保存完成后，自动进入所属 Key 的目录、Search 与 Context Bundle，同 workspace 其他 Key 不可回读或检索。Retain 不再接受 `archive_candidate`，MCP 不再接受 `include_memory_candidates`。共享内容须通过记忆晋升为知识的披露、审核与发布流程。撤回独立记忆来源会隐藏派生记忆，归档原文仍保留。新结构只面向新库；不转换旧记忆或重放旧候选，旧结构在启动时拒绝。
 
 按稳定 ID 读取使用 `GET /v1/sessions/{session_id}/turns/{turn_id}`，按目录顺序分页使用
 `GET /v1/sessions/{session_id}/turns?after=0&limit=16`。以返回的 `next_after` 请求下一页。

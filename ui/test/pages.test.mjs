@@ -372,7 +372,7 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
   await t.test("memory filters are server predicates and preserve empty-page continuation", async () => {
     click("记忆管理");
     await wait(() => document.querySelector("h1")?.textContent === "记忆管理");
-    assert.ok(document.body.textContent.includes("已发布记忆"));
+    assert.ok(document.body.textContent.includes("记忆目录"));
     control("主体类型").value = "service";
     control("主体 ID").value = "Atlas";
     control("属性").value = "release.rule";

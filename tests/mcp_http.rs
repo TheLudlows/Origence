@@ -350,7 +350,6 @@ async fn private_memory_tools_use_only_the_authenticated_member_and_current_vers
         ("context_search", "hits"),
         ("context_resolve", "sources"),
         ("context_bundle", "items"),
-        ("context_memory_recall", "memories"),
     ] {
         let ordinary = peer
             .call(&owner.token, None, tool, json!({"query":"Atlas briefing"}))
@@ -358,6 +357,32 @@ async fn private_memory_tools_use_only_the_authenticated_member_and_current_vers
             .unwrap();
         assert_eq!(ordinary[field], json!([]), "{tool}");
     }
+    let unified = peer
+        .call(
+            &owner.token,
+            None,
+            "context_memory_recall",
+            json!({"query":"Atlas briefing"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        unified["memories"],
+        json!([{"kind":"authored","memory_id":receipt["memory_id"],"version":1,"identity":{"subject":{"kind":"service","stable_id":"atlas"},"predicate":"briefing.time","context":{}},"content":"Atlas briefing is in the morning."}])
+    );
+    let member_unified = peer
+        .call(
+            &member.token,
+            None,
+            "context_memory_recall",
+            json!({"query":"Atlas briefing"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        member_unified["memories"][0]["memory_id"],
+        other_receipt["memory_id"]
+    );
 
     let replacement = store
         .rotate_workspace_key(scope, owner.key_id)
@@ -413,6 +438,18 @@ async fn private_memory_tools_use_only_the_authenticated_member_and_current_vers
         recalled["memories"][0]["owner_logical_key_id"],
         json!(owner.key_id)
     );
+    peer.call(token, None, save, json!({
+        "idempotency_key":"atlas-distractor", "expected_version":0,
+        "identity":{"subject":{"kind":"service","stable_id":"atlas-distractor"},"predicate":"briefing.time"},
+        "content":"Atlas briefing extra"
+    })).await.unwrap();
+    let exact = peer.call(token, None, "context_memory_recall", json!({
+        "query":"Atlas briefing extra", "limit":1,
+        "identity":{"subject":{"kind":"service","stable_id":"atlas"},"predicate":"briefing.time"}
+    })).await.unwrap();
+    assert_eq!(exact["memories"].as_array().unwrap().len(), 1);
+    assert_eq!(exact["memories"][0]["memory_id"], receipt["memory_id"]);
+    assert_eq!(exact["memories"][0]["version"], 2);
 
     let administrator = store.rotate_deployment_admin().await.unwrap();
     service

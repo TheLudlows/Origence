@@ -2,7 +2,7 @@
 
 **English** · [简体中文](STATUS.md)
 
-Updated 2026-12-03. The local implementation is based on main `34beaf0`. Origence is the unified data foundation for AI agents, covering memory, knowledge, and Skills. See the [product roadmap](ROADMAP.en.md) and [architecture plan](design/agent-data-foundation.en.md) for first-release goals.
+Updated 2026-12-05. The local implementation is based on main `a20e58e` and the current changes. Origence is the unified data foundation for AI agents, covering memory, knowledge, and Skills. See the [product roadmap](ROADMAP.en.md) and [architecture plan](design/agent-data-foundation.en.md) for first-release goals.
 
 AML evaluation-protocol HTTP endpoints and startup switches have been removed. Message batches remain available via the [common Rust library APIs](API.en.md#message-batch-rust-library-apis).
 
@@ -20,8 +20,8 @@ Claude Code and Codex passed cross-client reads of session records under the sam
 | Node.js management UI | Workspace key sign-in, deployment administrator inspection across workspaces and global knowledge review, scoped catalogs, asynchronous ingestion, pinned versions and sources. Workspace overview shows the ID and service readiness. Administrator accounts use a separate deployment credential. [#76](https://github.com/TheLudlows/Origence/issues/76) is closed. | End-to-end traceability on frozen tasks is part of [#91](https://github.com/TheLudlows/Origence/issues/91). |
 
 The administrator sidebar switches workspaces and opens Sessions, Memory, Knowledge, Content Management, Promotion Review, Skill, and API Key. Content Management contains source records, uploaded files, and Skill drafts. The Skill page supports review and publication; a separate published Skill list is not yet available. When there is one workspace, sign-in opens its Sessions page.
-Sessions opens a list of archived client threads. Select one to read its questions, answers, and archive times. Refresh the memory catalog to see newly published memories.
-Administrators and workspace key users can filter loaded memories by text and type. Administrators can read the source question and answer from the details of an extracted memory.
+Sessions displays archived client threads as cards with turn counts and latest archive times, with distinct Q&A in light, dark, and narrow layouts. Archiving automatically extracts and registers the stable key's own memories. Save-job completion makes them available in that key's catalog and retrieval without individual confirmation. Other keys in the same workspace cannot read them, and rotation preserves ownership. Session details show extraction status and memory text; refresh the memory catalog to inspect saved results. Only knowledge promotion requires review and publication. The new storage layout targets fresh databases and does not convert existing databases.
+Administrators and workspace key users can filter readable memories by text and type. The administrator catalog identifies the owning Key and lets administrators inspect source Q&A and withdraw an independently saved memory source.
 
 See [VALIDATION](VALIDATION.md) for exact environments, commits, and results.
 

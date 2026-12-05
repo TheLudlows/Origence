@@ -114,7 +114,6 @@ Accepted jobs continue in their original workspace after administrator credentia
 
 | Method and path | Operation |
 | --- | --- |
-| `POST /memories/identified`, `POST /memories/semantic` | Create or update memories with explicit identities |
 | `POST /files`, `POST /knowledge` | Upload a knowledge file and create or revise knowledge |
 | `DELETE /assets/{asset}` | Delete a memory or knowledge item in the selected workspace |
 | `POST /assets/{asset}/restore` | Create a new version from an earlier version with a valid source. Supply the target version, expected current version, and reason. |
@@ -141,7 +140,7 @@ Search, Resolve, and their MCP tools accept an optional `knowledge_base_id` to r
 
 ### Memory promotion
 
-A member can explicitly select published versions of memory they own for a private knowledge draft. The target is a named knowledge base in the same workspace. The server verifies the version, SHA-256 digest, live source, and ownership of each selection. The configured drafting model receives only the selected memory text.
+A member can explicitly select saved versions of memory they own for a private knowledge draft. The target is a named knowledge base in the same workspace. The server verifies the version, SHA-256 digest, live source, and ownership of each selection. The configured drafting model receives only the selected memory text.
 
 The memory detail includes `can_promote: true` when a drafting model is configured and the current member can disclose that exact version. In the console, start from the version, select a target base, and confirm disclosure. The draft page supports editing, submitting, refreshing the review, and explicit publication. Deployment administrators open a draft by ID under promotion review in the selected workspace.
 
@@ -203,7 +202,7 @@ The Node.js UI uses these and the HTTP endpoints below. It never opens databases
 | `POST /v1/memories/identified` | `{identity:{subject:{kind,stable_id},predicate,context:{}},content}` → `asset_id` / `source_event_id` / `job_id`. The same scoped identity reuses the content item. `conflict` indicates an existing version. |
 | `POST /v1/memories/semantic` | Write a fact using a registered property, an explicit operation, and a source quote. Determinate facts check the expected version. |
 | `POST /v1/memories/lookup` | Complete `{subject,predicate,context:{}}`, readable with a Workspace Key. Returns the same current published view as `GET /v1/assets/{id}`. No Idempotency-Key or content item creation. |
-| `POST /v1/memories/retain` | Entry point for memory writes in new Agent integrations. Submit fact text, explicitly retain a selected private archive candidate, request verification of feedback from your private session, or submit an experience with human confirmation or a pinned document version. Returns a job receipt. [Long-term memory contract](contracts/memory-consolidation.md) |
+| `POST /v1/memories/retain` | Entry point for memory writes in new Agent integrations. Submit fact text, request verification of feedback from your private session, or submit an experience with human confirmation or a pinned document version. Returns a job receipt. [Long-term memory contract](contracts/memory-consolidation.md) |
 | `POST /v1/memories/long-term/recall` | Retrieve facts and experiences together by query. |
 | `POST /v1/memories/long-term/lookup` | Read fact details by exact identity. |
 | `GET /v1/memories/long-term/{id}` | Read fact details by ID. |
@@ -294,14 +293,13 @@ Members can save explicit facts through dedicated HTTP, Rust, and MCP interfaces
 | `DELETE /v1/memories/private/{id}` | Withdraw with an `Idempotency-Key` and `{expected_version}`. Returns the withdrawal version. The original identity remains reserved and all versions become unavailable through this read surface. |
 | `GET /admin/deployment/workspaces/{id}/memories/private` | The deployment administrator pages active memories in the selected workspace using `after` and `limit`. Append `/{memory_id}?version=N` to inspect an exact version. |
 
-Rust callers use `Service::{save_member_memory,recall_member_memories,member_memory,withdraw_member_memory}`. Other members are denied and version conflicts return 409. These interfaces return versions a member explicitly saved. Published Retain, workspace Identified, and the ordinary Search and Bundle keep their existing scope. A private revision uses its own identifier, separate from publication source events.
+Rust callers use `Service::{save_member_memory,recall_member_memories,member_memory,withdraw_member_memory}`. Other members are denied and version conflicts return 409. These interfaces return versions a member explicitly saved. Retain, Identified, Search, and Bundle enforce the same stable logical memory owner. A private authored revision uses its own identifier, separate from indexing source events.
 
 Call `context_private_memory_save` explicitly with `{identity,content,expected_version,idempotency_key}` to receive
 `{memory_id,version}`. Use 0 to create and the current version to correct. An identical retry returns the original receipt.
 A stale version or a changed request with the same key returns `VERSION_OR_IDEMPOTENCY_CONFLICT`.
 Call `context_private_memory_recall` with `{query,limit?}` to receive the member's current `{memories,scan_exhausted}` using
-the same bounds as HTTP. Authentication determines the workspace and member. Ordinary Search, Resolve, Bundle, and
-`context_memory_recall` retain their existing scope.
+the same bounds as HTTP. Authentication determines the workspace and member. Search, Resolve, and Bundle use the key's memories and shared workspace knowledge. Unified `context_memory_recall` also returns that key's authored private memories as `kind:authored` and reports `authored_scan_exhausted` separately.
 
 Recall checks member scope, active state, the current version, and content in one authorized SQLite read snapshot. New requests use the authorization in effect after Key rotation or revocation.
 
@@ -422,7 +420,7 @@ If the model classifies negation, proposal, ambiguity, or no target match, route
 
 Admission returns `{state:"accepted",source_event_id,job_id}`. On completion, `result.memories` lists asset_id, version, target, requested_operation, state (published/duplicate), semantic_status, identity, and normalization_status in model candidate order. An empty candidate list returns an empty array. All duplicates may complete without creating a version. lookup/get/search/resolve retain their endpoints, and `memory_identity` is the search filter.
 
-Locators use the original source and byte ranges from memory semantics. New extracted members add `extraction:{parser:"semantic-capture:v2",model:"配置的模型名称"}` with the configured model name. Old members preserve their source version and extraction metadata. They are not marked as new model or input. Source withdrawal hides the whole semantic snapshot with no automatic fallback. Published memory can be reused across callers and sessions in the same workspace. This endpoint stores neither structured SessionTurn/Feedback nor Improve/Learning distillation.
+Locators use the original source and byte ranges from memory semantics. New extracted members add `extraction:{parser:"semantic-capture:v2",model:"配置的模型名称"}` with the configured model name. Old members preserve their source version and extraction metadata. They are not marked as new model or input. Source withdrawal hides the whole semantic snapshot with no automatic fallback. Memories can be reused across sessions and clients using the same stable logical key; other keys in the workspace cannot read them. This endpoint stores neither structured SessionTurn/Feedback nor Improve/Learning distillation.
 
 ## Session archiving and idempotent feedback
 
@@ -457,9 +455,9 @@ Reading and writing archive turns and feedback require the Workspace Key. `sessi
 
 Successful archival returns HTTP 200 and `{session_id,turn_id,source_event_id,state:"archived"}`. Under the same authorized logical key, retrying the same turn, text, and ordered evidence returns the original IDs. Changed input returns 409. AnySeek commits the body and projection atomically. Retry with the original request after a lost receipt.
 
-Archive receipts include `memory_job_id`. The durable worker automatically produces private candidates. The owning logical key can read the result through `GET /v1/jobs/{job_id}` or `context_turn_get` with `include_memory_candidates: true`, which adds `memory_extraction`. Completed extraction returns `outcome:"awaiting_retain"` and `result.candidates:[{candidate_id,content}]`. The list can be empty. Extraction failure leaves the original question and answer readable, and retries use the same extraction job ID.
+Archive receipts include `memory_job_id`. The durable worker automatically extracts and registers memories for the stable logical key without individual confirmation. The owner can inspect `GET /v1/jobs/{job_id}` or use `context_turn_get` with `include_memory_status: true`; thread pages also return `memory_extraction`. Completed extraction returns `outcome:"memories_queued"` and `result.memories:[{asset_id,source_event_id,job_id,content}]`, which may be empty. Each item has a save job to inspect or retry. Extraction failures preserve the original turn and retries reuse the extraction job.
 
-To share a selected candidate, submit `{"archive_candidate":{"job_id":"<extraction job UUID>","candidate_id":"<selected candidate UUID>"}}` to Retain. Origence checks the current logical key and archive proof, then returns a separate `source_event_id`, `asset_id`, and publication `job_id`. After publication, workspace Search and Context Bundle can recall the selected content. Resubmitting the same candidate with another idempotency key returns the same publication. Withdrawing the retained source hides the derived memory and preserves the original archive.
+Saved memories enter the owner's catalog, Search, and Context Bundle automatically. Other keys in the same workspace cannot read or retrieve them. Retain no longer accepts `archive_candidate`, and MCP no longer accepts `include_memory_candidates`. Sharing requires promoting selected memories to knowledge with disclosure, review, and publication. Withdrawing a memory source hides its derived memory and preserves the original turn. This layout targets fresh databases; existing incompatible layouts are rejected without converting memories or replaying old candidates.
 
 Read one turn with `GET /v1/sessions/{session_id}/turns/{turn_id}` or page in registration order with `GET /v1/sessions/{session_id}/turns?after=0&limit=16`. Use `next_after` to continue. Write attempts and withdrawals can leave gaps. A missing established collection, incomplete known turn, or digest mismatch returns 503.
 
@@ -496,7 +494,7 @@ New databases only. Existing extraction configuration provides proposals and ind
 
 - Send `{"experience":{"session_id":"<private session UUID>","improve":{"improve_id":"<operation UUID>","conditions":["staging releases only"],"max_feedback":32}}}` to `POST /v1/memories/retain` with a Workspace Key and `Idempotency-Key`. MCP `context_memory_retain` takes the same `experience` and an `idempotency_key`. `improve_id` must be a non-nil UUID. Reuse the same payload on retry. `conditions` requires 1–8 distinct nonblank entries of up to 256 UTF-8 bytes each. `max_feedback` defaults to 32 and accepts 1–32.
 - `GET /v1/improvements/{improve_id}` (Workspace Key). Returns status, parent job, frozen watermark, counts, persisted proposal/verification state, Learning child jobs, and safe errors. Frozen Q&A and raw model responses are omitted. These administrative fields remain readable after dependency withdrawal.
-- `GET /v1/learnings/{learning_id}` (original logical key only). Returns still-valid published Learning with public statement, conditions, and private support pointers without original Q&A quotes. The owning workspace can reuse the public content and conditions through Search/Bundle.
+- `GET /v1/learnings/{learning_id}` (original logical key only). Returns still-valid published Learning with public statement, conditions, and private support pointers without original Q&A quotes. The owning logical key can reuse the content and conditions through Search/Bundle; workspace sharing requires knowledge promotion.
 
 Feedback uses a monotonic workspace-transaction feedback_sequence. Identity remains tenant/workspace/principal/feedback_id. Equal or backward timestamps do not affect batching. A freeze contains up to 32 feedback entries and 128 KiB JSON. An oversized first entry fails without consuming the watermark. Each fully serialized proposal or verification model request is also capped at 128 KiB. A verification request that exceeds it after adding candidates fails before sending and without consuming the watermark. Cancel and retry with a smaller batch. Turns invalid at freeze keep only skip IDs, without hidden text. At most one accepted/publishing run per session. Repeating a command or improve_id reuses its domain result and changed requests return 409.
 

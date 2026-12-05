@@ -3,6 +3,26 @@
 本页收录 2026-12-01 起的验证。各节所列提交为对应的验证基线。
 较早的结果见[历史验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md)。当前能力与后续工作见 [STATUS](STATUS.md)。
 
+## 2026-12-05 · 按 Key 独享记忆与自动保存
+
+基于 `a20e58e` 及本地修改，纠正此前 UI 说明所依据的共享记忆边界：记忆及经验归稳定逻辑 Key，知识库在工作区共享。会话提取自动登记独立来源、记忆与保存作业，不再等待候选确认；移除 Retain 的 `archive_candidate` 分支，MCP 使用 `include_memory_status`。目录、精确回读、搜索、上下文、作业及原始记忆来源检查归属；结构化身份槽按 Key 区分，经验去重也只比较同一 Key。统一召回补齐 `evidence` 与 `authored`，精确身份在候选上限前过滤，最终事务复核版本与权限。管理员保留检查及撤回，移除无归属的新建记忆入口。晋升后的知识仍可由工作区成员读取，原始私有记忆及来源引用不因此开放。
+
+Windows、Rust `1.98.0`、Visual Studio 2026 x64、Node.js `v24.15.0`。在开发环境中设置 `CARGO_HOME=D:\code\Origence\.local\issue-202-cargo`、`CARGO_TARGET_DIR=D:\code\Origence\.local\issue-218-target`，执行 `cargo +1.98.0 test --quiet --locked --offline --lib --test local --test memory-consolidation -j 2 -- --test-threads=2`，退出 0：211 项单元测试、202 项本地集成测试及 7 项记忆归纳测试全部通过。覆盖公开 Service 调用、HTTP、MCP、自动保存、重启及轮换、同 workspace 不同 Key 的读取/检索隔离、身份独立占位、撤回保留问答、知识晋升与共享后的来源隔离。沿用并更新现有回归，不保留旧的候选确认共享断言；补充旧共享索引拒绝和 authored 精确筛选的回归。
+
+`npm.cmd --prefix ui test` 退出 0，含 TypeScript 构建及 30 项 UI 测试；本地 Playwright/Chrome 夹具在 1440px 亮色和 375px 暗色检查卡片、自动保存说明、记忆正文、安全文本、长文本换行、无横向溢出、返回焦点和无未处理浏览器错误，均通过。`cargo +1.98.0 fmt --all -- --check`、`git diff --check` 通过。严格检查 `cargo +1.98.0 clippy --quiet --locked --offline --all-targets -j 2 -- -D warnings` 及追加 `--no-default-features --features host` 的同一检查均退出 0；最后的工具描述及无用参数清理再次执行相同检查。未新增依赖、独立 Worker 或模型重试循环，取消与关闭保证未改动。
+
+已人工展开检查新增及修改的 SQL、include 的 schema 与批量读取列片段：查询逐个读取 `oc_assets`、`oc_api_keys`、`oc_long_term_memories`、`oc_long_term_memory_facts`、`oc_versions` 或 `oc_jobs`，在同一适配器事务中关联，没有 JOIN、跨表相关子查询或中间提交。新库 schema 使用所有者身份索引；旧结构被严格拒绝，不自动改表、转换数据或重放旧候选。现有 `.data`、`.data2`、运行实例和凭据未切换。
+
+限制：行为测试使用 Windows 和嵌入式真实 AnySeek；独立宿主模式完成全目标静态检查，未在本轮运行独立 AnySeek 行为测试。WSL 仅有 `docker-desktop` 发行版，实查无 `cargo`、`rustc` 或 `cc`；Docker daemon 未提供 Windows 管道，因此本轮没有 Linux 行为测试。没有对现有数据库执行迁移或自动发布其历史候选。
+
+## 2026-12-05 · 会话阅读与记忆候选说明
+
+基于 `a20e58e` 的本地 UI 变更。会话列表改为客户端卡片，详情区分轮次、提问、回答与归档时间；管理员的记忆提取回执改为状态摘要、可展开候选正文与保留的原始回执。已发布记忆的空状态解释候选确认与发布步骤。同步中英文 UI README 和 STATUS。不新增依赖、SQL、API 或发布权限，不自动确认私有候选。
+
+Windows、Node.js `v24.15.0`、Rust `1.98.0`：`npm.cmd --prefix ui test` 退出 0，TypeScript 构建及 30 项测试全部通过。扩展现有会话测试验证候选正文、未发布说明、提取失败与不可信文本的安全展示，保留分页失败重试和返回焦点断言，未新增重复测试。`cargo +1.98.0 fmt --all -- --check` 和 `git diff --check` 退出 0。在 Visual Studio 2026 x64 开发环境中，设置 `CARGO_HOME=D:\code\Origence\.local\issue-202-cargo`、`CARGO_TARGET_DIR=D:\code\Origence\.local\issue-218-target` 后，`cargo +1.98.0 clippy --locked --offline --lib --bins -j 2 -- -D warnings` 退出 0。
+
+使用现有本地 Playwright 与 Chrome，通过真实 UI 代理和回环合成 HTTP 夹具检查 1440px 亮色、375px 暗色布局：卡片打开、候选展开、长标识及多语言文本换行、无横向溢出、返回焦点和浏览器无未处理错误均通过，并检查页面截图。候选载荷使用合成夹具；未进行真实候选确认发布，也未运行 Linux 浏览器检查或新增 Rust 行为测试（本次仅修改前端展示）。本机当前工作区只读排查确认：两轮归档均有已完成、`outcome=awaiting_retain` 的提取作业，已发布记忆目录为空。此次检查未修改这些归档、候选或记忆。
+
 ## 2026-12-05 · 控制台入口名称
 
 基于 `47da003241e6e79ac02468aa94da21c46e701c3c` 的本地 UI 文案变更：管理员入口改为「内容管理」和「Skill」，内容标签为「来源记录」「上传文件」「Skill 草稿」，Skill 页面标题明确为「Skill 审核与发布」。同步草稿提示及中英文 STATUS；不新增已发布 Skill 列表或更改 API、权限、发布行为。

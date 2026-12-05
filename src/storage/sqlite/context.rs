@@ -60,6 +60,9 @@ impl SqliteTx {
             }
         }
         let ids: Vec<_> = selected.iter().map(|(asset, _)| *asset).collect();
+        let readable = self.readable_assets(&ids).await?;
+        selected.retain(|(asset, _)| readable.contains(asset));
+        let ids: Vec<_> = ids.into_iter().filter(|id| readable.contains(id)).collect();
         let learning = self.learning_route_membership(&ids).await?;
         if route != ContextRoute::Learning {
             for asset in ids {

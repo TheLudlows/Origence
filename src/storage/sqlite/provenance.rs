@@ -4,15 +4,31 @@ use super::*;
 impl SqliteTx {
     #[cfg(feature = "host")]
     async fn published_source(&mut self, source: Uuid) -> StorageResult<bool> {
-        sqlite_db::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM oc_versions WHERE tenant_id=? AND workspace_id=? AND source_event_id=?)",
+        let assets: Vec<Uuid> = sqlite_db::query_scalar(
+            "SELECT asset_id FROM oc_versions WHERE tenant_id=? AND workspace_id=? AND source_event_id=?",
         )
         .bind(self.scope.tenant_id)
         .bind(self.scope.workspace_id)
         .bind(source)
-        .fetch_one(&mut *self.tx)
+        .fetch_all(&mut *self.tx)
         .await
-        .map_err(sqlite_err)
+        .map_err(sqlite_err)?;
+        for asset in assets {
+            if self
+                .learning_route_membership(&[asset])
+                .await?
+                .is_learning
+                .contains(&asset)
+            {
+                continue;
+            }
+            let shared: bool = sqlite_db::query_scalar("SELECT EXISTS(SELECT 1 FROM oc_assets WHERE tenant_id=? AND workspace_id=? AND id=? AND kind='knowledge' AND NOT deleted)")
+                .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(asset).fetch_one(&mut *self.tx).await.map_err(sqlite_err)?;
+            if shared {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     #[cfg(feature = "host")]

@@ -283,15 +283,6 @@ async fn deployment_admin_content_writes_use_workspace_scope_and_audit_actor() {
         .await
         .unwrap();
 
-    let written_memory = operator.call(Method::POST, &format!("{a}/memories/identified"), Some(&json!({
-        "identity":{"subject":{"kind":"service","stable_id":"atlas"},"predicate":"db.engine","context":{}},
-        "content":"Atlas uses SQLite"
-    })), Some("fact")).await.unwrap();
-    let semantic_memory = operator.call(Method::POST, &format!("{a}/memories/semantic"), Some(&json!({
-        "identity":{"subject":{"kind":"team","stable_id":"operations"},"predicate":"hotel.limit","context":{}},
-        "content":"80", "operation":"assert", "expected_version":0,
-        "statements":[{"value":"80","quote":"80","byte_start":0,"byte_end":2}]
-    })), Some("semantic")).await.unwrap();
     let uploaded: serde_json::Value = reqwest::Client::new()
         .post(format!("{base}{a}/files?name=note.txt&format=text"))
         .bearer_auth(&admin)
@@ -322,20 +313,29 @@ async fn deployment_admin_content_writes_use_workspace_scope_and_audit_actor() {
         .await
         .unwrap();
     while origence::worker::process_next(&service).await.unwrap() {}
-    for (receipt, content) in [
-        (&written_memory, "Atlas uses SQLite"),
-        (&semantic_memory, "80"),
-        (&attached, "Separate attached text"),
-    ] {
-        let path = format!("/v1/assets/{}", receipt["asset_id"].as_str().unwrap());
-        assert_eq!(
-            agent.call(Method::GET, &path, None, None).await.unwrap()["content"],
-            content
-        );
-        assert!(matches!(
-            other_agent.call(Method::GET, &path, None, None).await,
-            Err(AppError::NotFound)
-        ));
+    let attached_path = format!("/v1/assets/{}", attached["asset_id"].as_str().unwrap());
+    assert_eq!(
+        agent
+            .call(Method::GET, &attached_path, None, None)
+            .await
+            .unwrap()["content"],
+        "Separate attached text"
+    );
+    assert!(matches!(
+        other_agent
+            .call(Method::GET, &attached_path, None, None)
+            .await,
+        Err(AppError::NotFound)
+    ));
+    for suffix in ["memories/identified", "memories/semantic"] {
+        let response = reqwest::Client::new()
+            .post(format!("{base}{a}/{suffix}"))
+            .bearer_auth(&admin)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::NOT_FOUND);
     }
     let normal_path = format!("/v1/assets/{asset}");
     assert_eq!(
@@ -825,7 +825,9 @@ async fn member_long_term_memory_is_versioned_and_scoped_through_http() {
         )
         .await
         .unwrap();
-    assert_eq!(shared["memories"], json!([]));
+    assert_eq!(shared["memories"][0]["kind"], "authored");
+    assert_eq!(shared["memories"][0]["memory_id"], json!(id));
+    assert_eq!(shared["memories"][0]["content"], "Atlas window is morning.");
     let shared_id = format!("/v1/memories/long-term/{id}");
     assert!(matches!(
         alice.call(Method::GET, &shared_id, None, None).await,
@@ -1129,26 +1131,59 @@ async fn workspace_archive_extracts_once_across_restart_and_rotation() {
     assert!(origence::worker::process_next(&service).await.unwrap());
     let result = service.job(&auth, job).await.unwrap();
     assert_eq!(result["state"], "completed");
-    assert_eq!(result["outcome"], "awaiting_retain");
-    let candidates = result["result"]["candidates"].as_array().unwrap();
-    assert_eq!(candidates.len(), 2);
-    assert_eq!(candidates[0]["content"], "Atlas is deployed in Zürich.");
-    let query: origence::types::SearchInput =
-        serde_json::from_value(json!({"query":"Zürich"})).unwrap();
+    assert_eq!(result["outcome"], "memories_queued");
+    let memories = result["result"]["memories"].as_array().unwrap();
+    assert_eq!(memories.len(), 2);
+    let asset: Uuid = serde_json::from_value(memories[0]["asset_id"].clone()).unwrap();
+    let save_job: Uuid = serde_json::from_value(memories[0]["job_id"].clone()).unwrap();
+    let source: Uuid = serde_json::from_value(memories[0]["source_event_id"].clone()).unwrap();
+    service.engine.shutdown().await.unwrap();
+    drop(service);
+    let service = open_service(dir.path(), Models::disabled()).await.unwrap();
+    let store = service.engine.relational();
+    let auth = service.auth(&rotated.token).await.unwrap();
+    while origence::worker::process_next(&service).await.unwrap() {}
+    let saved = service.get(&auth, asset, Some(1)).await.unwrap();
+    assert_eq!(saved["content"], "Atlas is deployed in Zürich.");
     assert_eq!(
-        service.search(&auth, query.clone()).await.unwrap()["hits"],
-        json!([])
+        service.job(&auth, save_job).await.unwrap()["state"],
+        "completed"
     );
-    let selection =
-        json!({"archive_candidate":{"job_id":job,"candidate_id":candidates[0]["candidate_id"]}});
     let admin = store.rotate_deployment_admin().await.unwrap();
-    let peer = service
+    let peer_key = service
         .issue_deployment_workspace_key(&admin, scope.workspace_id)
         .await
         .unwrap();
-    let peer = service.auth(peer["token"].as_str().unwrap()).await.unwrap();
+    let peer = service
+        .auth(peer_key["token"].as_str().unwrap())
+        .await
+        .unwrap();
+    for reader in [&auth, &peer] {
+        let query = serde_json::from_value(json!({"query":"Zürich"})).unwrap();
+        let hits = service.search(reader, query).await.unwrap();
+        assert_eq!(
+            !hits["hits"].as_array().unwrap().is_empty(),
+            reader.id == auth.id
+        );
+        let recall = service
+            .recall_long_term_memories(
+                reader,
+                serde_json::from_value(json!({"query":"Zürich"})).unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(!recall.memories.is_empty(), reader.id == auth.id);
+        let catalog = service
+            .list_assets(reader, "memory", Uuid::nil(), 100, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            !catalog["items"].as_array().unwrap().is_empty(),
+            reader.id == auth.id
+        );
+    }
     assert!(matches!(
-        service.session_turn(&peer, session, turn).await,
+        service.get(&peer, asset, None).await,
         Err(AppError::NotFound)
     ));
     assert!(matches!(
@@ -1156,73 +1191,20 @@ async fn workspace_archive_extracts_once_across_restart_and_rotation() {
         Err(AppError::NotFound)
     ));
     assert!(matches!(
-        service
-            .retain_long_term_memory(
-                &peer,
-                "same-workspace-private",
-                serde_json::from_value(selection.clone()).unwrap()
-            )
-            .await,
+        service.job(&peer, save_job).await,
+        Err(AppError::NotFound)
+    ));
+    assert!(matches!(
+        service.session_turn(&peer, session, turn).await,
         Err(AppError::NotFound)
     ));
     let admin_turns = service
         .inspect_turns(&admin, scope.workspace_id, session, 0, 1)
         .await
         .unwrap();
-    assert_eq!(admin_turns["turns"][0]["answer"], "Deployment completed.");
     assert_eq!(
-        admin_turns["turns"][0]["memory_extraction"]["result"]["candidates"],
-        json!(candidates)
-    );
-    let admin_auth = service
-        .authorize_deployment_workspace(&admin, scope.workspace_id)
-        .await
-        .unwrap();
-    assert!(matches!(
-        service.job(&admin_auth, job).await,
-        Err(AppError::Forbidden)
-    ));
-    assert!(matches!(
-        service
-            .retain_long_term_memory(
-                &admin_auth,
-                "admin-private",
-                serde_json::from_value(selection.clone()).unwrap()
-            )
-            .await,
-        Err(AppError::Forbidden)
-    ));
-    let published = service
-        .retain_long_term_memory(
-            &auth,
-            "retain-confirmed",
-            serde_json::from_value(selection.clone()).unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        service
-            .retain_long_term_memory(
-                &auth,
-                "retain-independent-retry",
-                serde_json::from_value(selection.clone()).unwrap()
-            )
-            .await
-            .unwrap(),
-        published
-    );
-    assert!(origence::worker::process_next(&service).await.unwrap());
-    // Confirmed archive content only schedules its publication.
-    assert!(!origence::worker::process_next(&service).await.unwrap());
-    let asset = serde_json::from_value(published["asset_id"].clone()).unwrap();
-    let memory = service.get(&auth, asset, None).await.unwrap();
-    assert_eq!(memory["content"], "Atlas is deployed in Zürich.");
-    assert_eq!(memory["source_event_id"], published["source_event_id"]);
-    assert_ne!(memory["source_event_id"], receipt["source_event_id"]);
-    let private_query = serde_json::from_value(json!({"query":"Sentinel"})).unwrap();
-    assert_eq!(
-        service.search(&auth, private_query).await.unwrap()["hits"],
-        json!([])
+        admin_turns["turns"][0]["memory_extraction"]["outcome"],
+        "memories_queued"
     );
     let inspected = service
         .inspect_asset(&admin, scope.workspace_id, asset, Some(1))
@@ -1230,71 +1212,22 @@ async fn workspace_archive_extracts_once_across_restart_and_rotation() {
         .unwrap();
     assert_eq!(
         inspected["source_turn"],
-        json!({"session_id":session, "turn_id":turn, "sequence":1,"source_event_id":receipt["source_event_id"]})
-    );
-    assert!(
-        service.search(&auth, query.clone()).await.unwrap()["hits"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|hit| hit["asset_id"] == json!(asset))
-    );
-    let other = store
-        .create_key_workspace(
-            Scope {
-                workspace_id: Uuid::new_v4(),
-                ..scope
-            },
-            "Other",
-        )
-        .await
-        .unwrap();
-    let other_auth = service.auth(&other.token).await.unwrap();
-    assert!(matches!(
-        service.job(&other_auth, job).await,
-        Err(AppError::NotFound)
-    ));
-    assert!(matches!(
-        service
-            .retain_long_term_memory(
-                &other_auth,
-                "other-private",
-                serde_json::from_value(selection.clone()).unwrap()
-            )
-            .await,
-        Err(AppError::NotFound)
-    ));
-    assert!(matches!(
-        service.get(&other_auth, asset, None).await,
-        Err(AppError::NotFound)
-    ));
-    let retained_source = serde_json::from_value(published["source_event_id"].clone()).unwrap();
-    assert_eq!(
-        service.get(&peer, asset, None).await.unwrap()["content"],
-        memory["content"]
+        json!({"session_id":session,"turn_id":turn,"sequence":1,"source_event_id":receipt["source_event_id"]})
     );
     assert!(matches!(
         service
-            .delete(&peer, "cross-member-withdraw", retained_source, "event")
+            .delete(&peer, "foreign-memory-delete", source, "event")
             .await,
         Err(AppError::Forbidden)
     ));
     service
-        .delete(&auth, "withdraw-retained-source", retained_source, "event")
+        .delete(&auth, "withdraw-memory", source, "event")
         .await
         .unwrap();
-    for key in ["retain-confirmed", "retain-after-withdrawal"] {
-        assert!(matches!(
-            service
-                .retain_long_term_memory(
-                    &auth,
-                    key,
-                    serde_json::from_value(selection.clone()).unwrap()
-                )
-                .await,
-            Err(AppError::Conflict(_))
-        ));
-    }
+    assert!(matches!(
+        service.get(&auth, asset, Some(1)).await,
+        Err(AppError::NotFound)
+    ));
     assert_eq!(
         service
             .archive_turn(&auth, "after-delete", session, input)
@@ -1308,17 +1241,6 @@ async fn workspace_archive_extracts_once_across_restart_and_rotation() {
             .await,
         Err(AppError::Conflict(_))
     ));
-    while origence::worker::process_next(&service).await.unwrap() {}
-    assert!(matches!(
-        service.get(&auth, asset, Some(1)).await,
-        Err(AppError::NotFound)
-    ));
-    assert!(
-        service.search(&peer, query).await.unwrap()["hits"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
     assert_eq!(
         service.session_turn(&auth, session, turn).await.unwrap()["answer"],
         "Deployment completed."

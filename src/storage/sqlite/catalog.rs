@@ -30,16 +30,23 @@ impl SqliteTx {
             ));
         }
         self.require_knowledge_base(knowledge_base_id).await?;
+        let owner = if kind == "memory" && !super::deployment::is_admin_actor(self.principal_id) {
+            Some(self.private_key_id().await?)
+        } else {
+            None
+        };
         let ids: Vec<Uuid> = sqlite_db::query_scalar(
             "SELECT id FROM oc_assets WHERE tenant_id=? AND workspace_id=? AND kind=? \
              AND (? IS NULL OR knowledge_base_id=?) \
-             AND NOT deleted AND current_version IS NOT NULL AND id>? ORDER BY id LIMIT ?",
+             AND (? IS NULL OR created_by=?) AND NOT deleted AND current_version IS NOT NULL AND id>? ORDER BY id LIMIT ?",
         )
         .bind(self.scope.tenant_id)
         .bind(self.scope.workspace_id)
         .bind(kind)
         .bind(knowledge_base_id)
         .bind(knowledge_base_id)
+        .bind(owner)
+        .bind(owner)
         .bind(after)
         .bind((limit + 1) as i64)
         .fetch_all(&mut *self.tx)
@@ -73,6 +80,11 @@ impl SqliteTx {
         limit: usize,
     ) -> StorageResult<Value> {
         self.check_permission(Permission::Read).await?;
+        let owner = if super::deployment::is_admin_actor(self.principal_id) {
+            None
+        } else {
+            Some(self.private_key_id().await?)
+        };
         filter
             .validate()
             .map_err(|_| StorageError::InvalidArgument("invalid memory filter"))?;
@@ -83,10 +95,12 @@ impl SqliteTx {
         // at most 100 candidates plus one lookahead, including hidden/non-memory rows.
         let rows: Vec<(Uuid, String, bool, Option<i32>, Option<String>)> = sqlite_db::query_as(
             "SELECT id,kind,deleted,current_version,identity_json FROM oc_assets \
-             WHERE tenant_id=? AND workspace_id=? AND id>? ORDER BY id LIMIT 101",
+             WHERE tenant_id=? AND workspace_id=? AND (? IS NULL OR created_by=?) AND id>? ORDER BY id LIMIT 101",
         )
         .bind(self.scope.tenant_id)
         .bind(self.scope.workspace_id)
+        .bind(owner)
+        .bind(owner)
         .bind(after)
         .fetch_all(&mut *self.tx)
         .await

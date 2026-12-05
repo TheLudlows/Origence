@@ -28,9 +28,13 @@ test("session list opens one thread and keeps read-only paging and return naviga
     if (pages.length === 2) return Response.json({ error: { message: "Unavailable" } }, { status: 503 });
     if (pages.length === 1) return Response.json({
       next_after: 16,
-      turns: [{ sequence: 1, created_at: 1796135561551, question: "第一轮", answer: "第一条答复" }],
+      turns: [{ sequence: 1, created_at: 1796135561551, question: "第一轮\n保留换行", answer: "第一条答复",
+        memory_extraction: { state: "completed", outcome: "memories_queued", result: {
+          memories: [{ asset_id: "memory-one", job_id: "save-one", content: "用户叫李青 <script>alert(1)</script>" }],
+        } } }],
     });
-    return Response.json({ next_after: null, turns: [{ sequence: 17, created_at: 1796136561551, question: "第二轮", answer: "第二条答复" }] });
+    return Response.json({ next_after: null, turns: [{ sequence: 17, created_at: 1796136561551, question: "第二轮", answer: "第二条答复",
+      memory_extraction: { state: "failed", error_code: "model_unavailable" } }] });
   };
   const root = document.body;
   sessionsPage(root, "/v1", new AbortController().signal);
@@ -52,12 +56,18 @@ test("session list opens one thread and keeps read-only paging and return naviga
   assert.equal(pages.length, 0);
   row.click();
   await waitFor("第一条答复");
+  assert.match(root.querySelector(".turn-extraction > summary").textContent, /1 条私有记忆/);
+  assert.match(root.querySelector(".extracted-memories").textContent, /用户叫李青 <script>/);
+  assert.equal(root.querySelector("script"), null);
+  assert.equal(root.querySelector(".turn-question p").textContent, "第一轮\n保留换行");
+  assert.match(root.querySelector(".turn-extraction").textContent, /记忆已进入自动保存队列/);
   click("加载更多");
   await waitFor("重试读取");
   click("重试读取");
   await waitFor("第二条答复");
   assert.deepEqual(pages, [endpoint + "0", endpoint + "16", endpoint + "16"]);
   assert.match(root.textContent, /第一条答复/);
+  assert.match(root.textContent, /记忆提取失败/);
   assert.doesNotMatch(root.textContent, /清空会话记录|删除这一轮/);
   assert.deepEqual([...root.querySelectorAll("article h2")].map((h) => h.textContent), ["第 1 轮", "第 17 轮"]);
   click("返回会话列表");

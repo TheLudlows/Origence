@@ -194,6 +194,15 @@ impl Service {
         auth: &AuthContext,
         input: MemberMemoryQuery,
     ) -> Result<MemberMemoryRecall> {
+        self.recall_authored_memories(auth, input, None).await
+    }
+
+    pub(crate) async fn recall_authored_memories(
+        &self,
+        auth: &AuthContext,
+        input: MemberMemoryQuery,
+        identity: Option<&MemoryIdentity>,
+    ) -> Result<MemberMemoryRecall> {
         let limit = input.limit.unwrap_or(10);
         if input.query.trim().is_empty()
             || input.query.len() > MAX_CONTENT_BYTES
@@ -205,7 +214,9 @@ impl Service {
         }
         let mut tx = self.read(auth, Permission::Read).await?;
         let owner = tx.private_key_id().await?;
-        let mut candidates = tx.member_memory_terms(owner, FACT_SCAN_LIMIT + 1).await?;
+        let mut candidates = tx
+            .member_memory_terms(owner, FACT_SCAN_LIMIT + 1, identity)
+            .await?;
         let scan_exhausted = candidates.len() > FACT_SCAN_LIMIT;
         candidates.truncate(FACT_SCAN_LIMIT);
         let lexical = parsing::lexical(&input.query);

@@ -1,5 +1,5 @@
 import { api, ApiError } from "./api.js";
-import { button, cursor, el, empty, field, input, message, select } from "./components.js";
+import { button, cursor, el, empty, field, input, message, select, short } from "./components.js";
 import type { Asset, Page } from "./types.js";
 
 export function memoryTitle(asset: Asset) {
@@ -35,6 +35,7 @@ export function memoryCatalog(base: string, lifetime: AbortSignal, open: (asset:
       const excerpt = asset.content?.trim() || "";
       const context = Object.entries(asset.identity?.context ?? {}).map(([key, value]) => `${key}=${value}`);
       const meta = [asset.normalization_status === "unnormalized" ? "独立证据" : `版本 v${asset.version}`,
+        base.startsWith("/admin/") && asset.owner_logical_key_id ? `所属 Key ${short(asset.owner_logical_key_id)}` : null,
         asset.semantic_status === "conflict" ? "冲突证据" : asset.semantic_status,
         asset.identity?.subject.stable_id, asset.identity?.predicate, ...context].filter(Boolean).join(" · ");
       return el("article", "memory-entry",
@@ -43,7 +44,8 @@ export function memoryCatalog(base: string, lifetime: AbortSignal, open: (asset:
         el("small", "muted", meta));
     }));
     if (!matches.length) list.append(empty(after ? "本批暂无匹配的记忆" : "没有匹配的记忆",
-      after ? "加载下一页可继续查找。" : items.length ? "试试其他关键词或清除筛选。" : "当前范围内暂无可读取的记忆。"));
+      after ? "加载下一页可继续查找。" : items.length ? "试试其他关键词或清除筛选。"
+        : "当前范围内暂无记忆。会话归档后会自动提取并保存到所属 Key，可稍后刷新。只有晋升为知识才需要审核发布。"));
   }
 
   const more = button("加载下一页", () => load(false));
@@ -90,7 +92,7 @@ export function memoryCatalog(base: string, lifetime: AbortSignal, open: (asset:
   }
   query.addEventListener("input", render);
   type.addEventListener("change", render);
-  const root = el("section", "panel", el("h2", "", "已发布记忆"),
+  const root = el("section", "panel", el("h2", "", "记忆目录"),
     el("div", "memory-filters", field("查找已加载记忆", query), field("记忆类型", type),
       button("刷新记忆", () => load(true))),
     filter ? el("details", "memory-advanced", el("summary", "", "高级筛选"), filter.form) : null,
