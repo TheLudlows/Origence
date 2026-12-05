@@ -130,6 +130,8 @@ filename, bytes, destination, and logical key. For a failed job, use the existin
 `/retry` endpoint under `job_path` and check the original job. See the
 [job API and read visibility](API.en.md#jobs-and-read-visibility).
 
+Use `--review` to submit a file explicitly for review. Required-review bases require this flag. The command returns the draft ID and preparation job. Add `--asset <asset UUID> --expected-version <current version>` to review an update. Open the draft in the console, where the deployment administrator approves its exact revision and the author explicitly publishes it. See the [knowledge review API](API.en.md#knowledge-review).
+
 ### Automatic session archiving
 
 The plugin submits paired questions and answers only. It does not create Runs or report tool and subagent events.

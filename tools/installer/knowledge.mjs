@@ -10,7 +10,7 @@ import { endpointUrl, requestJson, uuid } from "./protocol.mjs";
 
 const maxFileBytes = 10 * 1024 * 1024; // Origence's HTTP upload limit.
 const formats = new Map([[".txt", "text"], [".md", "markdown"], [".markdown", "markdown"], [".pdf", "pdf"]]);
-const usage = "Usage: origence-setup upload --file PATH --knowledge-base UUID";
+const usage = "Usage: origence-setup upload --file PATH --knowledge-base UUID [--review [--asset UUID --expected-version N]]";
 const isId = value => typeof value === "string" && uuid.test(value) && value !== "00000000-0000-0000-0000-000000000000";
 
 async function readDocument(path) {
@@ -48,6 +48,9 @@ function uploadOptions(args) {
     return parseArgs({ args, options: {
       file: { type: "string" },
       "knowledge-base": { type: "string" },
+      review: { type: "boolean" },
+      asset: { type: "string" },
+      "expected-version": { type: "string" },
       help: { type: "boolean" },
     } }).values;
   } catch {
@@ -89,6 +92,11 @@ export async function uploadKnowledge(args) {
     }
     const book = options["knowledge-base"]?.toLowerCase();
     check(options.file && isId(book), usage);
+    const asset = options.asset?.toLowerCase();
+    const version = options["expected-version"];
+    const expected = version === undefined ? null : Number(version);
+    check(asset === undefined && expected === null || options.review && isId(asset)
+      && /^[1-9][0-9]*$/.test(version) && expected < 2147483647, usage);
     check(Number(process.versions.node.split(".")[0]) >= 24, "Use Node.js 24 or later.");
     const token = process.env.OC_API_KEY;
     check(token && tokenPattern.test(token), "Set OC_API_KEY to a valid workspace Key.");
@@ -107,7 +115,33 @@ export async function uploadKnowledge(args) {
 
     // The scoped catalog checks membership even when the target book is empty.
     await request(`/v1/assets?kind=knowledge&limit=1&knowledge_base_id=${book}`, "Target knowledge base");
+    if (!options.review) {
+      const policy = await request(`/v1/knowledge-bases/${book}/review-policy`, "Knowledge review policy");
+      check(policy?.required === false, "This knowledge base requires review. Run upload with --review.");
+    }
     const { name, format, bytes } = await readDocument(options.file);
+    if (options.review) {
+      const digest = createHash("sha256").update(JSON.stringify([book, asset, expected, name, format]))
+        .update(bytes).digest("hex");
+      const upload = await post("/v1/knowledge-review-files?" + new URLSearchParams({ name, format }), "Review attachment upload",
+        "application/octet-stream", bytes, "review-file-v1-" + digest);
+      check(isId(upload?.attachment_id), "The service returned an invalid review attachment receipt.");
+      const draft = await post("/v1/knowledge-reviews", "Review draft", "application/json", JSON.stringify({
+        knowledge_base_id: book, asset_id: asset ?? null, expected_version: expected,
+        document: { title: name, format, attachment_id: upload.attachment_id },
+      }), "review-draft-v1-" + digest);
+      check(isId(draft?.draft_id) && draft.revision === 1, "The service returned an invalid review draft receipt.");
+      const draftPath = `/v1/knowledge-reviews/${draft.draft_id}`;
+      receipt = { state: "draft", draft_id: draft.draft_id, revision: draft.revision,
+        knowledge_base_id: book, draft_path: draftPath };
+      const accepted = await post(draftPath + "/action", "Review submission", "application/json",
+        JSON.stringify({ expected_revision: draft.revision, action: "submit" }), "review-submit-v1-" + digest);
+      check(accepted?.draft_id === draft.draft_id && accepted.revision === draft.revision && isId(accepted.job_id)
+        && accepted.state === "preparing", "The service returned an invalid review submission receipt.");
+      console.log(JSON.stringify({ ...receipt, state: "preparing", job_id: accepted.job_id,
+        job_path: `/v1/jobs/${accepted.job_id}` }));
+      return;
+    }
     const digest = createHash("sha256").update(JSON.stringify([book, name, format])).update(bytes).digest("hex");
     const upload = await post("/v1/files?" + new URLSearchParams({ name, format }), "File upload",
       "application/octet-stream", bytes, "client-file-v1-" + digest);

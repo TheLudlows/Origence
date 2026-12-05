@@ -50,6 +50,8 @@ mod improve;
 mod job_improve_tests;
 mod job_queue;
 mod knowledge_bases;
+#[cfg(feature = "host")]
+mod knowledge_review;
 mod learning_visibility;
 mod ledger;
 mod lifecycle;

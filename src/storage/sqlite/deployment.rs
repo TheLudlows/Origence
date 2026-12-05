@@ -334,7 +334,7 @@ impl SqliteTx {
         }
         let sql = match kind {
             "sources" => {
-                "SELECT id,kind FROM oc_events WHERE tenant_id=? AND workspace_id=? AND id>? AND state='active' AND kind<>'session_turn' ORDER BY id LIMIT ?"
+                "SELECT id,kind FROM oc_events WHERE tenant_id=? AND workspace_id=? AND id>? AND state='active' AND kind NOT IN ('session_turn','knowledge_review_pending') ORDER BY id LIMIT ?"
             }
             "files" => {
                 "SELECT id,name FROM oc_files WHERE tenant_id=? AND workspace_id=? AND id>? AND NOT deleted ORDER BY id LIMIT ?"

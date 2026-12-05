@@ -22,6 +22,7 @@ export interface ConsoleSessionResponse {
 export interface Asset {
   asset_id: string;
   kind: "memory" | "knowledge";
+  knowledge_base_id?: string | null;
   title: string;
   version: number;
   content?: string;

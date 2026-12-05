@@ -15,6 +15,8 @@ pub mod graph;
 mod improvements;
 #[cfg(any(feature = "host", test))]
 mod jobs;
+#[cfg(feature = "host")]
+pub mod knowledge_review;
 pub mod learning;
 #[cfg(feature = "host")]
 pub mod long_term_memory;

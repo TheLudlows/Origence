@@ -290,6 +290,19 @@ async fn check_publication(
         library: library["knowledge_base_id"].clone(),
         other_library: other_library["knowledge_base_id"].clone(),
     };
+    room.admin
+        .call(
+            Method::PUT,
+            &format!(
+                "/admin/deployment/workspaces/{}/knowledge-bases/{}/review-policy",
+                room.workspace,
+                room.library.as_str().unwrap()
+            ),
+            Some(&json!({"required":true,"expected_version":1})),
+            Some("require-review"),
+        )
+        .await
+        .unwrap();
     let source = room.memory("release", "c2releasefixture", 0).await;
     let marker = "c2releasefixture";
 

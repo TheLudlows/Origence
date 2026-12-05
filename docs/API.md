@@ -170,6 +170,26 @@ chunk IDs 筛选，返回前再复核权威状态。向量候选核对额外包�
 
 `POST /v1/search`、`/v1/resolve` 和对应的 MCP 工具接受可选的 `knowledge_base_id`，仅召回指定库的知识。该参数与 `memory_identity` 互斥。限定库时，正文、向量和摘要候选按库筛选，工作空间级图扩展关闭。`POST /v1/context` 和 MCP `context_bundle` 仅在请求包含知识路由时接受该参数，其余路由保留各自的授权范围。库限定在排序前生效，返回前再次核验，未知或跨空间库 ID 返回 404。省略库限定时正常检索整个工作空间。
 
+### 知识评审
+
+命名库默认允许直接入库，也可以显式送审。部署管理员可把某个库设为写入须送审。强制策略同时约束普通入库、更新、历史恢复和正在排队的直写作业。恢复旧正文时，读取获准的固定旧版原文，在当前已发布版本上创建更新稿。撤回沿用现有权限并立即生效。已有精确审批的记忆晋升使用其审批证明进入同一个发布守卫。
+
+| 入口 | 请求与回执 |
+| --- | --- |
+| `GET /v1/knowledge-bases/{id}/review-policy` | 当前可用库返回 `{required,version}`。默认值为 `{required:false,version:1}`。 |
+| `POST /v1/knowledge-review-files?name=…&format=…` | 原字节，最大 10 MiB。返回 `{attachment_id,size,format}`。附件仅用于评审，不可通过 `/v1/files` 读取。 |
+| `POST /v1/knowledge-reviews` | `{knowledge_base_id,asset_id?,expected_version?,document:{title,format,content或attachment_id}}`。首次入库省略文档及预期版本，更新同时传入两者。PDF 必须使用有文本层的附件。响应含稿件 ID、修订号和状态。 |
+| `GET /v1/knowledge-reviews/{id}?revision=…&after=…` | 默认当前修订。`parts` 每页最多 8 个带定位的片段，用 `next_after` 继续。差异与同库提示标示预览/检查范围、固定来源和是否发生失效。 |
+| `GET /v1/knowledge-reviews/{id}/original?revision=…` | 下载该修订的原始字节。 |
+| `PUT /v1/knowledge-reviews/{id}` | `{expected_revision,document}`。保存不可变的新修订，旧修订及评审留痕，旧批准失效。 |
+| `POST /v1/knowledge-reviews/{id}/action` | `{expected_revision,action}`。`submit` 给原作业队列登记准备任务，`cancel` 作废稿件的活动修订，`publish` 为当前获批稿绑定唯一正式发布作业。 |
+
+部署管理员在 `/admin/deployment/workspaces/{workspace}` 使用等价的选定空间路径。`GET /knowledge-reviews?after=…&limit=…` 分页列出提交后的稿件。`PUT /knowledge-bases/{id}/review-policy` 接受 `{required,expected_version}`。`POST /knowledge-reviews/{id}/decision` 接受 `{expected_revision,digest,approve,reason}`，`digest` 来自该修订的 `approval_digest`。管理员自己投稿也需分别批准和发布。
+
+所有写入使用 `Idempotency-Key`。准备任务成功返回 `review_ready`，普通读取和检索只交付已发布内容。发布回执返回 `job_id`，通过原任务路由查看进度；处于失败状态的发布作业可在批准、策略和来源仍有效时重试。显式取消的发布作业不能恢复原批准。版本或策略有冲突时返回 409，授权外的稿件返回 404。没有已发布的版本时普通内容接口不会返回待上线的原件。
+
+准备任务使用同一文本与 PDF 解析器，保存带解析版本和定位的冻结正文。文本按行、PDF 按页比较。重复和疑似冲突只检查同库的有界候选，数量和限制由响应返回。数字条款只有在范围和生效日期均显式相同时才会提示疑似冲突。用户可分页读完源文。发布使用审核的冻结正文，并在索引写入后再次复核成员、目标版本、来源和策略。发布后的来源引用和撤回沿用普通知识权威；比较引用不会成为新版的来源依赖。
+
 ### 记忆晋升
 
 成员可以明确选定自己有权披露的已发布记忆版本，生成私有知识草稿。目标必须是当前工作空间内已命名的知识库。服务器核对记忆版本、SHA-256 摘要、来源有效性和成员归属。配置的成文模型只接收选定的记忆正文。

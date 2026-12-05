@@ -233,7 +233,7 @@ impl SqliteTx {
     pub(crate) async fn scoped_event_view(&mut self, id: Uuid) -> StorageResult<Value> {
         let row = sqlite_db::query(
             "SELECT id,kind,content,file_id,created_at FROM oc_events \
-             WHERE tenant_id=? AND workspace_id=? AND id=? AND state='active'",
+             WHERE tenant_id=? AND workspace_id=? AND id=? AND state='active' AND kind<>'knowledge_review_pending'",
         )
         .bind(self.scope.tenant_id)
         .bind(self.scope.workspace_id)

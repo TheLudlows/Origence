@@ -29,6 +29,7 @@ pub enum JobKind {
     Improve,
     ConsolidateMemory,
     MemoryPromotion,
+    PrepareKnowledgeReview,
     Cleanup,
 }
 impl JobKind {
@@ -44,6 +45,7 @@ impl JobKind {
             Self::Improve => "improve",
             Self::ConsolidateMemory => "consolidate_memory",
             Self::MemoryPromotion => "memory_promotion",
+            Self::PrepareKnowledgeReview => "prepare_knowledge_review",
             Self::Cleanup => "cleanup",
         }
     }
@@ -63,6 +65,7 @@ impl TryFrom<&str> for JobKind {
             "improve" => Ok(Self::Improve),
             "consolidate_memory" => Ok(Self::ConsolidateMemory),
             "memory_promotion" => Ok(Self::MemoryPromotion),
+            "prepare_knowledge_review" => Ok(Self::PrepareKnowledgeReview),
             "cleanup" => Ok(Self::Cleanup),
             _ => Err(AppError::Invalid("unknown job operation".into())),
         }
@@ -138,6 +141,10 @@ pub enum JobPayload {
     },
     MemoryPromotion {
         extraction_profile: String,
+    },
+    PrepareKnowledgeReview {
+        draft: Uuid,
+        revision: i64,
     },
     Cleanup {
         target: String,
@@ -246,6 +253,11 @@ impl JobPayload {
             {
                 Err(invalid_payload())
             }
+            Self::PrepareKnowledgeReview { draft, revision }
+                if draft.is_nil() || *revision <= 0 =>
+            {
+                Err(invalid_payload())
+            }
             _ => Ok(()),
         }
     }
@@ -262,6 +274,7 @@ impl JobPayload {
             Self::Improve { .. } => JobKind::Improve,
             Self::ConsolidateMemory { .. } => JobKind::ConsolidateMemory,
             Self::MemoryPromotion { .. } => JobKind::MemoryPromotion,
+            Self::PrepareKnowledgeReview { .. } => JobKind::PrepareKnowledgeReview,
             Self::Cleanup { .. } => JobKind::Cleanup,
         }
     }
@@ -295,6 +308,7 @@ impl JobPayload {
             Self::ArchiveExtract { .. }
             | Self::ConsolidateMemory { .. }
             | Self::MemoryPromotion { .. }
+            | Self::PrepareKnowledgeReview { .. }
             | Self::Cleanup { .. } => None,
         }
     }
@@ -322,6 +336,7 @@ impl JobPayload {
             | Self::Improve { .. }
             | Self::ConsolidateMemory { .. }
             | Self::MemoryPromotion { .. }
+            | Self::PrepareKnowledgeReview { .. }
             | Self::Cleanup { .. } => None,
         }
     }
@@ -474,6 +489,14 @@ mod tests {
                 json!({"schema_version":1,"extraction_profile":"consolidate:v1"}),
             ),
             (
+                JobPayload::PrepareKnowledgeReview {
+                    draft: Uuid::from_u128(1),
+                    revision: 2,
+                },
+                "prepare_knowledge_review",
+                json!({"schema_version":1,"draft":"00000000-0000-0000-0000-000000000001","revision":2}),
+            ),
+            (
                 JobPayload::Cleanup {
                     target: "event".into(),
                     id: Uuid::from_u128(1),
@@ -487,7 +510,7 @@ mod tests {
     #[test]
     fn all_job_variants_preserve_golden_version_one_payloads() {
         let fixtures = fixtures();
-        assert_eq!(fixtures.len(), 11);
+        assert_eq!(fixtures.len(), 12);
         for (typed, operation, golden) in fixtures {
             let (kind, encoded) = typed.clone().encode().unwrap();
             assert_eq!(kind.as_str(), operation);
@@ -551,6 +574,7 @@ mod tests {
                     "extraction_model",
                 ][..],
             ),
+            ("prepare_knowledge_review", &["draft", "revision"][..]),
             ("cleanup", &["target", "id"][..]),
             (
                 "improve",

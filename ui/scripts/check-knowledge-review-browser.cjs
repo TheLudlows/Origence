@@ -1,0 +1,121 @@
+// Real console and client workflow, driven by tools/knowledge_review_smoke.py.
+const assert = require("node:assert/strict");
+const { once } = require("node:events");
+const { readFileSync } = require("node:fs");
+const { chromium } = require("playwright");
+const { signInWithKey } = require("./browser-fixture-workspaces.cjs");
+
+const fixture = JSON.parse(readFileSync(0, "utf8"));
+const named = (page, name) => page.getByRole("button", { name, exact: true });
+const isWrite = (response, tail, method = "POST") => response.url().endsWith(tail) && response.request().method() === method;
+const title = "合成审核手册";
+const tag = "reviewbrowserstablemarker";
+
+async function run() {
+  const { createUiServer } = await import("../dist/server.js");
+  const { loadLocalConsoleAdmin } = await import("../dist/console-accounts.js");
+  const server = createUiServer({ apiBaseUrl: fixture.upstream, administrator: await loadLocalConsoleAdmin(fixture.data) });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  let browser;
+  try {
+    browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+    const a = await browser.newPage(), admin = await browser.newPage(), b = await browser.newPage();
+    for (const page of [a, admin, b]) page.setDefaultTimeout(10000);
+    await admin.goto(origin);
+    await admin.getByLabel("账号", { exact: true }).fill("admin");
+    await admin.getByLabel("密码", { exact: true }).fill("123");
+    await named(admin, "登录").click();
+    await named(admin, "review-fixture").click();
+    await named(admin, "知识评审").click();
+    await admin.getByRole("combobox", { name: /知识库/ }).selectOption(fixture.library);
+    await admin.getByLabel("写入必须送审").check();
+    const [policy] = await Promise.all([admin.waitForResponse(r => isWrite(r, "/review-policy", "PUT")), named(admin, "保存库级评审策略").click()]);
+    assert.equal(policy.status(), 200);
+
+    for (const [page, key] of [[a, fixture.owner], [b, fixture.reader]]) {
+      await page.goto(`${origin}/#knowledge`);
+      await named(page, "用 Key 登录").click();
+      await signInWithKey(page, key);
+    }
+    async function propose(units, existing) {
+      if (existing) {
+        await a.goto(`${origin}/#asset/${existing}?version=1`);
+        await named(a, "更新内容").click();
+      } else {
+        await named(a, "＋ 新建 / 上传").click();
+        await a.getByLabel("目标知识库").selectOption(fixture.library);
+      }
+      await a.getByLabel("文档标题").fill(title);
+      await a.getByLabel("格式").selectOption("markdown");
+      await a.getByRole("textbox", { name: "正文", exact: true }).fill(`Scope: production\nEffective: 2026-12-05\n${tag} limit is ${units} units.\n`);
+      await named(a, existing ? "提交新版本" : "提交发布").click();
+      await a.getByText("该知识库要求评审。请再次确认创建评审稿。", { exact: false }).waitFor();
+      const [response] = await Promise.all([a.waitForResponse(r => isWrite(r, "/knowledge-reviews")), named(a, "创建知识评审稿").click()]);
+      assert.equal(response.status(), 200);
+      const { draft_id } = await response.json();
+      await named(a, "提交评审").click();
+      await a.getByText(/^待审核 · 修订 1/).waitFor();
+      return draft_id;
+    }
+    async function approve(id, checkDifference) {
+      await named(admin, "刷新评审列表").click();
+      await named(admin, `待审核 · r1 · ${id}`).click();
+      await admin.getByRole("heading", { name: "版本差异" }).waitFor();
+      if (checkDifference) {
+        await admin.getByText(/原有片段/).waitFor();
+        assert.ok(await admin.getByText(/limit is 100 units/).count());
+        assert.ok(await admin.getByText(/limit is 80 units/).count());
+      }
+      await admin.getByLabel("理由", { exact: true }).fill("已核对指定修订与原件");
+      const [response] = await Promise.all([admin.waitForResponse(r => isWrite(r, `${id}/decision`)), named(admin, "批准此修订").click()]);
+      assert.equal(response.status(), 200);
+      assert.equal(response.request().postDataJSON().expected_revision, 1);
+      await a.getByRole("button", { name: "刷新稿件", exact: true }).click();
+      await a.getByText(/^已批准 · 修订 1/).waitFor();
+    }
+    async function publish(id) {
+      const [response] = await Promise.all([a.waitForResponse(r => isWrite(r, `${id}/action`)), named(a, "显式发布").click()]);
+      assert.equal(response.status(), 200);
+      await a.getByText(/^已发布 · 修订 1/).waitFor();
+      return (await response.json()).asset_id;
+    }
+    async function search() {
+      await b.goto(`${origin}/#knowledge`);
+      await b.getByRole("combobox", { name: /知识库/ }).selectOption(fixture.library);
+      await b.getByLabel("查询", { exact: true }).fill(tag);
+      await named(b, "检索预览").click();
+    }
+    const first = await propose(100);
+    await approve(first, false);
+    await search();
+    await b.getByRole("heading", { name: "本次没有匹配结果" }).waitFor();
+    const asset = await publish(first);
+    const second = await propose(80, asset);
+    await approve(second, true);
+    await search();
+    await named(b, "查看命中版本 v1").waitFor();
+    assert.equal(await publish(second), asset);
+    await search();
+    await named(b, "查看命中版本 v2").click();
+    await b.waitForURL(url => url.hash === `#asset/${asset}?version=2`);
+    await b.getByText(/limit is 80 units/).first().waitFor();
+    await b.goto(`${origin}/#asset/${asset}?version=1`);
+    await b.getByText(/limit is 100 units/).first().waitFor();
+    await a.goto(`${origin}/#asset/${asset}?version=2`);
+    a.once("dialog", dialog => dialog.accept());
+    await named(a, "撤回来源").click();
+    await a.getByRole("heading", { name: "内容已阻断" }).waitFor();
+    await search();
+    await b.getByRole("heading", { name: "本次没有匹配结果" }).waitFor();
+  } finally {
+    if (browser) await browser.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+}
+
+run().catch(error => {
+  console.error(String(error.stack ?? error).replaceAll(fixture.owner, "[fixture key]").replaceAll(fixture.reader, "[fixture key]"));
+  process.exitCode = 1;
+});

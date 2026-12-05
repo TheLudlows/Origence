@@ -19,6 +19,7 @@ import {
   type ViewContext,
 } from "./components.js";
 import { contextPage } from "./context.js";
+import { knowledgeReviewPage } from "./knowledge-review.js";
 import { memoryPromotionPage } from "./memory-promotion.js";
 import { overview } from "./overview.js";
 import type { ConsoleSession, ConsoleSessionResponse, ConsoleWorkspace } from "./types.js";
@@ -273,6 +274,8 @@ async function render() {
     else if (page === "sessions") sessionsPage(content, "/v1", ctx.signal);
     else if (page === "asset" && id)
       await assetDetail(content, id, version, ctx);
+    else if (page === "knowledge-review" && id)
+      await knowledgeReviewPage(content, id, ctx);
     else if (page === "memory-promotion" && id)
       await memoryPromotionPage(content, id, ctx);
     else content.append(heading("页面不存在", "请使用左侧导航选择功能。"));
