@@ -165,6 +165,7 @@ export function deploymentKnowledgeReviews(root: HTMLElement, base: string, ctx:
   const save = submit("保存库级评审策略");
   save.disabled = true;
   let policy: ReviewPolicy | undefined;
+  const policyKey = idempotencyKey();
   const readPolicy = async () => {
     const selected = selector.value;
     save.disabled = true;
@@ -180,9 +181,11 @@ export function deploymentKnowledgeReviews(root: HTMLElement, base: string, ctx:
   const policyForm = form(async () => {
     if (!policy || save.disabled) return;
     save.disabled = true;
+    const selected = selector.value;
+    const data = { required: required.checked, expected_version: policy.version };
     try {
-      await api.request(`${base}/knowledge-bases/${selector.value}/review-policy`, { method: "PUT", signal,
-        key: crypto.randomUUID(), data: { required: required.checked, expected_version: policy.version } });
+      await api.request(`${base}/knowledge-bases/${selected}/review-policy`, { method: "PUT", signal,
+        key: policyKey({ selected, ...data }), data });
       await readPolicy();
     } catch (error) { if (!signal.aborted) message(policyResult, error); save.disabled = false; }
   }, field("知识库", selector), field("写入必须送审", required), save, policyResult);

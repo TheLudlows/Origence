@@ -11,7 +11,7 @@ Windows x64、Node.js 24.15.0、Rust 1.98.0。`npm --prefix ui test` 退出 0，
 
 ## 2026-12-05 · 知识评审（#237 P0）
 
-Linux、Rust 1.98.0、Node.js 24、全新合成工作空间。真实独立 AnySeek 固定 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。验证按现有工作空间权限、知识库策略、SQLite 权威作业和 AnySeek 发布执行。已发布的旧版保留其原来源权限。Linux Chromium 验证作者提交、管理方按库设置策略与审核、作者显式发布，以及另一成员看到 100→80 的当前版本、读取固定旧版、撤回后在新检索中排除。该浏览器流程分别通过了嵌入式和独立模式。
+Linux、Rust 1.98.0、Node.js 24、全新合成工作空间。真实独立 AnySeek 固定 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。验证按现有工作空间权限、知识库策略、SQLite 权威作业和 AnySeek 发布执行。已发布的旧版保留其原来源权限。Linux Chromium 验证作者提交、管理方按库设置策略与审核、作者显式发布，以及另一成员看到 100→80 的当前版本、读取固定旧版、撤回后在新检索中排除。该浏览器流程分别通过了嵌入式和独立模式，并在服务提交策略后丢弃一次 HTTP 回执。重试使用原幂等键和同一策略版本。
 
 - `python3 tools/knowledge_review_smoke.py --binary <embedded>` 或 `python3 tools/anyseek_smoke.py --anyseek-binary <pinned-anyseek_server> --run python3 tools/knowledge_review_smoke.py --binary <host-only>`。HTTP、上传 CLI 和真实 MCP 覆盖 Text、Markdown、带文本层 PDF 的首次入库和更新，强制策略、跨空间和同空间其他成员隔离、旧批准失效、原始附件、同范围同日期的疑似冲突以及发布与撤回。
 - 用上述宿主分别运行 `CHROMIUM=<chromium> NODE_PATH=<Playwright node_modules> python3 tools/knowledge_review_smoke.py --browser --binary <origence>`。独立模式沿用同一 AnySeek 夹具与命令。

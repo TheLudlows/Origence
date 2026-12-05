@@ -31,8 +31,24 @@ async function run() {
     await named(admin, "知识评审").click();
     await admin.getByRole("combobox", { name: /知识库/ }).selectOption(fixture.library);
     await admin.getByLabel("写入必须送审").check();
+    const policyRoute = "**/review-policy";
+    let lostKey;
+    let committed = false;
+    await admin.route(policyRoute, async route => {
+      if (route.request().method() !== "PUT") return route.continue();
+      lostKey = route.request().headers()["idempotency-key"];
+      const upstream = await route.fetch();
+      committed = upstream.ok() && (await upstream.json()).version === 2;
+      await route.abort("failed");
+    });
+    await Promise.all([admin.waitForEvent("requestfailed", request => request.url().endsWith("/review-policy")),
+      named(admin, "保存库级评审策略").click()]);
+    assert.ok(committed && lostKey);
+    await admin.unroute(policyRoute);
     const [policy] = await Promise.all([admin.waitForResponse(r => isWrite(r, "/review-policy", "PUT")), named(admin, "保存库级评审策略").click()]);
     assert.equal(policy.status(), 200);
+    assert.equal(policy.request().headers()["idempotency-key"], lostKey);
+    assert.equal((await policy.json()).version, 2);
 
     for (const [page, key] of [[a, fixture.owner], [b, fixture.reader]]) {
       await page.goto(`${origin}/#knowledge`);

@@ -1,4 +1,4 @@
-import { api } from "./api.js";
+import { api, idempotencyKey } from "./api.js";
 import {
   badge,
   button,
@@ -24,6 +24,8 @@ export async function trackJob(
   }
   const id = receipt.job_id;
   const state = el("div");
+  const actionKey = idempotencyKey();
+  let generation: number | undefined;
   let latest: AbortController | undefined;
   let observation: Promise<Job | undefined>;
   let polling = false, changing = false;
@@ -43,6 +45,7 @@ export async function trackJob(
       if (ctx.signal.aborted) return;
       // A stale poll must neither repaint the status nor decide when to stop.
       if (latest !== read) return observation;
+      generation = job.generation;
       state.removeAttribute("role");
       state.replaceChildren(
         status(job.state),
@@ -124,7 +127,8 @@ export async function trackJob(
     if (changing || ctx.signal.aborted) return;
     changing = true;
     try {
-      await api.post(`${base}/jobs/${id}/${name}`, {}, ctx.signal, crypto.randomUUID());
+      const key = options.review ? actionKey({ name, generation }) : crypto.randomUUID();
+      await api.post(`${base}/jobs/${id}/${name}`, {}, ctx.signal, key);
       if (ctx.signal.aborted) return;
       const job = await refresh();
       // Retry starts a new generation after the original terminal state stopped polling.

@@ -55,6 +55,7 @@ export interface Receipt {
   version?: number;
 }
 export interface Job {
+  generation?: number;
   id: string;
   state: string;
   outcome?: string;
