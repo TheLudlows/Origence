@@ -14,6 +14,7 @@ impl SqliteTx {
         let key = identity
             .key(self.scope)
             .map_err(|_| StorageError::InvalidArgument("invalid memory identity"))?;
+        let key = format!("authored:{key}");
         let topic = match self.long_term_slot(&key, owner).await? {
             Some(topic) => {
                 self.member_topic(topic.id, Some(owner)).await?;
@@ -91,7 +92,13 @@ impl SqliteTx {
         .map_err(sqlite_err)?;
         let (key, current, identity, stored_owner) = row.ok_or(StorageError::NotFound)?;
         Ok((
-            self.decode_long_term_slot(&key, id, current, &identity)?,
+            self.decode_long_term_slot(
+                key.strip_prefix("authored:")
+                    .ok_or(StorageError::NotFound)?,
+                id,
+                current,
+                &identity,
+            )?,
             stored_owner,
         ))
     }
@@ -130,7 +137,15 @@ impl SqliteTx {
         &mut self,
         owner: Uuid,
         limit: usize,
+        identity: Option<&MemoryIdentity>,
     ) -> StorageResult<Vec<(Uuid, String)>> {
+        if let Some(identity) = identity {
+            let key = identity
+                .key(self.scope)
+                .map_err(|_| StorageError::InvalidArgument("invalid memory identity"))?;
+            return sqlite_db::query_as("SELECT id,member_terms FROM oc_long_term_memories WHERE tenant_id=? AND workspace_id=? AND owner_logical_key_id=? AND identity_key=? AND member_terms IS NOT NULL")
+                .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(owner).bind(format!("authored:{key}")).fetch_all(&mut *self.tx).await.map_err(sqlite_err);
+        }
         sqlite_db::query_as(
             "SELECT id,member_terms FROM oc_long_term_memories
              WHERE tenant_id=? AND workspace_id=? AND owner_logical_key_id=?

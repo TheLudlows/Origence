@@ -121,7 +121,7 @@ async fn guard(tx: &mut SqliteTx, claim: &ClaimedJob, payload: &JobPayload) -> R
             return Err(AppError::Conflict("archive source changed".into()));
         }
     }
-    if let JobPayload::ArchiveCandidatePublish {
+    if let JobPayload::ArchiveMemorySave {
         archive_extract_job,
         ..
     } = payload
@@ -179,7 +179,7 @@ async fn guard(tx: &mut SqliteTx, claim: &ClaimedJob, payload: &JobPayload) -> R
     Ok(())
 }
 
-async fn extract_archive_candidates(
+async fn extract_archive_memories(
     service: &Service,
     claim: &ClaimedJob,
     payload: &JobPayload,
@@ -197,29 +197,40 @@ async fn extract_archive_candidates(
     let source = json!({"question":record.body.question,"answer":record.body.answer}).to_string();
     let memories = service.models.extract_archive_memory(&source).await?;
     let mut seen = std::collections::HashSet::new();
-    let candidates: Vec<_> = memories
+    let memories: Vec<_> = memories
         .iter()
-        .enumerate()
-        .filter(|(_, content)| first_extracted_fact(&mut seen, content, claim.job_id))
-        .map(
-            |(ordinal, content)| crate::long_term_memory::ArchiveMemoryCandidate {
-                candidate_id: graph::entity_id(&format!(
-                    "archive-candidate:{}:{ordinal}",
-                    claim.job_id
-                )),
-                content: content.clone(),
-            },
-        )
+        .filter(|content| first_extracted_fact(&mut seen, content, claim.job_id))
         .collect();
-    let result = json!({"candidates":candidates});
-    if result.to_string().len() > 128 * 1024 {
+    if json!(&memories).to_string().len() > 128 * 1024 {
         return Err(AppError::Unavailable(
             "archive extraction result exceeds 128 KiB".into(),
         ));
     }
     let mut tx = service.write(&auth, Permission::Write).await?;
     guard(&mut tx, claim, payload).await?;
-    tx.settle_completed(claim.job_id, "awaiting_retain", &result)
+    let mut saved = Vec::with_capacity(memories.len());
+    for (ordinal, content) in memories.into_iter().enumerate() {
+        let asset = tx.unnormalized_memory_slot().await?;
+        let source = tx.create_event("archive_memory", content, None).await?;
+        let job = graph::entity_id(&format!("archive-memory:{}:{ordinal}", claim.job_id));
+        let (kind, payload) = JobPayload::ArchiveMemorySave {
+            archive_extract_job: claim.job_id,
+            embedding_profile: service.models.profile.clone(),
+        }
+        .encode()?;
+        tx.enqueue(WorkItem {
+            job_id: job,
+            kind: kind.as_str().into(),
+            payload,
+            asset: Some(asset),
+            source: Some(source),
+        })
+        .await?;
+        saved.push(
+            json!({"asset_id":asset,"source_event_id":source,"job_id":job,"content":content}),
+        );
+    }
+    tx.settle_completed(claim.job_id, "memories_queued", &json!({"memories":saved}))
         .await?;
     tx.commit().await?;
     Ok(())
@@ -374,7 +385,7 @@ async fn process_claim(service: &Service, claim: &mut ClaimedJob) -> Result<()> 
     } = payload
     {
         tx.commit().await?;
-        return Box::pin(extract_archive_candidates(
+        return Box::pin(extract_archive_memories(
             service,
             claim,
             payload,
@@ -448,7 +459,7 @@ async fn process_claim(service: &Service, claim: &mut ClaimedJob) -> Result<()> 
                 tx.commit().await?;
                 chunks
             }
-            JobPayload::Publish { .. } | JobPayload::ArchiveCandidatePublish { .. } => {
+            JobPayload::Publish { .. } | JobPayload::ArchiveMemorySave { .. } => {
                 let text = tx
                     .event_content(claim.source.ok_or(AppError::NotFound)?, true)
                     .await?
@@ -835,7 +846,7 @@ async fn publish_prepared(
     let lexical_only = matches!(
         payload,
         JobPayload::Publish { .. }
-            | JobPayload::ArchiveCandidatePublish { .. }
+            | JobPayload::ArchiveMemorySave { .. }
             | JobPayload::Ingest { .. }
             | JobPayload::Restore { .. }
     ) && publication.profile.is_none()

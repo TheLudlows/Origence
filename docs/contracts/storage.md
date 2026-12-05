@@ -73,7 +73,7 @@ GET、Search、Context 在远端 IO 后使用新事务复核权限及来源/发�
 ## 身份占位
 
 - `oc_assets.identity_key` 与 `identity_json` 成对为空，或在 记忆条目上同时存在。
-  `oc_memory_identity_slot` 按完整 scope 保持唯一，删除后的占位仍保留。
+  `oc_memory_identity_slot` 按 tenant/workspace、稳定逻辑 Key 与规范身份键保持唯一，删除后的占位仍保留。记忆条目的 `created_by` 保存其稳定逻辑 Key，审计 actor 仍记录实际操作凭据；知识条目的归属规则不变。
 - `fact_key` 是独立的事实槽位字段。正常结构化写入会写入同一规范身份键，
   但不能因此合并两列或将旧 fact_key 解释为完整身份。
 - 身份绑定随内容条目保持稳定，历史版本恢复不改变绑定；删除不释放身份供重新占用。

@@ -135,6 +135,7 @@ async fn incomplete_or_incompatible_identity_schema_is_not_repaired() {
     for replacement in [
         "",
         "CREATE INDEX oc_memory_identity_slot ON oc_assets(identity_key)",
+        "CREATE UNIQUE INDEX oc_memory_identity_slot ON oc_assets(tenant_id,workspace_id,identity_key) WHERE identity_key IS NOT NULL",
         "CREATE TABLE oc_memory_identities(tenant_id BLOB,workspace_id BLOB,identity_key TEXT,asset_id BLOB,identity_json TEXT,created_at INTEGER)",
         "CREATE VIEW oc_memory_identities AS SELECT 1 AS sentinel",
     ] {

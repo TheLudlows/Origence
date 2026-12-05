@@ -915,6 +915,12 @@ impl SqliteTx {
             .into_iter()
             .filter(|key| learning.get(&key.0) == Some(&true))
             .collect();
+        let assets = unique_ids(versions.iter().map(|key| key.0));
+        let readable = self.readable_assets(&assets).await?;
+        let versions: Vec<_> = versions
+            .into_iter()
+            .filter(|key| readable.contains(&key.0))
+            .collect();
         let mut version_sources = HashMap::new();
         for key in &versions {
             if version_sources.contains_key(key) {

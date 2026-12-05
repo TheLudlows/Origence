@@ -1,10 +1,10 @@
-//! Shared workspace admission and recall for factual and experiential memories.
+//! Member-owned admission and recall for factual and experiential memories.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
@@ -16,10 +16,10 @@ use crate::{
     learning::{DirectExperienceInput, ExperiencePublication, ImproveInput, LearningCandidate},
     memory_identity::MemoryIdentity,
     parsing,
-    service::{Service, decode},
+    service::Service,
     session::{EvidenceKind, UsedEvidence},
     storage::{
-        DomainTx, Permission, StorageError, WorkItem,
+        DomainTx, Permission,
         sqlite::{SqliteTx, now_ms},
     },
     types::{AuthContext, CaptureInput},
@@ -40,28 +40,11 @@ pub enum ExperienceSource {
     Direct(DirectExperienceInput),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ArchiveCandidateSelection {
-    #[schemars(with = "String")]
-    pub job_id: Uuid,
-    #[schemars(with = "String")]
-    pub candidate_id: Uuid,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ArchiveMemoryCandidate {
-    pub candidate_id: Uuid,
-    pub content: String,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LongTermRetainInput {
     pub content: Option<String>,
     pub experience: Option<ExperienceSource>,
-    pub archive_candidate: Option<ArchiveCandidateSelection>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -94,6 +77,18 @@ pub struct FactCitation {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RecalledMemory {
+    Evidence {
+        memory_id: Uuid,
+        version: i32,
+        content: String,
+        citation: UsedEvidence,
+    },
+    Authored {
+        memory_id: Uuid,
+        version: i32,
+        identity: MemoryIdentity,
+        content: String,
+    },
     Fact {
         memory_id: Uuid,
         version: i32,
@@ -123,6 +118,7 @@ pub struct LongTermRecall {
     pub memories: Vec<RecalledMemory>,
     /// The scoped fact scan ended at its limit and more evidence rows exist.
     pub fact_scan_exhausted: bool,
+    pub authored_scan_exhausted: bool,
 }
 
 pub(crate) struct FactSearchRow {
@@ -250,16 +246,15 @@ impl Service {
         })
     }
 
-    /// Submit one source into the shared long-term memory workflow. The writer
-    /// chooses the approved source; a private session still requires its owner.
+    /// Submit one source into the caller's own long-term memory workflow.
     pub async fn retain_long_term_memory(
         &self,
         auth: &AuthContext,
         key: &str,
         input: LongTermRetainInput,
     ) -> Result<Value> {
-        match (input.content, input.experience, input.archive_candidate) {
-            (Some(content), None, None) => {
+        match (input.content, input.experience) {
+            (Some(content), None) => {
                 self.retain_memory(auth, key, CaptureInput { content })
                     .await
             }
@@ -269,98 +264,14 @@ impl Service {
                     session_id,
                     improve,
                 }),
-                None,
             ) => self.admit_improve(auth, key, session_id, improve).await,
-            (None, Some(ExperienceSource::Direct(input)), None) => {
+            (None, Some(ExperienceSource::Direct(input))) => {
                 self.retain_experience(auth, key, input).await
             }
-            (None, None, Some(selected)) => {
-                self.retain_archive_candidate(auth, key, selected).await
-            }
             _ => Err(AppError::Invalid(
-                "submit exactly one of content, experience or archive_candidate".into(),
+                "submit exactly one of content or experience".into(),
             )),
         }
-    }
-
-    async fn retain_archive_candidate(
-        &self,
-        auth: &AuthContext,
-        key: &str,
-        selected: ArchiveCandidateSelection,
-    ) -> Result<Value> {
-        if selected.job_id.is_nil() || selected.candidate_id.is_nil() {
-            return Err(AppError::Invalid(
-                "archive job and candidate must be non-nil".into(),
-            ));
-        }
-        let (mut tx, cached) = self
-            .command(
-                auth,
-                Permission::Write,
-                RETAIN_SOURCE_KIND,
-                key,
-                &json!({"archive_candidate":selected}),
-            )
-            .await?;
-        let extraction = tx.job_view(selected.job_id).await?;
-        if extraction["outcome"] != "awaiting_retain" {
-            return Err(AppError::NotFound);
-        }
-        let candidates: Vec<ArchiveMemoryCandidate> =
-            decode(extraction["result"]["candidates"].clone())?;
-        let candidate = candidates
-            .into_iter()
-            .find(|item| item.candidate_id == selected.candidate_id)
-            .ok_or(AppError::NotFound)?;
-        let job = crate::graph::entity_id(&format!(
-            "retain-archive-candidate:{}:{}",
-            selected.job_id, selected.candidate_id
-        ));
-        let (asset, source) = match tx.job_row(job).await {
-            Ok(existing) => {
-                let asset = decode(existing["asset_id"].clone())?;
-                let source = decode(existing["source_event_id"].clone())?;
-                tx.valid_targets(Some(asset), Some(source)).await?;
-                (asset, source)
-            }
-            Err(StorageError::NotFound) if cached.is_none() => {
-                let asset = tx.unnormalized_memory_slot().await?;
-                let source = tx
-                    .create_event("archive_candidate_retain", &candidate.content, None)
-                    .await?;
-                let (kind, payload) = JobPayload::ArchiveCandidatePublish {
-                    archive_extract_job: selected.job_id,
-                    embedding_profile: self.models.profile.clone(),
-                }
-                .encode()?;
-                tx.enqueue(WorkItem {
-                    job_id: job,
-                    kind: kind.as_str().into(),
-                    payload,
-                    asset: Some(asset),
-                    source: Some(source),
-                })
-                .await?;
-                tx.audit(
-                    "memory.archive_candidate_retained",
-                    source,
-                    json!({"archive_candidate":selected,"asset_id":asset,"job_id":job}),
-                )
-                .await?;
-                (asset, source)
-            }
-            Err(error) => return Err(error.into()),
-        };
-        if let Some(receipt) = cached {
-            tx.commit().await?;
-            return Ok(receipt);
-        }
-        Self::finish(
-            tx,
-            json!({"state":"accepted","asset_id":asset,"source_event_id":source,"job_id":job}),
-        )
-        .await
     }
 
     async fn retain_experience(
@@ -408,7 +319,7 @@ impl Service {
         // The event tracks the source's identity and visibility. Its text is
         // rendered from the immutable candidate in the learning catalog.
         let source = tx.create_event("learning", "", None).await?;
-        let asset = tx.insert_knowledge_asset(title, None).await?;
+        let asset = tx.insert_private_learning_asset(title).await?;
         let job = Self::enqueue(
             tx,
             JobPayload::Ingest {
@@ -464,9 +375,30 @@ impl Service {
                 ContextLimit::Assets(limit),
             )
             .await?;
+        let evidence = self
+            .context_candidates(
+                auth,
+                &query,
+                ContextRoute::Memory,
+                input.identity.as_ref(),
+                None,
+                ContextLimit::Assets(limit),
+            )
+            .await?;
+        let authored = self
+            .recall_authored_memories(
+                auth,
+                crate::member_memory::MemberMemoryQuery {
+                    query: input.query.clone(),
+                    limit: Some(limit),
+                },
+                input.identity.as_ref(),
+            )
+            .await?;
         let mut tx = self.read(auth, Permission::Read).await?;
         tx.verify_native_candidates(&experiences.ranked_native)
             .await?;
+        tx.verify_native_candidates(&evidence.ranked_native).await?;
         let mut memories = Vec::new();
         if let Some(identity) = &input.identity {
             if let Some(view) = tx.long_term_memory(identity, None, as_of_ms).await? {
@@ -514,11 +446,54 @@ impl Service {
                 },
             });
         }
+        for candidate in evidence.candidates {
+            let fresh = tx
+                .refresh_context_candidate(candidate, input.identity.as_ref())
+                .await?;
+            if fresh.hit.identity.as_ref().is_some_and(|identity| memories.iter().any(|memory| matches!(memory, RecalledMemory::Fact { identity: fact, .. } if fact == identity))) { continue; }
+            memories.push(RecalledMemory::Evidence {
+                memory_id: fresh.hit.asset_id,
+                version: fresh.hit.version,
+                content: fresh.hit.content,
+                citation: UsedEvidence {
+                    kind: EvidenceKind::Chunk,
+                    id: fresh.hit.chunk_id,
+                    asset_id: fresh.hit.asset_id,
+                    asset_version: fresh.hit.version,
+                    chunk_id: fresh.hit.chunk_id,
+                },
+            });
+        }
+        let owner = tx.private_key_id().await?;
+        for memory in authored.memories {
+            if input
+                .identity
+                .as_ref()
+                .is_some_and(|identity| identity != &memory.identity)
+            {
+                continue;
+            }
+            let current = match tx.member_memory(memory.memory_id, Some(owner), None).await {
+                Ok(current) => current,
+                Err(crate::storage::StorageError::NotFound) => continue,
+                Err(error) => return Err(error.into()),
+            };
+            if current.version != memory.version {
+                continue;
+            }
+            memories.push(RecalledMemory::Authored {
+                memory_id: current.memory_id,
+                version: current.version,
+                identity: current.identity,
+                content: current.content,
+            });
+        }
         tx.commit().await?;
         Ok(LongTermRecall {
             as_of_ms,
             memories,
             fact_scan_exhausted: facts.exhausted,
+            authored_scan_exhausted: authored.scan_exhausted,
         })
     }
 }

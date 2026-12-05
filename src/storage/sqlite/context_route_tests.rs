@@ -54,7 +54,8 @@ async fn database() -> (tempfile::TempDir, Pool) {
     // intentional fixtures for predicate-before-decode behavior. Identity columns
     // also omit production constraints so corrupt bindings remain testable.
     for sql in [
-        "CREATE TABLE oc_assets(tenant_id BLOB NOT NULL,workspace_id BLOB NOT NULL,id BLOB NOT NULL,kind TEXT NOT NULL,title TEXT NOT NULL,current_version INTEGER,deleted INTEGER NOT NULL DEFAULT 0,identity_key TEXT,identity_json TEXT,knowledge_base_id BLOB,PRIMARY KEY(tenant_id,workspace_id,id))",
+        "CREATE TABLE oc_api_keys(id BLOB,logical_key_id BLOB,tenant_id BLOB,workspace_id BLOB,revoked INTEGER,PRIMARY KEY(tenant_id,workspace_id,id))",
+        "CREATE TABLE oc_assets(tenant_id BLOB NOT NULL,workspace_id BLOB NOT NULL,id BLOB NOT NULL,kind TEXT NOT NULL,title TEXT NOT NULL,current_version INTEGER,deleted INTEGER NOT NULL DEFAULT 0,identity_key TEXT,identity_json TEXT,knowledge_base_id BLOB,created_by BLOB DEFAULT x'00000000000000000000000000000001',PRIMARY KEY(tenant_id,workspace_id,id))",
         "CREATE TABLE oc_versions(tenant_id BLOB NOT NULL,workspace_id BLOB NOT NULL,asset_id BLOB NOT NULL,version INTEGER NOT NULL,title TEXT NOT NULL,content_hash TEXT NOT NULL,source_event_id BLOB NOT NULL,restored_from INTEGER,PRIMARY KEY(tenant_id,workspace_id,asset_id,version))",
         "CREATE TABLE oc_events(tenant_id BLOB NOT NULL,workspace_id BLOB NOT NULL,id BLOB NOT NULL,state TEXT NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(tenant_id,workspace_id,id))",
         "CREATE TABLE oc_chunks(tenant_id BLOB NOT NULL,workspace_id BLOB NOT NULL,id BLOB NOT NULL,asset_id BLOB NOT NULL,version INTEGER NOT NULL,ordinal INTEGER NOT NULL,content_hash TEXT NOT NULL,locator TEXT NOT NULL,PRIMARY KEY(tenant_id,workspace_id,id))",
@@ -68,10 +69,12 @@ async fn database() -> (tempfile::TempDir, Pool) {
 }
 
 async fn transaction(pool: &Pool, scope: Scope) -> SqliteTx {
+    db::query("INSERT INTO oc_api_keys(id,logical_key_id,tenant_id,workspace_id,revoked) VALUES(?,?,?,?,0) ON CONFLICT DO NOTHING")
+        .bind(Uuid::from_u128(1)).bind(Uuid::from_u128(1)).bind(scope.tenant_id).bind(scope.workspace_id).execute(pool).await.unwrap();
     SqliteTx {
         tx: pool.begin_with("BEGIN IMMEDIATE").await.unwrap(),
         scope,
-        principal_id: Uuid::new_v4(),
+        principal_id: Uuid::from_u128(1),
         required: Vec::new(),
         command: None,
     }

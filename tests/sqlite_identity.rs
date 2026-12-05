@@ -37,7 +37,7 @@ fn identity() -> MemoryIdentity {
 async fn reuse_publish_and_isolate_identity() {
     let dir = tempfile::tempdir().unwrap();
     let store = SqliteStore::open(dir.path().join("oc.db")).await.unwrap();
-    let (auth, _) = provision(&store).await;
+    let (auth, scope) = provision(&store).await;
     let i = identity();
     let mut tx = store.begin(auth.clone()).await.unwrap();
     let (asset, version) = tx.identity_slot(&i).await.unwrap();
@@ -71,6 +71,15 @@ async fn reuse_publish_and_isolate_identity() {
         .insert("environment".into(), "staging".into());
     assert_ne!(tx.identity_slot(&different).await.unwrap().0, asset);
     tx.commit().await.unwrap();
+    let peer_key = store.seed_workspace_key(scope).await.unwrap();
+    let peer = store.authenticate(&peer_key.token).await.unwrap();
+    let mut peer_tx = store.begin(peer).await.unwrap();
+    assert_ne!(peer_tx.identity_slot(&i).await.unwrap().0, asset);
+    assert!(matches!(
+        peer_tx.asset_view(asset, None).await,
+        Err(StorageError::NotFound)
+    ));
+    peer_tx.commit().await.unwrap();
     let (other, _) = provision(&store).await;
     let mut tx = store.begin(other).await.unwrap();
     assert_ne!(tx.identity_slot(&i).await.unwrap().0, asset);
@@ -427,7 +436,7 @@ async fn non_memory_identity_binding_is_rejected_at_write() {
 async fn merged_identity_constraints_cover_null_pairs_kinds_and_tombstones() {
     let dir = tempfile::tempdir().unwrap();
     let store = SqliteStore::open(dir.path().join("oc.db")).await.unwrap();
-    let (_, scope) = provision(&store).await;
+    let (auth, scope) = provision(&store).await;
     let other_scope = Scope {
         tenant_id: scope.tenant_id,
         workspace_id: Uuid::new_v4(),
@@ -456,7 +465,7 @@ async fn merged_identity_constraints_cover_null_pairs_kinds_and_tombstones() {
         ("memory", Some("reserved"), Some(body.as_str()), true),
     ] {
         let result = db::query(
-            "INSERT INTO oc_assets(tenant_id,workspace_id,id,kind,title,identity_key,identity_json,created_at) VALUES(?,?,?,?,?,?,?,1)",
+            "INSERT INTO oc_assets(tenant_id,workspace_id,id,kind,title,identity_key,identity_json,created_at,created_by) VALUES(?,?,?,?,?,?,?,1,?)",
         )
         .bind(scope.tenant_id)
         .bind(scope.workspace_id)
@@ -465,6 +474,7 @@ async fn merged_identity_constraints_cover_null_pairs_kinds_and_tombstones() {
         .bind("constraint fixture")
         .bind(key)
         .bind(value)
+        .bind(auth.principal_id)
         .execute(store.pool())
         .await;
         assert_eq!(result.is_ok(), accepted, "kind={kind}, key={key:?}");
@@ -477,23 +487,25 @@ async fn merged_identity_constraints_cover_null_pairs_kinds_and_tombstones() {
             .unwrap();
         // Distinct fact keys (both NULL) ensure the identity index is responsible.
         assert!(db::query(
-            "INSERT INTO oc_assets(tenant_id,workspace_id,id,kind,title,identity_key,identity_json,created_at) VALUES(?,?,?,'memory','duplicate','reserved',?,1)",
+            "INSERT INTO oc_assets(tenant_id,workspace_id,id,kind,title,identity_key,identity_json,created_at,created_by) VALUES(?,?,?,'memory','duplicate','reserved',?,1,?)",
         )
         .bind(scope.tenant_id)
         .bind(scope.workspace_id)
         .bind(Uuid::new_v4())
         .bind(&body)
+        .bind(auth.principal_id)
         .execute(store.pool())
         .await
         .is_err());
     }
     db::query(
-        "INSERT INTO oc_assets(tenant_id,workspace_id,id,kind,title,identity_key,identity_json,created_at) VALUES(?,?,?,'memory','other scope','reserved',?,1)",
+        "INSERT INTO oc_assets(tenant_id,workspace_id,id,kind,title,identity_key,identity_json,created_at,created_by) VALUES(?,?,?,'memory','other scope','reserved',?,1,?)",
     )
     .bind(other_scope.tenant_id)
     .bind(other_scope.workspace_id)
     .bind(Uuid::new_v4())
     .bind(&body)
+        .bind(auth.principal_id)
     .execute(store.pool())
     .await
     .unwrap();

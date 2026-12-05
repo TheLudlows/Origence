@@ -52,6 +52,14 @@ async fn seed(store: &SqliteStore, scope: Scope, ids: EvidenceIds) -> Authorized
     db::query("INSERT INTO oc_assets(tenant_id,workspace_id,id,kind,title,current_version,created_at) VALUES(?,?,?,'memory','visibility',3,0)")
         .bind(scope.tenant_id).bind(scope.workspace_id).bind(ids.asset)
         .execute(store.pool()).await.unwrap();
+    db::query("UPDATE oc_assets SET created_by=? WHERE tenant_id=? AND workspace_id=? AND id=?")
+        .bind(auth.principal_id)
+        .bind(scope.tenant_id)
+        .bind(scope.workspace_id)
+        .bind(ids.asset)
+        .execute(store.pool())
+        .await
+        .unwrap();
     db::query("INSERT INTO oc_versions(tenant_id,workspace_id,asset_id,version,content_hash,source_event_id,title,created_by,created_at) VALUES(?,?,?,3,'needle',?,'visibility',?,0)")
         .bind(scope.tenant_id).bind(scope.workspace_id).bind(ids.asset).bind(ids.root).bind(auth.principal_id)
         .execute(store.pool()).await.unwrap();

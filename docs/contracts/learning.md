@@ -4,6 +4,8 @@
 
 ## Scope and authority
 
+Learning is private experience memory owned by a stable logical key. Other keys in the workspace cannot read or retrieve it, and exact deduplication is restricted to the same owner. Publication here means durable content and index completion, not workspace sharing. Sharing requires separate knowledge promotion, review, and publication. Knowledge-version bases retain workspace read permissions.
+
 This contract defines the explicit session feedback loop. It targets
 fresh databases and uses the existing configured extraction model, typed durable
 queue, serialized Worker, and knowledge publication path. It introduces no automatic

@@ -44,7 +44,7 @@ Parse AnySeek payload outside transactions and compare chunk hash and full locat
 
 ## Identity reservations
 
-- `oc_assets.identity_key` and `identity_json` are both null or both present on a memory entry. `oc_memory_identity_slot` enforces uniqueness across complete scope and preserves reservations after deletion.
+- `oc_assets.identity_key` and `identity_json` are both null or both present on a memory entry. `oc_memory_identity_slot` is unique across tenant/workspace, stable logical key, and canonical identity key, preserving reservations after deletion. Memory assets store their stable logical key in `created_by`; audit actors still record the actual credential. Knowledge ownership is unchanged.
 - `fact_key` is a separate fact slot. Normal structured writes set it to the same canonical identity key, but the two columns cannot be merged, and legacy fact_key is not a full identity.
 - Identity stays bound to the content item. Historical restore does not change it, and deletion does not release the reservation.
 - A selected structured identity must validate type, application fields, canonical key, and text consistency. Corruption is not repaired. Check identity mismatch before tombstones so inconsistent content items do not look like ordinary deletion conflicts. Corrupt structured identity is Unavailable. Native column type errors remain Backend. Absence of an identity means unbound.

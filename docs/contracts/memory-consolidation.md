@@ -1,6 +1,6 @@
 # 长期记忆
 
-长期记忆统一接收事实和经验的来源。事实保存按生效时间归纳的结论，经验保存按适用条件发布的做法。
+长期记忆统一接收事实和经验的来源，按稳定逻辑 Key 隔离。事实保存按生效时间归纳的结论，经验保存按适用条件整理的做法。同一 Key 可跨会话和客户端复用，轮换凭据保留归属；同 workspace 的其他 Key 不可读取。部署管理员可检查。只有晋升为知识时才需要审核发布。
 
 | 操作 | HTTP | MCP | Rust |
 | --- | --- | --- | --- |
@@ -14,7 +14,6 @@
 新 Agent 接入通过 Retain 显式提交选定来源。调用方使用工作区 Key，并提供 1–200 个 ASCII 字符作为 HTTP `Idempotency-Key` 或 MCP `idempotency_key`。以下请求体任选一项。同键同请求复用原作业，修改请求返回冲突。
 
 - `{content}` 提交事实原文，最大 64 KiB。原文、归纳作业和 `{state:"accepted",source_event_id,job_id}` 回执在同一事务保存。
-- `{archive_candidate:{job_id,candidate_id}}` 确认一条私有会话候选可在工作区共享。通过原逻辑 Key 查看提取作业的 `result.candidates`，每次选一条。受理保存已选正文和独立来源，发布作业复核归档权限与来源。发布完成后可用工作区 Search 或 Context Bundle 召回。确认发布只登记这条选中的记忆，不会触发按身份或生效时间的事实归纳。重复确认沿用同一发布作业，更换幂等键也不会创建副本。撤回独立来源后，该来源的发布会隐藏，原始会话继续保留。
 - `{experience:{statement,why,conditions,basis}}` 直接提交已选定的做法、理由和适用条件。依据可为 `{kind:"asset_version",asset_id,version,content_sha256}`，固定本工作区已发布的知识版本和摘要，也可为 `{kind:"human_confirmation"}`，由提交者声明人工确认。系统记录提交凭据身份及时间。直接提交经过既有知识入库作业，无需私有会话或归档问答。回执含 `learning_id`、`asset_id`、`source_event_id`、`job_id` 和 `status:"accepted"`。作业发布后才进入召回。
 - `{experience:{session_id,improve:{improve_id,conditions,max_feedback?}}}` 引用当前逻辑 key 所有的私有会话及其反馈，并授权按 `conditions` 核验和发布经验。原始问答和反馈受私有会话权限约束。回执含 `improve_id` 和 `job_id`，可通过 `GET /v1/improvements/{id}` 查看发布进度。[经验核验与发布](learning.zh-CN.md)
 
@@ -33,7 +32,7 @@
 | `POST /v1/memories/identified` | 以完整身份和预期版本更正已确认正文，保留固定条目 ID 和版本历史。 |
 | `POST /v1/memories/semantic` | 提交经确认的语义事实，复核登记属性、原文引文和预期版本。 |
 | `POST /v1/captures/semantic` | 控制台使用调用方提供的候选身份和预期版本。服务核对目录与条件，按陈述状态发布或单独保留证据。 |
-| 会话后台提取 | 归档持久化后，由独立 `ArchiveExtract` 作业读取私有问答并生成带来源的候选记忆。作业可独立失败和重试。归档候选需要逐条确认后才进入工作区检索。 |
+| 会话后台提取 | 归档持久化后，`ArchiveExtract` 自动提取记忆，并在同一事务登记该 Key 的记忆条目、独立来源和保存作业。结果为 `outcome:memories_queued` 与 `result.memories:[{asset_id,source_event_id,job_id,content}]`。保存后自动进入该 Key 的目录与检索，无需确认发布。作业可独立失败和重试，重启和归档重放不重复生成；撤回派生记忆不删除原始问答。 |
 
 ## 统一召回
 
@@ -42,7 +41,9 @@
 - `fact` 使用最多 32 个查询词项匹配按主题 ID 和证据版本排列的最多 512 条有效证据。还有证据未扫描时，`fact_scan_exhausted` 为 `true`。指定完整 `identity` 可跳过扫描。词项命中标为 `unverified`，精确身份命中标为 `caller_identity_exact_match`。结果包含事实版本和所用来源的字节区间。
 - `experience` 使用已发布内容的全文索引，每条经验返回结论、解释、适用条件和一个发布分块引用。直接提交的经验还返回 `publication`，包含选定依据和提交记录。它记录发布者声明和知识版本的有效性。调用方传入的 `applicability_context` 逐字匹配全部原始条件时标为 `caller_context_exact_match`，否则标为 `unverified`。
 
-两类结果在同一个最终授权快照内检查来源有效性。经验的发布分块引用可直接用于会话归档的 `used_evidence`。
+统一召回还返回 `evidence`（会话自动保存及其他原始记忆分块）和 `authored`（成员明确保存的私有记忆）两类，每类沿用 `limit`。`evidence` 含 `memory_id`、`version`、`content` 和可归档的 `citation`；已经返回归纳事实的同身份分块不重复交付。`authored` 含 `memory_id`、`version`、`identity`、`content`，最终事务复核该成员的当前版本；其独立扫描截断用 `authored_scan_exhausted` 标明。
+
+所有结果在同一个最终授权快照内检查归属、当前版本与来源有效性。经验和原始记忆的分块引用可直接用于会话归档的 `used_evidence`。
 
 ## 事实详情和撤回
 

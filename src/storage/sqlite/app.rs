@@ -166,19 +166,31 @@ impl SqliteTx {
         &mut self,
         identity: &crate::memory_identity::MemoryIdentity,
     ) -> StorageResult<Option<Uuid>> {
+        let owner = if super::deployment::is_admin_actor(self.principal_id) {
+            None
+        } else {
+            Some(self.private_key_id().await?)
+        };
         let key = identity
             .key(self.scope)
             .map_err(|_| StorageError::Conflict("invalid memory identity".into()))?;
         let row = sqlite_db::query(
-            "SELECT id,kind,identity_key,identity_json FROM oc_assets WHERE tenant_id=? AND workspace_id=? AND identity_key=? AND kind='memory' AND NOT deleted",
+            "SELECT id,kind,identity_key,identity_json FROM oc_assets WHERE tenant_id=? AND workspace_id=? AND identity_key=? AND (? IS NULL OR created_by=?) AND kind='memory' AND NOT deleted ORDER BY id LIMIT 2",
         )
         .bind(self.scope.tenant_id)
         .bind(self.scope.workspace_id)
         .bind(key)
-        .fetch_optional(&mut *self.tx)
+        .bind(owner)
+        .bind(owner)
+        .fetch_all(&mut *self.tx)
         .await
         .map_err(sqlite_err)?;
-        let Some(row) = row else {
+        if row.len() > 1 {
+            return Err(StorageError::Conflict(
+                "select an exact memory ID for this identity".into(),
+            ));
+        }
+        let Some(row) = row.into_iter().next() else {
             return Ok(None);
         };
         let asset = row.try_get("id").map_err(sqlite_err)?;

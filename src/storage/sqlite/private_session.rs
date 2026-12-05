@@ -2,6 +2,70 @@
 use super::*;
 
 impl SqliteTx {
+    /// Memory assets store their stable logical owner in created_by. Knowledge
+    /// stays workspace-scoped. Resolve visibility inside the caller's snapshot.
+    pub(super) async fn readable_assets(
+        &mut self,
+        ids: &[Uuid],
+    ) -> StorageResult<std::collections::HashSet<Uuid>> {
+        if super::deployment::is_admin_actor(self.principal_id) {
+            return Ok(ids.iter().copied().collect());
+        }
+        let rows = super::read_model::rows_by_ids(
+            &mut self.tx,
+            self.scope,
+            "oc_assets",
+            "id,kind IS 'memory' AS private",
+            "id",
+            ids,
+        )
+        .await?;
+        #[cfg(feature = "host")]
+        let learning = self.learning_route_membership(ids).await?.is_learning;
+        let mut private = Vec::new();
+        let mut readable = std::collections::HashSet::new();
+        for row in rows {
+            let id: Uuid = row.try_get("id").map_err(sqlite_err)?;
+            let is_private: bool = row.try_get("private").map_err(sqlite_err)?;
+            #[cfg(feature = "host")]
+            let is_private = is_private || learning.contains(&id);
+            if is_private {
+                private.push(id);
+            } else {
+                readable.insert(id);
+            }
+        }
+        if !private.is_empty() {
+            let owner = self.private_key_id().await?;
+            for row in super::read_model::rows_by_ids(
+                &mut self.tx,
+                self.scope,
+                "oc_assets",
+                "id,created_by",
+                "id",
+                &private,
+            )
+            .await?
+            {
+                if row
+                    .try_get::<Option<Uuid>>("created_by")
+                    .map_err(sqlite_err)?
+                    == Some(owner)
+                {
+                    readable.insert(row.try_get("id").map_err(sqlite_err)?);
+                }
+            }
+        }
+        Ok(readable)
+    }
+
+    pub(super) async fn require_memory_reader(&mut self, asset: Uuid) -> StorageResult<()> {
+        if !self.readable_assets(&[asset]).await?.contains(&asset) {
+            return Err(StorageError::NotFound);
+        }
+        Ok(())
+    }
+
     /// Stable identity survives only an explicitly authorized credential rotation.
     pub async fn private_key_id(&mut self) -> StorageResult<Uuid> {
         self.check_permission(Permission::Read).await?;
@@ -70,6 +134,41 @@ impl SqliteTx {
     }
     /// Private job details are visible only to the bound logical key.
     pub(super) async fn require_private_job(&mut self, job: Uuid) -> StorageResult<()> {
+        let job_owner: Option<(Option<Uuid>, String, Uuid)> = sqlite_db::query_as(
+            "SELECT asset_id,operation,created_by FROM oc_jobs WHERE tenant_id=? AND workspace_id=? AND id=?",
+        )
+        .bind(self.scope.tenant_id)
+        .bind(self.scope.workspace_id)
+        .bind(job)
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(sqlite_err)?;
+        if let Some((asset, operation, creator)) = job_owner {
+            // These parent jobs have no asset yet, but their receipts contain
+            // private memory results. Resolve the original credential so that
+            // authorized rotation retains access without exposing peer jobs.
+            if matches!(
+                operation.as_str(),
+                "consolidate_memory" | "semantic_extract"
+            ) && !super::deployment::is_admin_actor(self.principal_id)
+            {
+                let owner: Option<Uuid> = sqlite_db::query_scalar(
+                    "SELECT logical_key_id FROM oc_api_keys WHERE tenant_id=? AND workspace_id=? AND id=?",
+                )
+                .bind(self.scope.tenant_id)
+                .bind(self.scope.workspace_id)
+                .bind(creator)
+                .fetch_optional(&mut *self.tx)
+                .await
+                .map_err(sqlite_err)?;
+                if owner != Some(self.private_key_id().await?) {
+                    return Err(StorageError::NotFound);
+                }
+            }
+            if let Some(asset) = asset {
+                self.require_memory_reader(asset).await?;
+            }
+        }
         if self.require_private_memory_promotion(job).await? {
             return Ok(());
         }

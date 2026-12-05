@@ -148,7 +148,7 @@ export function deploymentConsole(root: HTMLElement, account: string, signal: Ab
     });
     const assets = (kind: Asset["kind"]) => show(label(kind), (target, viewSignal) => {
       const bases = kind === "knowledge" ? knowledgeBaseControls(base, viewSignal, loadKnowledge) : undefined;
-      target.append(el("div", "actions",
+      if (kind === "knowledge") target.append(el("div", "actions",
         button(`新建${label(kind)}`, () => editor(kind, editContext(kind, viewSignal), undefined, base,
           bases && { choices: bases.choices(), selected: bases.selected() }))));
       if (!bases) {

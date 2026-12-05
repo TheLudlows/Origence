@@ -8,7 +8,7 @@ This document defines explicit memory domain rules. See [controlled extraction](
 
 | Field | Rule |
 | --- | --- |
-| scope | tenant/workspace are authentication-derived. The authorized principal differs from the described subject. |
+| scope | tenant/workspace and stable logical key are authentication-derived. Memories belong to that key. The authorized principal differs from the described subject. |
 | subject | kind + stable_id. Names, aliases, and similarity are not unique identities. |
 | predicate | A controlled property managed by the workspace. Valid syntax does not indicate registration. |
 | context | Explicit applicability conditions, canonically encoded and exactly matched. Different conditions such as production and test stay separate. |
@@ -19,6 +19,7 @@ This document defines explicit memory domain rules. See [controlled extraction](
 [MemoryIdentity](../../src/memory_identity.rs) encodes version, scope, subject, predicate, and sorted context in a fixed JSON tuple, then hashes with SHA-256 and prefix `memory-identity:v1:`. It does not fold case or Unicode or include body, principal, or version preconditions.
 
 Semantic similarity grants no right to overwrite, bind aliases, or merge subjects.
+Storage identity slots are partitioned by stable logical key in addition to the canonical identity key. Different keys in the same workspace can retain the same identity independently.
 
 ## Property registry
 

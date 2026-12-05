@@ -3,6 +3,26 @@ use super::read_model::{self, AssociationKey};
 use super::*;
 
 impl SqliteTx {
+    #[cfg(feature = "host")]
+    pub(crate) async fn insert_private_learning_asset(
+        &mut self,
+        title: &str,
+    ) -> StorageResult<Uuid> {
+        let owner = self.private_key_id().await?;
+        let id = self.insert_knowledge_asset_inner(title, None).await?;
+        sqlite_db::query(
+            "UPDATE oc_assets SET created_by=? WHERE tenant_id=? AND workspace_id=? AND id=?",
+        )
+        .bind(owner)
+        .bind(self.scope.tenant_id)
+        .bind(self.scope.workspace_id)
+        .bind(id)
+        .execute(&mut *self.tx)
+        .await
+        .map_err(sqlite_err)?;
+        Ok(id)
+    }
+
     pub(super) async fn insert_knowledge_asset_inner(
         &mut self,
         title: &str,
@@ -89,7 +109,7 @@ impl SqliteTx {
         version: Option<i32>,
     ) -> StorageResult<Value> {
         let asset = sqlite_db::query(
-            "SELECT id,kind,identity_key,identity_json,knowledge_base_id,fact_key IS NULL AS no_fact_key, \
+            "SELECT id,kind,identity_key,identity_json,knowledge_base_id,created_by,fact_key IS NULL AS no_fact_key, \
                 COALESCE(?,current_version) AS requested_version \
              FROM oc_assets WHERE tenant_id=? AND workspace_id=? AND id=? AND NOT deleted",
         )
@@ -123,6 +143,7 @@ impl SqliteTx {
         .ok_or(StorageError::NotFound)?;
         let asset = asset.ok_or(StorageError::NotFound)?;
         let root = roots.first().ok_or(StorageError::NotFound)?;
+        self.require_memory_reader(id).await?;
         // Explicit history never decodes current_version. Preserve the old
         // selected tuple's field order after all native root predicates.
         let asset_id: Uuid = asset.try_get("id").map_err(sqlite_err)?;
@@ -166,6 +187,13 @@ impl SqliteTx {
             "identity": identity,
             "normalization_status": normalization_status,
         });
+        if kind == "memory" {
+            value["owner_logical_key_id"] = json!(
+                asset
+                    .try_get::<Option<Uuid>>("created_by")
+                    .map_err(sqlite_err)?
+            );
+        }
         if kind == "knowledge" {
             value["knowledge_base_id"] = json!(
                 asset

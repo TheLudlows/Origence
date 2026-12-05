@@ -975,7 +975,12 @@ impl SqliteTx {
             .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(fingerprint(candidate)?)
             .bind(include_accepted)
             .fetch_all(&mut *self.tx).await.map_err(sqlite_err)?;
+        let assets: Vec<_> = rows.iter().map(|(_, asset, _, _)| *asset).collect();
+        let readable = self.readable_assets(&assets).await?;
         for (id, asset, source, body) in rows {
+            if !readable.contains(&asset) {
+                continue;
+            }
             let stored: LearningCandidate = decode(&body)?;
             if stored.statement != candidate.statement || stored.conditions != candidate.conditions
             {

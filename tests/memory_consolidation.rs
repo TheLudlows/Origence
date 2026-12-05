@@ -778,6 +778,34 @@ async fn conflicting_evidence_and_withdrawal_stay_within_the_exact_scope() {
         recall(&fixture.service, &other, "境内", None, DECEMBER_START).await,
         Err(AppError::NotFound)
     ));
+    let admin = fixture
+        .service
+        .engine
+        .relational()
+        .rotate_deployment_admin()
+        .await
+        .unwrap();
+    let peer_key = fixture
+        .service
+        .issue_deployment_workspace_key(&admin, fixture.auth.workspace_id)
+        .await
+        .unwrap();
+    let peer = fixture
+        .service
+        .auth(peer_key["token"].as_str().unwrap())
+        .await
+        .unwrap();
+    assert!(matches!(
+        fixture
+            .service
+            .job(&peer, id(&disputed_source, "job_id"))
+            .await,
+        Err(AppError::NotFound)
+    ));
+    assert!(matches!(
+        recall(&fixture.service, &peer, "境内", None, DECEMBER_START).await,
+        Err(AppError::NotFound)
+    ));
 
     let removed = id(&disputed_source, "source_event_id");
     fixture
@@ -835,6 +863,28 @@ async fn conflicting_evidence_and_withdrawal_stay_within_the_exact_scope() {
         ));
     }
     assert_eq!(fixture.stub.calls.load(Ordering::SeqCst), 4);
+    let rotated = fixture
+        .service
+        .engine
+        .relational()
+        .rotate_workspace_key(
+            Scope {
+                tenant_id: fixture.auth.tenant_id,
+                workspace_id: fixture.auth.workspace_id,
+            },
+            fixture.auth.id,
+        )
+        .await
+        .unwrap();
+    let rotated = fixture.service.auth(&rotated.token).await.unwrap();
+    assert_eq!(
+        fixture
+            .service
+            .job(&rotated, id(&disputed_source, "job_id"))
+            .await
+            .unwrap()["state"],
+        "completed"
+    );
 }
 
 #[tokio::test]

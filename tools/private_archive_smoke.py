@@ -293,7 +293,10 @@ def run_contract(binary, root, model, anyseek):
             listing = host.request(route + f"?after={listed['next_after']}")
             assert listing["turns"][0]["question"] == rich["question"]
             assert listing["turns"][0]["answer"] == rich["answer"]
-            assert host.request(route + "/" + rich["turn_id"]) == listing["turns"][0]
+            listed_turn = dict(listing["turns"][0])
+            extraction = listed_turn.pop("memory_extraction")
+            assert extraction["id"] == saved[2]["memory_job_id"]
+            assert host.request(route + "/" + rich["turn_id"]) == listed_turn
             assert host.request(route, turn) == saved[0]
             original = host.request(f"/v1/events/{saved[0]['source_event_id']}")
             assert json.loads(original["content"]) == {"question": turn["question"], "answer": turn["answer"]}

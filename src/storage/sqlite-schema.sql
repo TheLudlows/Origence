@@ -84,10 +84,10 @@ CREATE TABLE oc_assets (
 );
 CREATE INDEX oc_assets_knowledge_base ON oc_assets(tenant_id, workspace_id, knowledge_base_id, id)
 WHERE knowledge_base_id IS NOT NULL;
-CREATE UNIQUE INDEX oc_memory_fact_slot ON oc_assets(tenant_id, workspace_id, fact_key)
+CREATE UNIQUE INDEX oc_memory_fact_slot ON oc_assets(tenant_id, workspace_id, created_by, fact_key)
 WHERE kind = 'memory';
 -- Tombstones retain their identity slot; deletion must not release this key.
-CREATE UNIQUE INDEX oc_memory_identity_slot ON oc_assets(tenant_id, workspace_id, identity_key)
+CREATE UNIQUE INDEX oc_memory_identity_slot ON oc_assets(tenant_id, workspace_id, created_by, identity_key)
 WHERE identity_key IS NOT NULL;
 
 CREATE TABLE oc_versions (

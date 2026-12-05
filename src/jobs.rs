@@ -89,7 +89,7 @@ pub enum JobPayload {
         format: String,
         embedding_profile: Option<String>,
     },
-    ArchiveCandidatePublish {
+    ArchiveMemorySave {
         archive_extract_job: Uuid,
         embedding_profile: Option<String>,
     },
@@ -165,9 +165,7 @@ impl JobPayload {
             return Err(AppError::Invalid("unsupported job payload schema".into()));
         }
         let discriminator = match kind {
-            JobKind::Publish if object.contains_key("archive_extract_job") => {
-                "archive_candidate_publish"
-            }
+            JobKind::Publish if object.contains_key("archive_extract_job") => "archive_memory_save",
             JobKind::Extract => "archive_extract",
             _ => kind.as_str(),
         };
@@ -204,7 +202,7 @@ impl JobPayload {
                 session_id,
                 ..
             } if archive_turn.is_nil() || session_id.is_nil() => Err(invalid_payload()),
-            Self::ArchiveCandidatePublish {
+            Self::ArchiveMemorySave {
                 archive_extract_job,
                 ..
             } if archive_extract_job.is_nil() => Err(invalid_payload()),
@@ -264,7 +262,7 @@ impl JobPayload {
 
     pub const fn kind(&self) -> JobKind {
         match self {
-            Self::Publish { .. } | Self::ArchiveCandidatePublish { .. } => JobKind::Publish,
+            Self::Publish { .. } | Self::ArchiveMemorySave { .. } => JobKind::Publish,
             Self::Ingest { .. } => JobKind::Ingest,
             Self::Restore { .. } => JobKind::Restore,
             Self::ArchiveExtract { .. } => JobKind::Extract,
@@ -290,7 +288,7 @@ impl JobPayload {
             | Self::Restore {
                 embedding_profile, ..
             }
-            | Self::ArchiveCandidatePublish {
+            | Self::ArchiveMemorySave {
                 embedding_profile, ..
             }
             | Self::SemanticPublish {
@@ -330,7 +328,7 @@ impl JobPayload {
             Self::Restore {
                 expected_version, ..
             } => Some(*expected_version),
-            Self::ArchiveCandidatePublish { .. }
+            Self::ArchiveMemorySave { .. }
             | Self::ArchiveExtract { .. }
             | Self::SemanticExtract { .. }
             | Self::Improve { .. }
@@ -431,7 +429,7 @@ mod tests {
                 json!({"schema_version":1,"archive_turn":"00000000-0000-0000-0000-000000000001","session_id":"00000000-0000-0000-0000-000000000002"}),
             ),
             (
-                JobPayload::ArchiveCandidatePublish {
+                JobPayload::ArchiveMemorySave {
                     archive_extract_job: Uuid::from_u128(3),
                     embedding_profile: None,
                 },

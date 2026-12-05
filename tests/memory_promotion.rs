@@ -136,10 +136,8 @@ async fn check_promotion(
         )
         .await
         .unwrap();
-    assert_eq!(extracted["outcome"], "awaiting_retain");
-    let retained = client.call(Method::POST, "/v1/memories/retain", Some(&json!({
-        "archive_candidate": {"job_id":extraction_id,"candidate_id":extracted["result"]["candidates"][0]["candidate_id"]},
-    })), Some("retain")).await.unwrap();
+    assert_eq!(extracted["outcome"], "memories_queued");
+    let retained = extracted["result"]["memories"][0].clone();
     let mut publishing = service.clone();
     publishing.models = Models::disabled();
     assert!(worker::process_next(&publishing).await.unwrap());

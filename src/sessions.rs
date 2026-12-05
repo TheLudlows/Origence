@@ -180,12 +180,12 @@ impl Service {
         Ok((terms, embedding))
     }
 
-    pub(crate) async fn archive_candidate_status(
+    pub(crate) async fn archive_memory_status(
         &self,
         a: &AuthContext,
         source: Uuid,
     ) -> Result<Option<Value>> {
-        let mut tx = self.read(a, Permission::Write).await?;
+        let mut tx = self.read(a, Permission::Read).await?;
         let status = match tx.archive_extraction_job(source).await? {
             Some(job) => Some(tx.job_view(job).await?),
             None => None,
@@ -385,7 +385,7 @@ impl Service {
                         "archive thread membership mismatch".into(),
                     ));
                 }
-                turns.push(archive_page_fields(&mut tx, access, record).await?);
+                turns.push(archive_page_fields(&mut tx, record).await?);
             }
         }
         tx.commit().await?;
@@ -439,7 +439,7 @@ impl Service {
             }
             let view = async {
                 verify_archive_proof(&mut tx, session, record.turn, Some(&record)).await?;
-                archive_page_fields(&mut tx, access, record).await
+                archive_page_fields(&mut tx, record).await
             }
             .await;
             match view {
@@ -607,16 +607,10 @@ async fn native_archive_fields(
     Ok(value)
 }
 
-async fn archive_page_fields(
-    tx: &mut SqliteTx,
-    access: ReadAccess<'_>,
-    record: NativeArchiveTurn,
-) -> StorageResult<Value> {
+async fn archive_page_fields(tx: &mut SqliteTx, record: NativeArchiveTurn) -> StorageResult<Value> {
     let source = record.source;
     let mut value = native_archive_fields(tx, record).await?;
-    if matches!(access, ReadAccess::Deployment { .. })
-        && let Some(job) = tx.archive_extraction_job(source).await?
-    {
+    if let Some(job) = tx.archive_extraction_job(source).await? {
         value["memory_extraction"] = tx.scoped_job_view(job).await?;
     }
     Ok(value)

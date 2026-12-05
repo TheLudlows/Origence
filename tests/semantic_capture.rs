@@ -239,6 +239,15 @@ async fn semantic_capture_http_preserves_conflicts_and_requires_explicit_updates
         .authorize_deployment_workspace(&admin, a.workspace_id)
         .await
         .unwrap();
+    let peer_key = s
+        .issue_deployment_workspace_key(&admin, a.workspace_id)
+        .await
+        .unwrap();
+    let peer = s.auth(peer_key["token"].as_str().unwrap()).await.unwrap();
+    assert!(matches!(
+        s.job(&peer, id(&r, "job_id")).await,
+        Err(AppError::NotFound)
+    ));
     for mode in ["keyword", "vector", "hybrid"] {
         let found=s.search(&second,serde_json::from_value(json!({"query":"PostgreSQL","mode":mode,"memory_identity":identity("database.engine")})).unwrap()).await.unwrap();
         let hits = found["hits"].as_array().unwrap();

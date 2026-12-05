@@ -5,14 +5,14 @@ CREATE TABLE oc_memory_properties (
     FOREIGN KEY (tenant_id, workspace_id) REFERENCES oc_workspaces(tenant_id, id)
 );
 
--- Shared topics use a nil owner. Only active member topics have member_terms.
+-- Every topic belongs to a stable logical key. Authored topics use an authored:
+-- identity-key namespace; derived topics retain their evidence revisions.
 CREATE TABLE oc_long_term_memories (
     tenant_id BLOB NOT NULL, workspace_id BLOB NOT NULL, id BLOB NOT NULL,
     identity_key TEXT NOT NULL, identity_json TEXT NOT NULL,
-    owner_logical_key_id BLOB NOT NULL DEFAULT x'00000000000000000000000000000000',
+    owner_logical_key_id BLOB NOT NULL CHECK (owner_logical_key_id != x'00000000000000000000000000000000'),
     member_terms TEXT,
     current_version INTEGER NOT NULL DEFAULT 0 CHECK (current_version >= 0),
-    CHECK (member_terms IS NULL OR owner_logical_key_id != x'00000000000000000000000000000000'),
     PRIMARY KEY (tenant_id, workspace_id, id),
     UNIQUE (tenant_id, workspace_id, owner_logical_key_id, identity_key),
     FOREIGN KEY (tenant_id, workspace_id) REFERENCES oc_workspaces(tenant_id, id)

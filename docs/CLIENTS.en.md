@@ -90,13 +90,12 @@ to find a known published item. Pass the hit's `asset_id` and `version` to
 Use `context_resolve` to prepare context for an Agent. Hybrid retrieval can rerank hits using one-hop graph relationships. Use `context_search` for a hit list and `context_bundle` for an evidence bundle with pinned sources and versions.
 
 Use `context_private_memory_save` to explicitly save or correct a long-term memory for your member account. Use
-`context_private_memory_recall` to ask a question about your current private memories. Ordinary context tools retain their
-existing scope. [Private memory tool contract](API.en.md#private-member-long-term-memory)
+`context_private_memory_recall` to ask a question about your authored private memories. Unified `context_memory_recall` also includes those memories alongside your facts, experiences, and saved evidence. Other keys cannot recall them. [Private memory tool contract](API.en.md#private-member-long-term-memory)
 
 Call `context_skill_discover` explicitly to find published Skills by name or task description. After choosing a hit, use the
 same workspace Key to request its pinned download path. [Skill discovery contract](API.en.md#private-sessions-and-skills)
 
-Use `context_memory_retain` to keep an explicitly selected fact or experience in the workspace. To derive Learning from feedback, supply your own private session ID, a stable `improve_id`, and explicit applicability conditions. Reuse the same `idempotency_key` and payload on retry. Submit Retain separately after recording feedback. [Long-term memory contract](contracts/memory-consolidation.md)
+Use `context_memory_retain` to keep an explicitly selected fact or experience in your own memory. To derive Learning from feedback, supply your own private session ID, a stable `improve_id`, and explicit applicability conditions. Reuse the same `idempotency_key` and payload on retry. Submit Retain separately after recording feedback. [Long-term memory contract](contracts/memory-consolidation.md)
 
 | Symptom | Check |
 | --- | --- |
@@ -136,7 +135,7 @@ Use `--review` to submit a file explicitly for review. Required-review bases req
 
 The plugin submits paired questions and answers only. It does not create Runs or report tool and subagent events.
 
-The server automatically generates private memory candidates after a turn is archived. Use `context_turn_get` with `include_memory_candidates: true` to review them as the owning logical key. To share your chosen candidate, supply its `job_id` and `candidate_id` as `archive_candidate` to `context_memory_retain`. Workspace search can find the selected content after publication. Confirmation publishes the selected content without scheduling fact consolidation by identity or effective date. [Retain contract](contracts/memory-consolidation.md#写入)
+After archiving, the server automatically extracts and saves the stable logical key's own memories without individual confirmation. Use `context_turn_get` with `include_memory_status: true` to inspect extraction and save jobs. The same key can retrieve memories across clients; other keys in the same workspace cannot read them. Sharing requires knowledge promotion with review and publication. [Memory contract](contracts/memory-consolidation.md#写入)
 
 With a writable key, a fresh `origence-setup install` archives new turns from any directory by default, including your home directory, and shows the destination workspace name.
 Setup reruns reuse the saved scope. Use `--turn-sync-project <directory>` to limit archiving to one project or `--turn-sync-all-projects` to switch to all directories.
