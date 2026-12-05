@@ -19,6 +19,7 @@ const agents = {
 };
 const usage = `Usage: origence-setup install [--agent claude|codex|both] [--endpoint URL] [--token KEY | --from-env]
        origence-setup uninstall [--json]
+       origence-setup upload --file PATH --knowledge-base UUID
 
 --agent CLIENT             Install Claude Code (default), Codex, or both
 --endpoint URL             Origence API origin, without /mcp (default ${defaultEndpoint})
@@ -219,8 +220,13 @@ async function install(state, args) {
   });
 }
 
-await runInstaller({
-  name: "origence-setup", scope: "agent", usage, install, uninstall,
-  strings: ["agent", "endpoint", "token", "claude", "codex", "turn-sync-project"],
-  flags: ["turn-sync-all-projects", "no-turn-sync"],
-});
+if (process.argv[2] === "upload") {
+  const { uploadKnowledge } = await import("./installer/knowledge.mjs");
+  await uploadKnowledge(process.argv.slice(3));
+} else {
+  await runInstaller({
+    name: "origence-setup", scope: "agent", usage, install, uninstall,
+    strings: ["agent", "endpoint", "token", "claude", "codex", "turn-sync-project"],
+    flags: ["turn-sync-all-projects", "no-turn-sync"],
+  });
+}

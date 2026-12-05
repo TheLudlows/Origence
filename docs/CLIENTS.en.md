@@ -106,6 +106,30 @@ Use `context_memory_retain` to keep an explicitly selected fact or experience in
 | `401` or `authentication required` | Ask the administrator to verify the key is valid and belongs to the intended workspace. |
 | Two Origence servers appear | Check for an older standalone registration and disable the duplicate. |
 
+### Upload a local file to a knowledge base
+
+Run this command in the local terminal where you use Claude Code or Codex. Use the
+same `OC_SERVER_URL` and `OC_API_KEY` as the client. Set `OC_WORKSPACE_ID` if you want
+to check the workspace. Find the knowledge base UUID in the console or via
+`GET /v1/knowledge-bases`.
+
+```sh
+origence-setup upload --file "docs/runbook.md" --knowledge-base "9aadb6b6-637f-4aaf-8a26-9f7c617f799a"
+```
+
+The command reads one selected Text, Markdown, or PDF file, up to 10 MiB, uses its
+name as the document title, and sends its bytes directly to Origence over HTTP.
+After publication, both clients can search with that `knowledge_base_id` and use
+`context_get` to read a pinned version.
+
+The receipt includes the job, asset, source event, and original file IDs, plus
+`job_path` and `file_path`. The command waits briefly for publication.
+`state: "published"` means the job completed publication. If the state is `accepted`,
+check `job_path` with the same key. To recover a lost receipt, rerun with the same
+filename, bytes, destination, and logical key. For a failed job, use the existing
+`/retry` endpoint under `job_path` and check the original job. See the
+[job API and read visibility](API.en.md#jobs-and-read-visibility).
+
 ### Automatic session archiving
 
 The plugin submits paired questions and answers only. It does not create Runs or report tool and subagent events.
