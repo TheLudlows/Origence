@@ -77,8 +77,8 @@ class ReviewFixture:
             time.sleep(.12)
         raise RuntimeError("review job did not settle")
 
-    def document(self, format, count, marker, date="2026-12-05"):
-        lines = ["Scope: production", f"Effective: {date}", f"{marker} shipment limit is {count} units."]
+    def document(self, format, count, marker, date="2026-12-05", scope="production"):
+        lines = [f"Scope: {scope}", f"Effective: {date}", f"{marker} shipment limit is {count} units."]
         raw = text_pdf(lines) if format == "pdf" else ("\n".join(lines)+"\n").encode()
         title=marker + " handover"
         if format == "text":
@@ -144,6 +144,7 @@ def exercise(host, admin, temp):
         if format=='pdf': assert draft['parts'][0]['locator']['page']==1
         f.publish(id,status=409)
         assert f.decide(draft,key="approve-"+format)['state']=='approved'
+        approved_at = time.monotonic()
         assert f.decide(draft,key="approve-"+format)['state']=='approved'
         assert reader.tool("context_search",query)['hits']==[]
         now=time.monotonic()
@@ -153,7 +154,9 @@ def exercise(host, admin, temp):
         asset=published['asset_id']
         hits=reader.tool("context_search",query)['hits']
         assert len(hits)==1 and hits[0]['version']==1 and '100' in hits[0]['content']
-        print(f"review {format}: publish→first observed search {(time.monotonic()-now)*1000:.0f} ms",flush=True)
+        observed = time.monotonic()
+        print(f"review {format}: approve→first observed search {(observed-approved_at)*1000:.0f} ms; "
+              f"publish→first observed search {(observed-now)*1000:.0f} ms", flush=True)
         file_id=f.read(id)['published_file_id']
         if format!='text': assert f.request(f.reader,f"/v1/files/{file_id}",raw=True)==raw
         f.member(f"/v1/assets/{asset}/restore",{"target_version":1,"expected_version":1,"reason":"fixture"},status=409)
@@ -188,15 +191,28 @@ def exercise(host, admin, temp):
 
     marker="closedscopefixture"
     anchor, _=f.document('text',100,marker)
-    base=f.draft(anchor)['draft_id'];f.job(f.submit(base));f.decide(f.read(base));f.job(f.publish(base))
+    base = f.draft(anchor)['draft_id']
+    f.job(f.submit(base))
+    f.decide(f.read(base))
+    f.job(f.publish(base))
     same,_=f.document('text',80,marker)
-    candidate=f.draft(same)['draft_id'];f.job(f.submit(candidate))
+    candidate = f.draft(same)['draft_id']
+    f.job(f.submit(candidate))
     assert 'possible_conflict' in {item['kind'] for item in f.read(candidate)['evidence']['overlap']['hints']}
-    later,_=f.document('text',75,marker,date="2026-12-06")
-    later_id=f.draft(later)['draft_id'];f.job(f.submit(later_id))
-    assert 'possible_conflict' not in {item['kind'] for item in f.read(later_id)['evidence']['overlap']['hints']}
+    for variant in ({"date":"2026-12-06"}, {"scope":"staging"}):
+        modified, _ = f.document('text',75,marker,**variant)
+        modified_id = f.draft(modified)['draft_id']
+        f.job(f.submit(modified_id))
+        assert 'possible_conflict' not in {item['kind'] for item in f.read(modified_id)['evidence']['overlap']['hints']}
 
-    repeated=f.draft(anchor)['draft_id'];f.job(f.submit(repeated))
+    dense = f.draft({'title':'Capped overlap','format':'text','content':
+        'Scope: production\nEffective: 2026-12-05\n'+'internalrepeat shipment limit is 25 units.\n'*16})['draft_id']
+    f.job(f.submit(dense))
+    overlap = f.read(dense)['evidence']['overlap']
+    assert overlap['complete'] is False and len(overlap['hints']) == 12
+
+    repeated = f.draft(anchor)['draft_id']
+    f.job(f.submit(repeated))
     assert 'duplicate' in {item['kind'] for item in f.read(repeated)['evidence']['overlap']['hints']}
     attachment=f.member('/v1/knowledge-review-files?name=broken.pdf&format=pdf',b'%PDF-1.4 invalid fixture')
     broken=f.draft({'title':'Broken PDF','format':'pdf','attachment_id':attachment['attachment_id']})['draft_id']
@@ -207,7 +223,8 @@ def exercise(host, admin, temp):
     admin_base=f"{ADMIN}/{f.space}"
     submitted=f.request(admin,admin_base+'/knowledge-reviews',{'knowledge_base_id':f.library,
         'document':{'title':'Admin own fixture','format':'text','content':'adminownreviewfixture'}})
-    draft_id=submitted['draft_id'];admin_path=f.admin_review(draft_id)
+    draft_id = submitted['draft_id']
+    admin_path = f.admin_review(draft_id)
     admin_prep=f.request(admin,admin_path+'/action',{'expected_revision':1,'action':'submit'})
     f.job(admin_prep,credential=admin,base=admin_base)
     admin_draft=f.request(admin,admin_path)

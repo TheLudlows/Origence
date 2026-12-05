@@ -160,18 +160,27 @@ pub(crate) fn compare(
     let mut hints = Vec::new();
     for rule in &rules_new {
         let signature = (rule.scope, rule.date, rule.text);
-        if let Some(earlier) = exact.insert(signature, rule)
-            && hints.len() < MAX_HINTS
-        {
-            hints.push(json!({"kind":"repeated_in_draft","draft":location(rule),"other":location(earlier)}));
+        if let Some(earlier) = exact.insert(signature, rule) {
+            if hints.len() == MAX_HINTS {
+                complete = false;
+            } else {
+                hints.push(json!({"kind":"repeated_in_draft","draft":location(rule),"other":location(earlier)}));
+            }
         }
         if !rule.scope.is_empty()
             && !rule.date.is_empty()
             && let Some((head, value, tail)) = numeric_rule(rule.text)
         {
-            numeric
+            let (earlier_value, earlier) = numeric
                 .entry((rule.scope, rule.date, head, tail))
                 .or_insert((value, rule));
+            if *earlier_value != value {
+                if hints.len() == MAX_HINTS {
+                    complete = false;
+                } else {
+                    hints.push(json!({"kind":"possible_conflict","draft":location(rule),"other":location(earlier)}));
+                }
+            }
         }
     }
     for (source, chunks) in candidates {

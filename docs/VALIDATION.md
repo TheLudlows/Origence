@@ -15,8 +15,8 @@ Linux、Rust 1.98.0、Node.js 24、全新合成工作空间。真实独立 AnySe
 
 - `python3 tools/knowledge_review_smoke.py --binary <embedded>` 或 `python3 tools/anyseek_smoke.py --anyseek-binary <pinned-anyseek_server> --run python3 tools/knowledge_review_smoke.py --binary <host-only>`。HTTP、上传 CLI 和真实 MCP 覆盖 Text、Markdown、带文本层 PDF 的首次入库和更新，强制策略、跨空间和同空间其他成员隔离、旧批准失效、原始附件、同范围同日期的疑似冲突以及发布与撤回。
 - 用上述宿主分别运行 `CHROMIUM=<chromium> NODE_PATH=<Playwright node_modules> python3 tools/knowledge_review_smoke.py --browser --binary <origence>`。独立模式沿用同一 AnySeek 夹具与命令。
-- `cargo test --locked --offline --test local knowledge_review::` 和独立模式的 `cargo test --locked --offline --no-default-features --features host --test anyseek knowledge_review:: -- --include-ignored --test-threads=1` 使用实际 AnySeek 复验抢占、丢回执、取消作业和重启。独立模式同时用现有代理在写入失败及原生写入后变更策略时断言保持旧版。Windows 浏览器专项、真实模型质量和企业目标环境单列。
-- 初轮 Linux 合成观察中，显式发布请求到首次观察到按库命中为 179–229 ms，撤回请求到首次观察到无命中为 23–40 ms。发布测量包含约 120 ms 的作业轮询。它们是回环测试观察值，不提供性能基线或 SLO。
+- `cargo test --locked --offline --test local knowledge_review::` 和独立模式的 `cargo test --locked --offline --no-default-features --features host --test anyseek knowledge_review:: -- --include-ignored --test-threads=1` 使用实际 AnySeek 复验抢占、丢回执、取消作业和重启。嵌入式模式关闭真实索引再重开，同一作业恢复并只创建一个新版本。独立模式用现有代理在写入失败及原生写入后变更策略时断言保持旧版。Windows 浏览器专项、真实模型质量和企业目标环境单列。
+- Linux 双模式的 6 个新文档合成观察中，批准响应到首次按库命中为 178–221 ms，紧接着的显式发布请求到命中为 163–198 ms，撤回请求到新检索无命中为 26–88 ms。批准后立即发起显式发布，发布测量包含约 120 ms 作业轮询。这些回环观察没有性能基线或 SLO。
 
 ## 2026-12-05 · 客户端本地文件上传（#218 B2）
 

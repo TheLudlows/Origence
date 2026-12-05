@@ -197,6 +197,7 @@ async function render() {
     return;
   }
   const title = page === "global-knowledge" ? "共享发布" : page === "memory-promotion" ? "晋升草稿"
+    : page === "knowledge-review" ? "知识评审"
     : pages.find(([key]) => key === page)?.[1] ?? "内容详情";
   const nav = el("nav");
   nav.setAttribute("aria-label", "主导航");

@@ -37,11 +37,15 @@ export async function knowledgeReviewPage(root: HTMLElement, id: string, ctx: Vi
   root.replaceChildren(heading("知识评审", id), view);
   const keyFor = idempotencyKey(), fileKey = idempotencyKey();
   const signal = ctx.signal;
+  let jobScope: AbortController | undefined;
   const load = () => api.get<Draft>(path, signal);
   render(await load());
 
   function render(draft: Draft) {
     if (signal.aborted) return;
+    jobScope?.abort();
+    jobScope = new AbortController();
+    const jobSignal = AbortSignal.any([signal, jobScope.signal]);
     const feedback = el("div");
     const details = el("p", "", `${stages[draft.state] ?? draft.state} · 修订 ${draft.revision} · ${draft.base_version ? `基于 v${draft.base_version}` : "首次入库"}`);
     const actions = el("div", "actions");
@@ -85,7 +89,7 @@ export async function knowledgeReviewPage(root: HTMLElement, id: string, ctx: Vi
     append(draft.parts);
     more.hidden = next === null;
     const job = el("div");
-    const evidence = renderEvidence(draft);
+    const evidence = renderEvidence(draft, ctx);
     view.replaceChildren(panel(draft.document.title, details,
       el("p", "muted", `知识库 ${draft.knowledge_base_id}`),
       el("p", "mono", `原件 SHA-256 ${draft.original_sha256}`),
@@ -123,26 +127,34 @@ export async function knowledgeReviewPage(root: HTMLElement, id: string, ctx: Vi
         el("div", "actions", button("批准此修订", () => decide(true), "primary"), button("拒绝此修订", () => decide(false)))));
     }
     const jobId = draft.state === "preparing" ? draft.prepare_job_id : draft.state === "queued" ? draft.publish_job_id : null;
-    if (jobId && draft.can_edit) void trackJob({ job_id: jobId }, job, ctx, base,
-      { review: true, onTerminal: job => { if (job.state === "completed" || job.state === "cancelled") void run(async () => {}); } });
+    if (jobId) void trackJob({ job_id: jobId }, job, { ...ctx, signal: jobSignal }, base, {
+      review: true, readOnly: !draft.can_edit,
+      onTerminal: settled => {
+        if (settled.state !== "completed" && settled.state !== "cancelled") return;
+        void load().then(latest => {
+          if (!jobSignal.aborted && (latest.state !== draft.state || latest.current_revision !== draft.current_revision)) render(latest);
+        }).catch(error => { if (!signal.aborted) message(feedback, error); });
+      },
+    });
   }
 }
 
-function renderEvidence(draft: Draft) {
+function renderEvidence(draft: Draft, ctx: ViewContext) {
   if (draft.evidence_stale) return el("p", "error", "比较所用的原文已失效，请提交新的修订。");
   if (!draft.evidence) return null;
   const { diff, overlap } = draft.evidence;
   const quote = (item: Quote) => el("pre", "", `${item.page ? `第 ${item.page} 页` : `第 ${item.line ?? 1} 行`}${item.scope ? ` · ${item.scope}` : ""}${item.effective ? ` · 生效 ${item.effective}` : ""}\n${item.quote}${item.quote_truncated ? "…" : ""}`);
-  const refs = (source: Source) => `原文 ${source.asset} · v${source.version} · ${source.source_event_id}`;
+  const reference = (source: Source) => el("div", "", el("p", "muted", `原文 ${source.asset} · v${source.version} · ${source.source_event_id}`),
+    button(`查看固定引用 v${source.version}`, () => ctx.navigate("asset", source.asset, source.version), "link"));
   const hintLabels: Record<string, string> = { duplicate: "重复片段", possible_conflict: "疑似冲突", repeated_in_draft: "稿内重复" };
   return el("div", "",
-    panel("版本差异", diff.baseline ? el("p", "muted", refs(diff.baseline)) : el("p", "muted", "首次入库"),
+    panel("版本差异", diff.baseline ? reference(diff.baseline) : el("p", "muted", "首次入库"),
       el("div", "columns", panel(`原有片段（${diff.removed_count}）`, ...diff.removed.map(quote)),
         panel(`新片段（${diff.added_count}）`, ...diff.added.map(quote))),
       diff.preview_complete ? null : el("p", "muted", "差异预览已截断，可用原文分页和原件复核。")),
     panel("同库重复与疑似冲突", el("p", "muted", `检查了 ${overlap.candidates_checked} 个同库版本${overlap.complete ? "" : "，检查受范围或大小限制"}。`),
       ...overlap.hints.map(hint => el("div", "", el("h4", "", hintLabels[hint.kind] ?? hint.kind),
-        hint.source ? el("p", "muted", refs(hint.source)) : null, quote(hint.other), quote(hint.draft)))));
+        hint.source ? reference(hint.source) : null, quote(hint.other), quote(hint.draft)))));
 }
 
 export function deploymentKnowledgeReviews(root: HTMLElement, base: string, ctx: ViewContext) {
@@ -178,6 +190,7 @@ export function deploymentKnowledgeReviews(root: HTMLElement, base: string, ctx:
   void readKnowledgeBases(base, signal).then(bases => {
     bases.forEach(base => selector.append(new Option(base.name, base.knowledge_base_id)));
   }).catch(error => { if (!signal.aborted) message(policyResult, error); });
+  let inspection: AbortController | undefined;
   let next: string | null | undefined;
   const more = button("加载下一页评审", () => loadPage(false));
   async function loadPage(reset: boolean) {
@@ -189,7 +202,11 @@ export function deploymentKnowledgeReviews(root: HTMLElement, base: string, ctx:
         `${base}/knowledge-reviews?limit=25${next ? `&after=${next}` : ""}`, signal);
       next = page.next_after;
       page.items.forEach(row => list.append(button(`${stages[row.state] ?? row.state} · r${row.revision} · ${row.draft_id}`, () => {
-        void knowledgeReviewPage(detail, row.draft_id, ctx, base, true).catch(error => { if (!signal.aborted) message(detail, error); });
+        inspection?.abort();
+        inspection = new AbortController();
+        const read = AbortSignal.any([signal, inspection.signal]);
+        void knowledgeReviewPage(detail, row.draft_id, { ...ctx, signal: read }, base, true)
+          .catch(error => { if (!read.aborted) message(detail, error); });
       })));
       if (!list.childElementCount) list.append(el("p", "muted", "当前工作区暂无提交的知识评审。"));
       more.hidden = next === null;

@@ -16,7 +16,7 @@ export async function trackJob(
   target: HTMLElement,
   ctx: ViewContext,
   base = "/v1",
-  options: { onTerminal?: (job: Job) => void; review?: boolean } = {},
+  options: { onTerminal?: (job: Job) => void; review?: boolean; readOnly?: boolean } = {},
 ) {
   if (!receipt.job_id) {
     target.replaceChildren(status(receipt.state ?? "已记录"), code(receipt));
@@ -86,9 +86,9 @@ export async function trackJob(
           current,
         );
       }
-      if (job.state === "failed" || (job.state === "cancelled" && !promotionPublication && !options.review))
+      if (!options.readOnly && (job.state === "failed" || (job.state === "cancelled" && !promotionPublication && !options.review)))
         state.append(button("重试任务", () => action("retry")));
-      if (!terminal.has(job.state))
+      if (!options.readOnly && !terminal.has(job.state))
         state.append(button("取消任务", () => action("cancel")));
       return job;
     } catch (error) {
