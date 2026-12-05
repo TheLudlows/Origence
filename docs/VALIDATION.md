@@ -3,6 +3,18 @@
 本页收录 2026-12-01 起的验证。各节所列提交为对应的验证基线。
 较早的结果见[历史验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md)。当前能力与后续工作见 [STATUS](STATUS.md)。
 
+## 2026-12-05 · PR #240 检视与主干集成
+
+实现提交 `bfe681d`，基于主干 `f458ee7`；`5fb0704` 更新归档冒烟断言。检视发现未绑定资产的 `consolidate_memory` 和 `semantic_extract` 作业结果缺少同工作区 Key 隔离。扩展已有事实归纳和语义提取测试，修复前分别复现失败；现按创建凭据解析稳定逻辑 Key，在原存储事务内校验，保留轮换访问。经验回归同时核对另一个 Key 可读共享知识、不可读私有经验、来源、作业和召回结果。未新增生产依赖或 Worker。
+
+Windows、Rust 1.98.0、Visual Studio 2026 x64，沿用下节的 `CARGO_HOME` 和 `CARGO_TARGET_DIR`。`cargo +1.98.0 test --quiet --locked --offline --lib --test local --test memory-consolidation -j 2 -- --test-threads=2` 退出 0：211 项单元、204 项 local、7 项归纳测试全部通过。主干新增的两项 local 测试一并通过。`npm.cmd --prefix ui test` 通过 30 项及 TypeScript 构建。默认和 `--no-default-features --features host` 两种模式的 `cargo +1.98.0 clippy --quiet --locked --offline --all-targets -j 2 -- -D warnings` 均退出 0；格式检查、`git diff --check` 和二进制构建通过。
+
+使用 Python 3.11.17、`CARGO_NET_OFFLINE=true` 与嵌入式真实引擎执行 `python -B tools/mcp_smoke.py --local --binary .local/issue-218-target/debug/origence.exe`，退出 0，覆盖真实 HTTP/MCP schema、统一记忆召回、知识库及评审、CLI、撤销凭据和重启。移除旧 `archive_candidate` 与 `include_memory_candidates` 断言，校验新状态字段和召回证据引用。`python -B tools/private_archive_smoke.py --binary .local/issue-218-target/debug/origence.exe` 退出 0，覆盖归档隔离、完整性、恢复与配套还原。首次运行在系统临时目录遇到 Windows 路径长度错误；将 `TEMP`、`TMP` 设为 `\\?\D:\code\Origence\.local\t` 后原脚本完整通过。
+
+首次 [Linux CI](https://github.com/TheLudlows/Origence/actions/runs/47536410332) 的严格 Clippy、默认功能测试及嵌入式启动/重启通过；归档冒烟失败于列表新增 `memory_extraction` 后与单条详情的旧全对象相等断言。`5fb0704` 保留完整问答比较并单独核对提取作业 ID。修复后的完整 Linux/Windows CI 结果以 PR 检查为准，不能把首次运行后续跳过的独立引擎步骤记为通过。
+
+手工复核新增 SQL：分别读取 `oc_jobs` 和 `oc_api_keys`，在同一事务组合，无 JOIN 或跨表相关子查询。保留部署管理员检查例外、知识晋升审核与显式发布、私有原始来源隔离。没有切换运行实例、迁移数据库或提交本地数据目录。
+
 ## 2026-12-05 · 按 Key 独享记忆与自动保存
 
 基于 `a20e58e` 及本地修改，纠正此前 UI 说明所依据的共享记忆边界：记忆及经验归稳定逻辑 Key，知识库在工作区共享。会话提取自动登记独立来源、记忆与保存作业，不再等待候选确认；移除 Retain 的 `archive_candidate` 分支，MCP 使用 `include_memory_status`。目录、精确回读、搜索、上下文、作业及原始记忆来源检查归属；结构化身份槽按 Key 区分，经验去重也只比较同一 Key。统一召回补齐 `evidence` 与 `authored`，精确身份在候选上限前过滤，最终事务复核版本与权限。管理员保留检查及撤回，移除无归属的新建记忆入口。晋升后的知识仍可由工作区成员读取，原始私有记忆及来源引用不因此开放。
