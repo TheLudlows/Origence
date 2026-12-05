@@ -100,6 +100,18 @@ codex mcp add origence --url "$env:OC_SERVER_URL/mcp" --bearer-token-env-var OC_
 | `401` 或 `authentication required` | 请管理员核对 key 所属 workspace、有效性及撤销状态。 |
 | 显示两个 Origence 服务 | 检查历史手工注册，停用重复入口后再试。 |
 
+### 从客户端上传文件到知识库
+
+在运行 Claude Code 或 Codex 的本机终端执行以下命令。使用接入时的 `OC_SERVER_URL` 和 `OC_API_KEY`，可用 `OC_WORKSPACE_ID` 核对工作空间。知识库 UUID 可在控制台或用 `GET /v1/knowledge-bases` 查询。
+
+```sh
+origence-setup upload --file "docs/runbook.md" --knowledge-base "9aadb6b6-637f-4aaf-8a26-9f7c617f799a"
+```
+
+命令只读取选定的一个 Text、Markdown 或 PDF 文件，最大 10 MiB，以文件名为文档标题。文件从本机直接发往 Origence HTTP API。之后可在两端用带相同 `knowledge_base_id` 的 `context_search` 检索，用 `context_get` 读取固定版本。
+
+回执含作业、文档、来源事件和原文件 ID，以及 `job_path` 和 `file_path`。命令短暂等待，`state: "published"` 表示该作业已完成发布。仍为 `accepted` 时可用原 Key 查询 `job_path`。若请求回执丢失，用原文件名、字节、目标库和同一逻辑 Key 重跑，复用原作业的结果。若作业失败，按原 `job_path` 加 `/retry` 发起重试并查询同一作业。参见[任务与读取可见性](API.md#任务与读取可见性)。
+
 ### 自动归档会话
 
 插件只上报配对后的问答，不创建 Run，也不上报工具和子 Agent 事件。

@@ -14,11 +14,14 @@ export function endpointUrl(input) {
   return url;
 }
 
-async function responseAt(base, path, options) {
+async function responseAt(base, path, options, operation) {
+  const timeout = AbortSignal.timeout(8000);
+  const signal = options?.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
   try {
-    return await fetch(base + path, { ...options, redirect: "manual", signal: AbortSignal.timeout(8000) });
+    return await fetch(base + path, { ...options, redirect: "manual", signal });
   } catch {
-    throw new Error(`${path} could not reach ${base}. Check the API/UI address, listener and TLS certificate.`);
+    const target = operation ? `${operation} could not reach the service` : `${path} could not reach ${base}`;
+    throw new Error(`${target}. Check the API/UI address, listener and TLS certificate.`);
   }
 }
 
@@ -39,9 +42,13 @@ async function json(response, operation) {
   catch { throw new Error(`${operation} did not return valid JSON.`); }
 }
 
+export async function requestJson(endpoint, path, operation, options) {
+  return json(await expect(await responseAt(endpoint, path, options, operation), 200, operation), operation);
+}
+
 export async function identity(endpoint, token) {
-  const response = await responseAt(endpoint, "/v1/whoami", { headers: { Authorization: "Bearer " + token } });
-  const result = await json(await expect(response, 200, "API identity"), "API identity");
+  const result = await requestJson(endpoint, "/v1/whoami", "API identity",
+    { headers: { Authorization: "Bearer " + token } });
   check(uuid.test(result.workspace_id) && uuid.test(result.id) && result.role === "workspace",
     "The API did not return an Origence workspace and key identity.");
   return result;

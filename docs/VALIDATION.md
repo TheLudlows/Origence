@@ -3,6 +3,14 @@
 本页收录 2026-12-01 起的验证。各节所列提交为对应的验证基线。
 较早的结果见[历史验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md)。当前能力与后续工作见 [STATUS](STATUS.md)。
 
+## 2026-12-05 · 客户端本地文件上传（#218 B2）
+
+服务基线 `414f44130a903427d0d861fe65cf67d96439c728`，独立 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。Linux、Node.js 24.22.1、Claude Code 2.1.330 与 Codex 0.171.0。在两种运行模式下分别用新的合成工作空间和回环 HTTP，执行 `./bin/origence-setup upload --file <合成 Markdown> --knowledge-base <目标库 UUID>`。同请求复用原文件、来源、文档和作业 ID。指定异空间库、无效 Key 或不匹配的工作空间时，命令在本机读文件前返回。损坏 PDF 的作业失败，文档没有可见版本。
+
+同空间另一成员用两个原生客户端的 MCP 按库检索并回读该命令上传的固定版本。通过回执的原文件路径回读的字节与源文件一致。相同文件上传到另一库获得独立来源，撤回原文件只移除目标库中的对应文档。客户端模型使用本机替身。Windows 上传命令和真实模型任务待验。
+
+`node --disable-warning=ExperimentalWarning --test tools/plugin-hook.test.mjs tools/knowledge-upload.test.mjs` 共 6 项通过，包括丢失提交响应后复用幂等键、无权限时不发送文件，以及失败作业不返回发布回执。两个 Origence 服务构建分别使用 `cargo build --locked --offline --bin origence -j 4` 和 `cargo build --locked --offline --no-default-features --features host --bin origence -j 4`。
+
 ## 2026-12-04 · 晋升文档的发布后复查（#218 D4）
 
 基于 [#235](https://github.com/TheLudlows/Origence/pull/235) 的 `1e1bb578c8a86cbe63c4a92df5cff6c235689e45`。原控制台转发没有放行晋升请求，成员与管理员回归均复现 404。加入明确的方法和路径后，`npm --prefix ui test` 的 30 项测试通过，成员 Cookie 仍不能调用管理员审阅。
