@@ -3,6 +3,12 @@
 本页收录 2026-12-01 起的验证。各节所列提交为对应的验证基线。
 较早的结果见[历史验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md)。当前能力与后续工作见 [STATUS](STATUS.md)。
 
+## 2026-12-05 · 控制台入口名称
+
+基于 `47da003241e6e79ac02468aa94da21c46e701c3c` 的本地 UI 文案变更：管理员入口改为「内容管理」和「Skill」，内容标签为「来源记录」「上传文件」「Skill 草稿」，Skill 页面标题明确为「Skill 审核与发布」。同步草稿提示及中英文 STATUS；不新增已发布 Skill 列表或更改 API、权限、发布行为。
+
+Windows x64、Node.js 24.15.0、Rust 1.98.0。`npm --prefix ui test` 退出 0，含 TypeScript 构建及 30 项现有测试，全部通过；仅更新现有导航测试的旧称呼，未新增文案镜像测试。`cargo +1.98.0 fmt --all -- --check`、`cargo +1.98.0 clippy --locked --offline --lib --bins -j 2 -- -D warnings` 和 `git diff --check` 均退出 0。Clippy 使用 MSVC 开发环境及隔离依赖缓存；未追加 Rust 行为测试，未新增 SQL。UI 构建已由当前本机控制台提供，本次没有另跑浏览器自动化。
+
 ## 2026-12-05 · 客户端本地文件上传（#218 B2）
 
 服务基线 `414f44130a903427d0d861fe65cf67d96439c728`，独立 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。Linux、Node.js 24.22.1、Claude Code 2.1.330 与 Codex 0.171.0。在两种运行模式下分别用新的合成工作空间和回环 HTTP，执行 `./bin/origence-setup upload --file <合成 Markdown> --knowledge-base <目标库 UUID>`。同请求复用原文件、来源、文档和作业 ID。指定异空间库、无效 Key 或不匹配的工作空间时，命令在本机读文件前返回。损坏 PDF 的作业失败，文档没有可见版本。
