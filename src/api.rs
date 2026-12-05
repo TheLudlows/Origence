@@ -3,6 +3,7 @@ mod deployment;
 mod foundation;
 mod global_knowledge;
 mod http;
+mod knowledge_review;
 mod mcp_http;
 mod memory_promotion;
 pub(crate) use foundation::skill_discovery_response;

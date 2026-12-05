@@ -29,6 +29,15 @@ Windows、Node.js `v24.15.0`、Rust `1.98.0`：`npm.cmd --prefix ui test` 退出
 
 Windows x64、Node.js 24.15.0、Rust 1.98.0。`npm --prefix ui test` 退出 0，含 TypeScript 构建及 30 项现有测试，全部通过；仅更新现有导航测试的旧称呼，未新增文案镜像测试。`cargo +1.98.0 fmt --all -- --check`、`cargo +1.98.0 clippy --locked --offline --lib --bins -j 2 -- -D warnings` 和 `git diff --check` 均退出 0。Clippy 使用 MSVC 开发环境及隔离依赖缓存；未追加 Rust 行为测试，未新增 SQL。UI 构建已由当前本机控制台提供，本次没有另跑浏览器自动化。
 
+## 2026-12-05 · 知识评审（#237 P0）
+
+Linux、Rust 1.98.0、Node.js 24、全新合成工作空间。真实独立 AnySeek 固定 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。验证按现有工作空间权限、知识库策略、SQLite 权威作业和 AnySeek 发布执行。已发布的旧版保留其原来源权限。Linux Chromium 验证作者提交、管理方按库设置策略与审核、作者显式发布，以及另一成员看到 100→80 的当前版本、读取固定旧版、撤回后在新检索中排除。该浏览器流程分别通过了嵌入式和独立模式，并在服务提交策略后丢弃一次 HTTP 回执。重试使用原幂等键和同一策略版本。
+
+- `python3 tools/knowledge_review_smoke.py --binary <embedded>` 或 `python3 tools/anyseek_smoke.py --anyseek-binary <pinned-anyseek_server> --run python3 tools/knowledge_review_smoke.py --binary <host-only>`。HTTP、上传 CLI 和真实 MCP 覆盖 Text、Markdown、带文本层 PDF 的首次入库和更新，强制策略、跨空间和同空间其他成员隔离、旧批准失效、原始附件、同范围同日期的疑似冲突以及发布与撤回。
+- 用上述宿主分别运行 `CHROMIUM=<chromium> NODE_PATH=<Playwright node_modules> python3 tools/knowledge_review_smoke.py --browser --binary <origence>`。独立模式沿用同一 AnySeek 夹具与命令。
+- `cargo test --locked --offline --test local knowledge_review::` 和独立模式的 `cargo test --locked --offline --no-default-features --features host --test anyseek knowledge_review:: -- --include-ignored --test-threads=1` 使用实际 AnySeek 复验抢占、丢回执、取消作业和重启。嵌入式模式关闭真实索引再重开，同一作业恢复并只创建一个新版本。独立模式用现有代理在写入失败及原生写入后变更策略时断言保持旧版。Windows 浏览器专项、真实模型质量和企业目标环境单列。
+- Linux 双模式的 6 个新文档合成观察中，批准响应到首次按库命中为 178–221 ms，紧接着的显式发布请求到命中为 163–198 ms，撤回请求到新检索无命中为 26–88 ms。批准后立即发起显式发布，发布测量包含约 120 ms 作业轮询。这些回环观察没有性能基线或 SLO。
+
 ## 2026-12-05 · 客户端本地文件上传（#218 B2）
 
 服务基线 `414f44130a903427d0d861fe65cf67d96439c728`，独立 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。Linux、Node.js 24.22.1、Claude Code 2.1.330 与 Codex 0.171.0。在两种运行模式下分别用新的合成工作空间和回环 HTTP，执行 `./bin/origence-setup upload --file <合成 Markdown> --knowledge-base <目标库 UUID>`。同请求复用原文件、来源、文档和作业 ID。指定异空间库、无效 Key 或不匹配的工作空间时，命令在本机读文件前返回。损坏 PDF 的作业失败，文档没有可见版本。

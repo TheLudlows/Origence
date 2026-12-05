@@ -270,6 +270,8 @@ export async function assetsPage(
         ),
         kind === "memory" && form(() => ctx.navigate("memory-promotion", draftId.value.trim()),
           field("晋升草稿 ID", draftId), submit("打开晋升草稿")),
+        kind === "knowledge" && form(() => ctx.navigate("knowledge-review", draftId.value.trim()),
+          field("知识评审稿 ID", draftId), submit("打开知识评审")),
         form(
           async () => {
             try {

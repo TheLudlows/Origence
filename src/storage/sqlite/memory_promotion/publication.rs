@@ -122,7 +122,7 @@ impl SqliteTx {
         require_one(changed.rows_affected())
     }
 
-    pub(crate) async fn guard_promotion_publication(&mut self, job: Uuid) -> StorageResult<()> {
+    pub(crate) async fn guard_promotion_publication(&mut self, job: Uuid) -> StorageResult<bool> {
         let id: Option<Uuid> = sqlite_db::query_scalar(
             "SELECT id FROM oc_memory_promotion_drafts WHERE tenant_id=? AND workspace_id=?
              AND publication_job_id=?",
@@ -134,7 +134,7 @@ impl SqliteTx {
         .await
         .map_err(sqlite_err)?;
         let Some(id) = id else {
-            return Ok(());
+            return Ok(false);
         };
         self.require_private_memory_promotion(id).await?;
         let draft = self.memory_promotion_draft(id).await?;
@@ -157,7 +157,8 @@ impl SqliteTx {
             return Err(StorageError::Conflict("promotion target changed".into()));
         }
         self.recheck_memory_promotion(draft.knowledge_base_id, &draft.sources)
-            .await
+            .await?;
+        Ok(true)
     }
 
     pub(crate) async fn cancel_promotion_publication(&mut self, job: Uuid) -> StorageResult<()> {

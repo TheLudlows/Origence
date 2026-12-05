@@ -15,6 +15,7 @@ import {
 import type { Asset, Receipt } from "./types.js";
 import { trackJob } from "./jobs.js";
 import type { KnowledgeBase } from "./knowledge-bases.js";
+import { documentDigest, knowledgeReviewPage, uploadReviewAttachment, type ReviewPolicy, type ReviewReceipt } from "./knowledge-review.js";
 
 let dialogCount = 0;
 
@@ -82,6 +83,8 @@ export function editor(
   const library = kind === "knowledge" && !asset && knowledgeBases
     ? select([["", "未分库"], ...knowledgeBases.choices.map(({ knowledge_base_id, name }): [string, string] => [knowledge_base_id, name])], knowledgeBases.selected)
     : undefined;
+  const review = input("", "", "checkbox");
+  review.addEventListener("change", () => { save.textContent = review.checked ? "创建知识评审稿" : asset ? "提交新版本" : "提交发布"; });
   file.accept = ".txt,.md,.markdown,.pdf";
   const identity = asset?.identity;
   const subject = select(
@@ -140,6 +143,7 @@ export function editor(
       field("文档标题", name),
       field("格式", format),
       field("上传文件（选填，替代正文）", file),
+      field("先创建知识评审稿", review),
     );
     file.addEventListener("change", () => {
       content.required = !file.files?.length;
@@ -190,6 +194,29 @@ export function editor(
           const selected = file.files?.[0];
           if (format.value === "pdf" && !selected)
             throw new Error("PDF 需上传原始文件");
+          const book = asset?.knowledge_base_id ?? library?.value;
+          if (book && !review.checked) {
+            const policy = await api.get<ReviewPolicy>(`${base}/knowledge-bases/${book}/review-policy`, ctx.signal);
+            if (policy.required) {
+              review.checked = true;
+              review.dispatchEvent(new Event("change"));
+              throw new Error("该知识库要求评审。请再次确认创建评审稿。");
+            }
+          }
+          if (review.checked) {
+            if (!book) throw new Error("评审稿需要命名知识库。");
+            const document: Record<string, unknown> = { title: name.value, format: format.value };
+            if (selected) {
+              if (selected.size > 10 * 1024 * 1024) throw new Error("文件不能超过 10 MiB");
+              const hash = await documentDigest(selected);
+              const key = uploadKeyFor({ name: selected.name, format: format.value, hash });
+              document.attachment_id = (await uploadReviewAttachment(base, selected, format.value, ctx.signal, key)).attachment_id;
+            } else document.content = content.value;
+            const request = { knowledge_base_id: book, asset_id: asset?.asset_id ?? null, expected_version: asset?.version ?? null, document };
+            const draft = await api.post<ReviewReceipt>(`${base}/knowledge-reviews`, request, ctx.signal, keyFor(request));
+            await knowledgeReviewPage(body, draft.draft_id, ctx, base, base !== "/v1");
+            return;
+          }
           payload = {
             title: name.value,
             format: format.value,
@@ -200,15 +227,7 @@ export function editor(
           if (selected) {
             if (selected.size > 10 * 1024 * 1024)
               throw new Error("文件不能超过 10 MiB");
-            const hash = Array.from(
-              new Uint8Array(
-                await crypto.subtle.digest(
-                  "SHA-256",
-                  await selected.arrayBuffer(),
-                ),
-              ),
-              (byte) => byte.toString(16).padStart(2, "0"),
-            ).join("");
+            const hash = await documentDigest(selected);
             const fileKey = uploadKeyFor({
               name: selected.name,
               format: format.value,

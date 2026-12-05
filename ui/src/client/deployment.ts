@@ -12,6 +12,7 @@ import { sessionsPage } from "./sessions.js";
 import { memoryCatalog } from "./memory-catalog.js";
 import { downloadSource } from "./source.js";
 import { knowledgeBaseControls } from "./knowledge-bases.js";
+import { deploymentKnowledgeReviews } from "./knowledge-review.js";
 import { memoryPromotionReview } from "./memory-promotion.js";
 
 const prefix = "/admin/deployment/workspaces";
@@ -272,6 +273,7 @@ export function deploymentConsole(root: HTMLElement, account: string, signal: Ab
     workspaceNav.replaceChildren(
       sessionsControl, memoryControl, knowledgeControl,
       sectionButton("内容管理", inspection),
+      sectionButton("知识评审", () => show("知识评审", (target, signal) => deploymentKnowledgeReviews(target, base, editContext("knowledge", signal)))),
       sectionButton("晋升审核", () => show("晋升审核", (target, signal) => memoryPromotionReview(target, base, signal))),
       sectionButton("Skill", () => show("Skill 审核与发布", (target, signal) => skillReviewPage(target, `${base}/skill-reviews`, signal))),
       sectionButton("API Key", keys),

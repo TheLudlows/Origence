@@ -1,4 +1,4 @@
-import { api } from "./api.js";
+import { api, idempotencyKey } from "./api.js";
 import {
   badge,
   button,
@@ -16,6 +16,7 @@ export async function trackJob(
   target: HTMLElement,
   ctx: ViewContext,
   base = "/v1",
+  options: { onTerminal?: (job: Job) => void; review?: boolean; readOnly?: boolean } = {},
 ) {
   if (!receipt.job_id) {
     target.replaceChildren(status(receipt.state ?? "已记录"), code(receipt));
@@ -23,6 +24,8 @@ export async function trackJob(
   }
   const id = receipt.job_id;
   const state = el("div");
+  const actionKey = idempotencyKey();
+  let generation: number | undefined;
   let latest: AbortController | undefined;
   let observation: Promise<Job | undefined>;
   let polling = false, changing = false;
@@ -42,6 +45,7 @@ export async function trackJob(
       if (ctx.signal.aborted) return;
       // A stale poll must neither repaint the status nor decide when to stop.
       if (latest !== read) return observation;
+      generation = job.generation;
       state.removeAttribute("role");
       state.replaceChildren(
         status(job.state),
@@ -85,9 +89,9 @@ export async function trackJob(
           current,
         );
       }
-      if (job.state === "failed" || (job.state === "cancelled" && !promotionPublication))
+      if (!options.readOnly && (job.state === "failed" || (job.state === "cancelled" && !promotionPublication && !options.review)))
         state.append(button("重试任务", () => action("retry")));
-      if (!terminal.has(job.state))
+      if (!options.readOnly && !terminal.has(job.state))
         state.append(button("取消任务", () => action("cancel")));
       return job;
     } catch (error) {
@@ -102,7 +106,8 @@ export async function trackJob(
     try {
       for (let attempts = 0; attempts < 80 && !ctx.signal.aborted; attempts++) {
         const job = observed ?? await refresh();
-        if (!job || terminal.has(job.state) || ctx.signal.aborted) return;
+        if (!job || ctx.signal.aborted) return;
+        if (terminal.has(job.state)) { options.onTerminal?.(job); return; }
         observed = undefined;
         await new Promise<void>((resolve) => {
           const done = () => {
@@ -122,7 +127,8 @@ export async function trackJob(
     if (changing || ctx.signal.aborted) return;
     changing = true;
     try {
-      await api.post(`${base}/jobs/${id}/${name}`, {}, ctx.signal, crypto.randomUUID());
+      const key = options.review ? actionKey({ name, generation }) : crypto.randomUUID();
+      await api.post(`${base}/jobs/${id}/${name}`, {}, ctx.signal, key);
       if (ctx.signal.aborted) return;
       const job = await refresh();
       // Retry starts a new generation after the original terminal state stopped polling.

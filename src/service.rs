@@ -292,21 +292,12 @@ impl Service {
         key: &str,
         input: KnowledgeInput,
     ) -> Result<Value> {
-        if input.title.trim().is_empty()
-            || input.title.len() > 512
-            || input.title.contains('\0')
-            || !["text", "markdown", "pdf"].contains(&input.format.as_str())
-            || input.content.is_some() == input.file_id.is_some()
-            || (input.format == "pdf" && input.file_id.is_none())
-        {
-            return Err(AppError::Invalid(
-                "provide title, format and exactly one of content/file_id; PDF requires file"
-                    .into(),
-            ));
-        }
-        if let Some(text) = &input.content {
-            parsing::validate_text(text)?;
-        }
+        validate_knowledge_input(
+            &input.title,
+            &input.format,
+            input.content.as_deref(),
+            input.file_id.is_some(),
+        )?;
         let (mut tx, cached) = self
             .command(a, Permission::Write, "knowledge", key, &json!(input))
             .await?;
@@ -330,9 +321,11 @@ impl Service {
             {
                 return Err(AppError::Conflict("asset/version mismatch".into()));
             }
-            if row["current_version"].is_null() && tx.is_promotion_asset(id).await? {
+            if row["current_version"].is_null()
+                && (tx.is_promotion_asset(id).await? || tx.unpublished_review_asset(id).await?)
+            {
                 return Err(AppError::Conflict(
-                    "promotion asset has not been published".into(),
+                    "reviewed asset has not been published".into(),
                 ));
             }
             if let Some(requested) = input.knowledge_base_id
@@ -351,11 +344,19 @@ impl Service {
                 ));
             }
             (
-                tx.insert_knowledge_asset(&input.title, input.knowledge_base_id)
-                    .await?,
+                {
+                    tx.require_ordinary_knowledge_write(input.knowledge_base_id)
+                        .await?;
+                    tx.insert_knowledge_asset(&input.title, input.knowledge_base_id)
+                        .await?
+                },
                 input.knowledge_base_id,
             )
         };
+        if input.asset_id.is_some() {
+            tx.require_ordinary_knowledge_write(knowledge_base_id)
+                .await?;
+        }
         let (source, job) = self.enqueue_knowledge_ingest(&mut tx, asset, input).await?;
         Self::finish(
             tx,
@@ -423,6 +424,11 @@ impl Service {
             return Err(AppError::Conflict(
                 "semantic memories require an explicit semantic write".into(),
             ));
+        }
+        let metadata = tx.asset_metadata(id).await?;
+        if metadata["kind"] == "knowledge" {
+            tx.require_ordinary_knowledge_write(decode(metadata["knowledge_base_id"].clone())?)
+                .await?;
         }
         let row = tx.restore_source(id, input.target_version).await?;
         if row["current_version"] != input.expected_version {
@@ -576,6 +582,12 @@ impl Service {
     }
     pub async fn job(&self, a: &AuthContext, id: Uuid) -> Result<Value> {
         let mut tx = self.read(a, Permission::Write).await?;
+        if let Some((draft, _)) = tx.review_for_preparation(id).await? {
+            tx.require_review_author(draft.author).await?;
+        }
+        if let Some(draft) = tx.review_for_publication(id).await? {
+            tx.require_review_author(draft.author).await?;
+        }
         let v = tx.job_view(id).await?;
         tx.commit().await?;
         Ok(v)
@@ -634,11 +646,60 @@ impl Service {
             )
             .await?;
         }
-        if row["operation"] == "ingest" {
-            if action == "retry" {
-                tx.guard_promotion_publication(id).await?;
+        if let Some((draft, revision)) = tx.review_for_preparation(id).await? {
+            tx.require_review_author(draft.author).await?;
+            if draft.revision != revision || draft.state != "preparing" {
+                return Err(AppError::Conflict(
+                    "review preparation no longer active".into(),
+                ));
+            }
+            if action == "cancel" {
+                tx.review_set_state(&draft, "cancelled", revision).await?;
+                tx.audit(
+                    "knowledge_review.cancelled",
+                    draft.id,
+                    json!({"revision":revision,"job_id":id}),
+                )
+                .await?;
             } else {
+                let entry = tx.review_revision(draft.id, revision).await?;
+                if entry.policy_version
+                    != Some(
+                        tx.knowledge_review_policy(draft.knowledge_base_id)
+                            .await?
+                            .version,
+                    )
+                {
+                    return Err(AppError::Conflict("knowledge review policy changed".into()));
+                }
+                crate::knowledge_review::service::check_baseline(&mut tx, &draft).await?;
+            }
+        }
+        if row["operation"] == "ingest" || row["operation"] == "restore" {
+            if action == "retry" {
+                let promotion =
+                    row["operation"] == "ingest" && tx.guard_promotion_publication(id).await?;
+                crate::worker::knowledge_review::guard_publication(
+                    &mut tx,
+                    id,
+                    decode(row["asset_id"].clone())?,
+                    decode(row["source_event_id"].clone())?,
+                    promotion,
+                )
+                .await?;
+            } else if row["operation"] == "ingest" {
                 tx.cancel_promotion_publication(id).await?;
+                if let Some(draft) = tx.review_for_publication(id).await? {
+                    tx.require_review_author(draft.author).await?;
+                    tx.review_set_state(&draft, "cancelled", draft.revision)
+                        .await?;
+                    tx.audit(
+                        "knowledge_review.cancelled",
+                        draft.id,
+                        json!({"revision":draft.revision,"job_id":id}),
+                    )
+                    .await?;
+                }
             }
         }
         let generation = tx.set_job_action(id, action).await?;
@@ -715,22 +776,7 @@ impl Service {
         format: &str,
         bytes: &[u8],
     ) -> Result<Value> {
-        if name.len() > 512
-            || name.contains('\0')
-            || bytes.is_empty()
-            || bytes.len() > parsing::MAX_FILE
-            || !["text", "markdown", "pdf"].contains(&format)
-        {
-            return Err(AppError::Invalid(
-                "invalid file name, format or size".into(),
-            ));
-        }
-        if format != "pdf" {
-            parsing::validate_text(
-                std::str::from_utf8(bytes)
-                    .map_err(|_| AppError::Invalid("UTF-8 required".into()))?,
-            )?;
-        }
+        validate_upload(name, format, bytes)?;
         self.read(a, Permission::Write).await?.rollback().await?;
         let content_hash = hash(bytes);
         self.engine
@@ -779,4 +825,46 @@ impl Service {
         tx.commit().await?;
         Ok(bytes)
     }
+}
+
+pub(crate) fn validate_knowledge_input(
+    title: &str,
+    format: &str,
+    content: Option<&str>,
+    has_file: bool,
+) -> Result<()> {
+    if title.trim().is_empty()
+        || title.len() > 512
+        || title.contains('\0')
+        || !["text", "markdown", "pdf"].contains(&format)
+        || content.is_some() == has_file
+        || (format == "pdf" && !has_file)
+    {
+        return Err(AppError::Invalid(
+            "provide title, format and exactly one of content/file_id; PDF requires file".into(),
+        ));
+    }
+    if let Some(text) = content {
+        parsing::validate_text(text)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_upload(name: &str, format: &str, bytes: &[u8]) -> Result<()> {
+    if name.len() > 512
+        || name.contains('\0')
+        || bytes.is_empty()
+        || bytes.len() > parsing::MAX_FILE
+        || !["text", "markdown", "pdf"].contains(&format)
+    {
+        return Err(AppError::Invalid(
+            "invalid file name, format or size".into(),
+        ));
+    }
+    if format != "pdf" {
+        parsing::validate_text(
+            std::str::from_utf8(bytes).map_err(|_| AppError::Invalid("UTF-8 required".into()))?,
+        )?;
+    }
+    Ok(())
 }

@@ -134,18 +134,40 @@ impl SqliteTx {
     }
     /// Private job details are visible only to the bound logical key.
     pub(super) async fn require_private_job(&mut self, job: Uuid) -> StorageResult<()> {
-        let asset: Option<Uuid> = sqlite_db::query_scalar(
-            "SELECT asset_id FROM oc_jobs WHERE tenant_id=? AND workspace_id=? AND id=?",
+        let job_owner: Option<(Option<Uuid>, String, Uuid)> = sqlite_db::query_as(
+            "SELECT asset_id,operation,created_by FROM oc_jobs WHERE tenant_id=? AND workspace_id=? AND id=?",
         )
         .bind(self.scope.tenant_id)
         .bind(self.scope.workspace_id)
         .bind(job)
         .fetch_optional(&mut *self.tx)
         .await
-        .map_err(sqlite_err)?
-        .flatten();
-        if let Some(asset) = asset {
-            self.require_memory_reader(asset).await?;
+        .map_err(sqlite_err)?;
+        if let Some((asset, operation, creator)) = job_owner {
+            // These parent jobs have no asset yet, but their receipts contain
+            // private memory results. Resolve the original credential so that
+            // authorized rotation retains access without exposing peer jobs.
+            if matches!(
+                operation.as_str(),
+                "consolidate_memory" | "semantic_extract"
+            ) && !super::deployment::is_admin_actor(self.principal_id)
+            {
+                let owner: Option<Uuid> = sqlite_db::query_scalar(
+                    "SELECT logical_key_id FROM oc_api_keys WHERE tenant_id=? AND workspace_id=? AND id=?",
+                )
+                .bind(self.scope.tenant_id)
+                .bind(self.scope.workspace_id)
+                .bind(creator)
+                .fetch_optional(&mut *self.tx)
+                .await
+                .map_err(sqlite_err)?;
+                if owner != Some(self.private_key_id().await?) {
+                    return Err(StorageError::NotFound);
+                }
+            }
+            if let Some(asset) = asset {
+                self.require_memory_reader(asset).await?;
+            }
         }
         if self.require_private_memory_promotion(job).await? {
             return Ok(());

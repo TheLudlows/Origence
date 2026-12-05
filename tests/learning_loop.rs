@@ -543,6 +543,43 @@ async fn direct_experience_uses_workspace_basis_without_archiving_a_turn() {
         .await
         .unwrap();
     assert_eq!(published["content"], source["content"]);
+    let admin = s
+        .engine
+        .relational()
+        .rotate_deployment_admin()
+        .await
+        .unwrap();
+    let member_key = s
+        .issue_deployment_workspace_key(&admin, writer.workspace_id)
+        .await
+        .unwrap();
+    let member = s.auth(member_key["token"].as_str().unwrap()).await.unwrap();
+    assert_eq!(
+        s.get(&member, id(&doc, "asset_id"), Some(1)).await.unwrap(),
+        pinned
+    );
+    assert!(matches!(
+        s.get(&member, id(&accepted, "asset_id"), Some(1)).await,
+        Err(AppError::NotFound)
+    ));
+    assert!(matches!(
+        s.job(&member, id(&accepted, "job_id")).await,
+        Err(AppError::NotFound)
+    ));
+    assert!(matches!(
+        s.source_event(&member, source_id).await,
+        Err(AppError::NotFound)
+    ));
+    assert!(
+        s.recall_long_term_memories(
+            &member,
+            serde_json::from_value(json!({"query":"Atlas parsers"})).unwrap()
+        )
+        .await
+        .unwrap()
+        .memories
+        .is_empty()
+    );
     let completed_plan: Option<String> = db::query_scalar(
         "SELECT json_extract(payload,'$.publication') FROM oc_jobs WHERE tenant_id=? AND workspace_id=? AND id=?",
     )

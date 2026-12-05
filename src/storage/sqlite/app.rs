@@ -92,8 +92,32 @@ impl SqliteStore {
         code: &str,
         retry: bool,
     ) -> StorageResult<()> {
-        sqlite_db::query("UPDATE oc_jobs SET state=CASE WHEN ? AND attempt<5 THEN 'retry_wait' ELSE ? END,error_code=?,next_retry_at=CASE WHEN ? AND attempt<5 THEN ? ELSE NULL END,updated_at=? WHERE tenant_id=? AND workspace_id=? AND id=? AND generation=? AND run_token=? AND state='processing'")
-            .bind(retry).bind(state).bind(code).bind(retry).bind(now_ms()+2000).bind(now_ms()).bind(claim.scope.tenant_id).bind(claim.scope.workspace_id).bind(claim.job_id).bind(claim.generation).bind(claim.run_token).execute(&self.pool).await.map_err(sqlite_err)?;
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(sqlite_err)?;
+        let settled: Option<String> = sqlite_db::query_scalar("UPDATE oc_jobs SET state=CASE WHEN ? AND attempt<5 THEN 'retry_wait' ELSE ? END,error_code=?,next_retry_at=CASE WHEN ? AND attempt<5 THEN ? ELSE NULL END,updated_at=? WHERE tenant_id=? AND workspace_id=? AND id=? AND generation=? AND run_token=? AND state='processing' RETURNING state")
+            .bind(retry).bind(state).bind(code).bind(retry).bind(now_ms()+2000).bind(now_ms()).bind(claim.scope.tenant_id).bind(claim.scope.workspace_id).bind(claim.job_id).bind(claim.generation).bind(claim.run_token).fetch_optional(&mut *tx).await.map_err(sqlite_err)?;
+        if let Some(settled) = settled {
+            let binding: Option<(Uuid, i64)> = if claim.kind == "prepare_knowledge_review" {
+                sqlite_db::query_as("SELECT draft,revision FROM oc_knowledge_review_revisions WHERE tenant_id=? AND workspace_id=? AND prepare_job=?")
+                    .bind(claim.scope.tenant_id).bind(claim.scope.workspace_id).bind(claim.job_id).fetch_optional(&mut *tx).await.map_err(sqlite_err)?
+            } else if claim.kind == "ingest" {
+                sqlite_db::query_as("SELECT id,revision FROM oc_knowledge_reviews WHERE tenant_id=? AND workspace_id=? AND publish_job=?")
+                    .bind(claim.scope.tenant_id).bind(claim.scope.workspace_id).bind(claim.job_id).fetch_optional(&mut *tx).await.map_err(sqlite_err)?
+            } else {
+                None
+            };
+            if let Some((id, revision)) = binding {
+                sqlite_db::query("INSERT INTO oc_audit(tenant_id,workspace_id,id,actor,action,target,details,created_at) VALUES(?,?,?,?,?,?,?,?)")
+                    .bind(claim.scope.tenant_id).bind(claim.scope.workspace_id).bind(Uuid::new_v4()).bind(claim.created_by)
+                    .bind("knowledge_review.job_failed").bind(id)
+                    .bind(json!({"revision":revision,"job_id":claim.job_id,"generation":claim.generation,"state":settled,"code":code}).to_string())
+                    .bind(now_ms()).execute(&mut *tx).await.map_err(sqlite_err)?;
+            }
+        }
+        tx.commit().await.map_err(sqlite_err)?;
         Ok(())
     }
     /// Detach invalid provenance and find unowned AnySeek chunk IDs.

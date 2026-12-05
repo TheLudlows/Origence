@@ -23,6 +23,7 @@ export interface Asset {
   asset_id: string;
   owner_logical_key_id?: string | null;
   kind: "memory" | "knowledge";
+  knowledge_base_id?: string | null;
   title: string;
   version: number;
   content?: string;
@@ -55,6 +56,7 @@ export interface Receipt {
   version?: number;
 }
 export interface Job {
+  generation?: number;
   id: string;
   state: string;
   outcome?: string;

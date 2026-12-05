@@ -2,6 +2,8 @@
 #[cfg(all(feature = "sqlite", feature = "host"))]
 use crate::fixture_keys::FixtureKeys;
 #[cfg(all(feature = "host", not(feature = "embedded-anyseek")))]
+mod knowledge_review;
+#[cfg(all(feature = "host", not(feature = "embedded-anyseek")))]
 mod memory_promotion;
 #[cfg(feature = "host")]
 mod support;
@@ -234,6 +236,7 @@ struct PublicationTraffic {
     last_withdrawal_status: Option<reqwest::StatusCode>,
     withdrawal_rejection: Option<&'static str>,
     lose_withdrawal_receipt: bool,
+    reject_review_index_writes: bool,
     hold_publication: Option<(
         std::sync::Arc<tokio::sync::Notify>,
         std::sync::Arc<tokio::sync::Notify>,
@@ -289,6 +292,12 @@ async fn publication_proxy(
                     let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
                     let epoch = request["operation_id"]["epoch"].as_u64().unwrap();
                     let clears_group = request["records"].as_array().unwrap().is_empty();
+                    if !clears_group && traffic.reject_review_index_writes {
+                        return Response::builder()
+                            .status(503)
+                            .body(Body::from("isolated index fault"))
+                            .unwrap();
+                    }
                     traffic.epochs.push((!clears_group).then_some(epoch));
                     if !clears_group && traffic.first_publication.is_none() {
                         traffic.first_publication = Some(request);

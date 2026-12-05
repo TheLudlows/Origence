@@ -8,6 +8,7 @@ import argparse
 from contextlib import contextmanager
 from anyseek_fixture_env import configure_fixture
 from native_fixture import admin_env, workspace as seed_workspace
+from knowledge_review_smoke import exercise as exercise_knowledge_review
 import json
 import os
 from pathlib import Path
@@ -54,7 +55,7 @@ TOOL_FIELDS = {
     },
     "context_get": {"asset_id": "string", "version": "integer", "scope": "string"},
     "context_memory_retain": {
-        "content": "string", "experience": None, "archive_candidate": "object", "idempotency_key": "string",
+        "content": "string", "experience": None, "idempotency_key": "string",
     },
     "context_memory_recall": {
         "query": "string", "identity": "object", "version": "integer", "as_of_ms": "integer",
@@ -66,7 +67,7 @@ TOOL_FIELDS = {
     },
     "context_private_memory_recall": {"query": "string", "limit": "integer"},
     "context_session": {},
-    "context_turn_get": {"turn_id": "string", "include_memory_candidates": "boolean"},
+    "context_turn_get": {"turn_id": "string", "include_memory_status": "boolean"},
     "context_turn_archive": {"turn": "object"},
     "context_skill_discover": {"query": "string", "limit": "integer"},
 }
@@ -415,8 +416,8 @@ def check_tools(mcp):
         if name == "context_session":
             continue
         if name == "context_turn_get":
-            require(properties["include_memory_candidates"].get("default") is False,
-                    "archive candidates must be explicitly requested")
+            require(properties["include_memory_status"].get("default") is False,
+                    "archive memory status must be explicitly requested")
             continue
         if name == "context_turn_archive":
             fields = {"turn_id": "string", "question": "string", "answer": "string", "used_evidence": "array"}
@@ -440,11 +441,9 @@ def check_tools(mcp):
             require(nullable(root, properties["limit"]), "Skill discovery limit must be optional")
             continue
         if name == "context_memory_retain":
-            require(all(nullable(root, properties[field]) for field in ("content", "experience", "archive_candidate")),
+            require(all(nullable(root, properties[field]) for field in ("content", "experience")),
                     "long-term retain source alternatives no longer accept null")
             experience_schema(root, properties["experience"])
-            selection = {"job_id": "string", "candidate_id": "string"}
-            schema_object(root, properties["archive_candidate"], selection, list(selection))
             continue
         if name == "context_memory_recall":
             require(all(nullable(root, properties[field])
@@ -518,8 +517,15 @@ def exercise(mcp, asset_id, workspace_id):
     empty = mcp.tool("context_search", {"query": "MCPDEFINITELYABSENT"})
     require(empty["hits"] == [], "missing query unexpectedly produced search hits")
     long_term = mcp.tool("context_memory_recall", {"query": QUERY})
-    require(long_term["memories"] == [] and long_term["fact_scan_exhausted"] is False,
-            "long-term recall included ordinary memory content")
+    require(len(long_term["memories"]) == 1 and
+            long_term["fact_scan_exhausted"] is False and
+            long_term["authored_scan_exhausted"] is False,
+            "unified recall did not return the saved memory")
+    memory = long_term["memories"][0]
+    require(memory["kind"] == "evidence" and memory["memory_id"] == asset_id and
+            memory["version"] == 2 and memory["content"] == CONTENT and
+            memory["citation"]["chunk_id"] == hit["chunk_id"],
+            "unified recall lost the current memory or its citation")
     mcp.error("context_get", {"asset_id": BAD_INPUT}, -32602, "asset_id must be a UUID")
     mcp.error("context_get", {"asset_id": str(uuid.uuid4())}, -32600,
               "NOT_FOUND: resource not found")
@@ -534,7 +540,7 @@ def exercise(mcp, asset_id, workspace_id):
     mcp.error("context_bundle", {"query": QUERY, "mode": BAD_INPUT}, -32600,
               "INVALID_ARGUMENT: mode or budget invalid")
     mcp.error("context_memory_retain", {"idempotency_key": "missing-source"}, -32600,
-              "INVALID_ARGUMENT: submit exactly one of content, experience or archive_candidate")
+              "INVALID_ARGUMENT: submit exactly one of content or experience")
     # Exercise SDK parameter decoding as well as application-domain errors.
     mcp.invalid_arguments("context_search", {}, "failed to deserialize parameters: missing field `query`")
     mcp.error("context_missing", {}, -32602, "tool not found")
@@ -734,6 +740,7 @@ def main():
             exercise(mcp, asset_id, workspace_id)
             exercise_knowledge_bases(host, mcp, other_mcp, asset_id)
             exercise_global_knowledge(host, mcp, other_mcp, admin)
+            exercise_knowledge_review(host, admin, directory)
             writer_session = exercise_private_archive(mcp, other_mcp, turn)
             token = host.request("/v1/key/rotate", {})["token"]
             forbidden.append(token)

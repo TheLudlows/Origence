@@ -25,7 +25,21 @@ const deploymentJob = new RegExp(`^/admin/deployment/workspaces/${uuid}/jobs/${u
 const globalReviewRead = new RegExp(`^/admin/deployment/global-knowledge(?:/${uuid})?$`);
 const globalReviewWrite = new RegExp(`^/admin/deployment/global-knowledge/${uuid}/review$`);
 const promotionDraft = new RegExp(`^/v1/memory-promotions/${uuid}$`);
+function knowledgeReviewRules(prefix: string, admin = false): [string, RegExp][] {
+  const draft = `knowledge-reviews/${uuid}`;
+  const policy = `knowledge-bases/${uuid}/review-policy`;
+  const path = (tail: string) => new RegExp(`^${prefix}/${tail}$`);
+  const shared: [string, RegExp][] = [
+    ["GET", path(`(?:${draft}(?:/original)?|${policy})`)],
+    ["POST", path(`(?:knowledge-review-files|knowledge-reviews|${draft}/action)`)],
+    ["PUT", path(draft)],
+  ];
+  if (admin) shared.push(["GET", path("knowledge-reviews")], ["POST", path(`${draft}/decision`)], ["PUT", path(policy)]);
+  return shared;
+}
+const deploymentReviewRules = knowledgeReviewRules(`/admin/deployment/workspaces/${uuid}`, true);
 const rules: [string, RegExp][] = [
+  ...knowledgeReviewRules("/v1"),
   ["GET", /^\/health\/(live|ready)$/],
   ["GET", /^\/v1\/(whoami|session|session-threads|assets|knowledge-bases)$/],
   ["POST", /^\/v1\/key\/rotate$/],
@@ -163,7 +177,8 @@ export function createUiServer(options: ServerOptions) {
           return;
         }
         const path = target.pathname.slice(4);
-        const deploymentOperation = req.method === "GET" && (deploymentPath.test(path) || deploymentContentItem.test(path) || deploymentInspection.test(path) || deploymentKeys.test(path) || deploymentJob.test(path) || globalReviewRead.test(path))
+        const deploymentOperation = deploymentReviewRules.some(([method, pattern]) => method === req.method && pattern.test(path))
+          || req.method === "GET" && (deploymentPath.test(path) || deploymentContentItem.test(path) || deploymentInspection.test(path) || deploymentKeys.test(path) || deploymentJob.test(path) || globalReviewRead.test(path))
           || req.method === "PUT" && deploymentWorkspacePath.test(path)
           || req.method === "POST" && (deploymentContentPost.test(path) || globalReviewWrite.test(path) || deploymentKeys.test(path))
           || req.method === "DELETE" && (deploymentContentItem.test(path) || deploymentKey.test(path));
