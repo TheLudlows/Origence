@@ -57,6 +57,18 @@ C1 专项验证限 Linux 成员与管理员 HTTP 入口和草稿阶段。Windows
 
 单独复制 [#231 精确脚本](https://github.com/TheLudlows/Origence/blob/45810bf5a47f76c21c931f438c3184f746cdcdc0/tools/mcp_smoke.py) 到工作树外运行。精确脚本因固定工具名单报 `MCP exposed unexpected tool names`；在本地副本增加两工具的字段、必填规则、私有保存的身份校验和召回可选限额校验后，嵌入式真实宿主的组合复验通过。这个结果基于两个提交和临时 schema 断言，单头 CI 仍依赖共享脚本协调。真实 Claude Code/Codex 客户端未运行。
 
+## 2026-12-04 · 已发布 Skill 发现边界（#218 D3）
+
+基于 [#234 初版](https://github.com/TheLudlows/Origence/commit/c4f006fab12ff18296d0b1b87cfa914b19d4572c)，Linux Rust 1.98.0。`cargo test --locked --offline --no-default-features --features host --test skill-workflow -j 2` 两项通过。真实环回 HTTP 用例通过候选、审阅和发布接口建立两个 Skill 的多版本记录。未撤回行数为 64、65、66 时，`scan_exhausted` 分别为 `false`、`true`、`true`。逐档核对稳定顺序、固定版本及扫描外排除。撤回两条记录后恢复为 `false`。同空间成员使用发现返回的地址读取固定版本，其他工作区读取同一地址返回 404。撤回包和撤回来源后仍按各自的状态校验。
+
+`cargo test --locked --offline --test skill-workflow -j 2` 的默认特性在同一 HTTP 用例中打开真实嵌入式 AnySeek。MCP Skill 发现与两端真实客户端验收另行验证。
+
+### Skill 的显式只读 MCP 发现
+
+基于 #234 的 HTTP 头 `3b438c3a5200f1cb8cd8392026a277b25cd5ef34`，Linux Rust 1.98.0。只读工具 `context_skill_discover` 复用相同发现请求、服务和响应。定向 `cargo test --locked --offline --no-default-features --features host --test skill-workflow -j 2` 两项通过。既有真实 TCP 回归验证 HTTP 与 MCP 按名称和任务命中同一固定版本、用同密钥下载，排除草稿、外空间、未授权字段、越界限额，复验 package 撤回和来源撤回。
+
+独立 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` 的真实宿主合成复验通过，固定版本下载、跨空间排除和两种撤回结果与 HTTP 一致。普通 MCP 搜索仍只执行既有检索。共享脚本只新增该只读工具自己的名单和 schema 断言。单独运行在旧知识库字段清单处失败，工作树外将此增量应用到 [#231 精确脚本](https://github.com/TheLudlows/Origence/blob/45810bf5a47f76c21c931f438c3184f746cdcdc0/tools/mcp_smoke.py) 后，完整 MCP 冒烟通过。另确认该脚本增量可在已应用 #232 schema 增量的临时副本上正常应用。真实客户端加载与实际任务验收仍待执行。
+
 ## 2026-12-04 · Windows CI 精简
 
 基线 `7b09e9a24a262b6148b1c29d182d35dd7b56c16c`。Windows 作业以合并提交第一父提交核对 PR 基线。差异仅涉及 `docs/` 下的 Markdown 或根目录的 `README.md`、`README.zh-CN.md` 时跳过重型步骤。主干推送、代码或配置改动、基线无法确认和空差异走完整验证。构建脚本由选中的 Cargo 构建或测试命令生成所需的库，移除单独的库预构建。

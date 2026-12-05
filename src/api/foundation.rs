@@ -3,7 +3,9 @@ use super::http::auth;
 use crate::{
     error::Result,
     service::Service,
-    skill::{SkillCandidateInput, SkillPackage, SkillReviewInput, SkillReviewPacket},
+    skill::{
+        SkillCandidateInput, SkillDiscovery, SkillPackage, SkillReviewInput, SkillReviewPacket,
+    },
     skill_candidate::SelectedExperience,
 };
 use axum::{
@@ -13,7 +15,7 @@ use axum::{
     routing::{get, post, put},
 };
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 pub(super) fn routes() -> Router<Service> {
@@ -28,6 +30,7 @@ pub(super) fn routes() -> Router<Service> {
         )
         .route("/v1/skill-reviews/{id}", get(skill_review))
         .route("/v1/skill-reviews/{id}/publish", post(publish_skill))
+        .route("/v1/skills/discover", post(discover_skills))
         .route(
             "/v1/skills/{id}/versions/{version}/package",
             get(skill_package),
@@ -119,6 +122,30 @@ async fn publish_skill(
     Ok(Json(
         s.publish_skill(&auth(&s, &h).await?, id, &i.digest).await?,
     ))
+}
+
+async fn discover_skills(
+    State(s): State<Service>,
+    h: HeaderMap,
+    Json(input): Json<crate::skill::SkillDiscoveryInput>,
+) -> Result<impl axum::response::IntoResponse> {
+    let result = s.discover_skills(&auth(&s, &h).await?, input).await?;
+    Ok(super::http::uncached_json(skill_discovery_response(result)))
+}
+
+pub(crate) fn skill_discovery_response(result: SkillDiscovery) -> Value {
+    let hits: Vec<_> = result.hits.into_iter().map(|hit| {
+        json!({
+            "skill_id": hit.skill_id,
+            "version": hit.version,
+            "name": hit.name,
+            "description": hit.description,
+            "exact_name": hit.exact_name,
+            "matched_terms": hit.matched_terms,
+            "download_path": format!("/v1/skills/{}/versions/{}/package", hit.skill_id, hit.version),
+        })
+    }).collect();
+    json!({"hits": hits, "scan_exhausted": result.scan_exhausted})
 }
 
 async fn skill_package(

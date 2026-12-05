@@ -93,6 +93,9 @@ Use `context_private_memory_save` to explicitly save or correct a long-term memo
 `context_private_memory_recall` to ask a question about your current private memories. Ordinary context tools retain their
 existing scope. [Private memory tool contract](API.en.md#private-member-long-term-memory)
 
+Call `context_skill_discover` explicitly to find published Skills by name or task description. After choosing a hit, use the
+same workspace Key to request its pinned download path. [Skill discovery contract](API.en.md#private-sessions-and-skills)
+
 Use `context_memory_retain` to keep an explicitly selected fact or experience in the workspace. To derive Learning from feedback, supply your own private session ID, a stable `improve_id`, and explicit applicability conditions. Reuse the same `idempotency_key` and payload on retry. Submit Retain separately after recording feedback. [Long-term memory contract](contracts/memory-consolidation.md)
 
 | Symptom | Check |

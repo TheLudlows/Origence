@@ -25,12 +25,25 @@ Improve 和支持记录的私有指针仅返回给所属逻辑 Key。成员通�
 | `POST /v1/skill-candidates/{id}/reviews/{review}` | 向管理员提交修订、目标和脱敏依据。 |
 | `GET /v1/skill-reviews/{review}` | 选定审阅包、决定和 `published` 状态 |
 | `POST /v1/skill-reviews/{review}/publish` | 候选所有者用 `{digest}` 发布获管理员批准的包。 |
+| `POST /v1/skills/discover` | 用 `{query,limit?}` 按名称或任务描述查找当前可下载的已发布 Skill。 |
 | `GET /v1/skills/{id}/versions/{version}/package` | 核对作用域、版本和来源后返回仅包含获准工件的包 |
 | `DELETE /v1/skills/{id}/versions/{version}` | 使用工作区 Key 撤回已发布 Skill 版本，阻断后续包下载 |
 
 候选修订、审阅包内容或发布目标变化需要新的批准。原始会话和审阅依据不随包分发。
 调用方提交候选，也可用选定经历 CLI 将手工填写的方法绑定到一个精确依据。包格式和边界见
 [Skill 契约](contracts/skills.zh-CN.md)和[选定经历 CLI](SKILL-CANDIDATE-CLI.zh-CN.md)。
+
+发现需要有工作区读取权限，`query` 为 1–1024 字节的非空文本，`limit` 默认 10，取值 1–20。
+每次先取当前工作区按 Skill ID、再按版本降序排列的前 64 条未撤回发布记录。同一 Skill 的多个版本分别占用此扫描额度。
+若存在第 65 条，`scan_exhausted` 为 `true`，即使返回不足 `limit` 条或没有命中，仍有记录位于扫描范围之外。
+每个 Skill 只评估扫描范围内最新未撤回版本，且复用固定版本下载的授权和来源校验。
+名称忽略 ASCII 大小写的精确匹配优先，其次按命中的查询词数、名称和 ID 排序。最多使用前 24 个查询词。
+`hits` 返回 `skill_id`、`version`、`name`、`description`、`exact_name`、`matched_terms` 和固定版本的
+`download_path`。撤回最新版本后，仍有效的旧版本可以被发现。最新未撤回版本的来源失效时，该 Skill 从发现结果移除。
+下载时重新核对所请求版本及其来源。
+
+MCP 的只读工具 `context_skill_discover` 接受同样的 `{query,limit?}`，并返回同一发现结果。
+客户端用同一工作区 Key 请求命中项的 `download_path`，可下载响应指定的固定版本。
 
 ## 检索诊断
 

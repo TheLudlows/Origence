@@ -66,6 +66,29 @@ pub struct SkillPackage {
     pub digest: String,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SkillDiscoveryInput {
+    pub query: String,
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SkillDiscoveryHit {
+    pub skill_id: Uuid,
+    pub version: u32,
+    pub name: String,
+    pub description: String,
+    pub exact_name: bool,
+    pub matched_terms: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SkillDiscovery {
+    pub hits: Vec<SkillDiscoveryHit>,
+    pub scan_exhausted: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct SkillReviewInput {

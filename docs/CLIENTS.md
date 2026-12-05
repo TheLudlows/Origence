@@ -85,6 +85,9 @@ codex mcp add origence --url "$env:OC_SERVER_URL/mcp" --bearer-token-env-var OC_
 显式保存或更正仅本人可召回的长期记忆时，用 `context_private_memory_save`。要按问题查看本成员的当前私有记忆，
 用 `context_private_memory_recall`。准备普通上下文时继续使用现有检索工具。[私有记忆工具合同](API.md#成员私有长期记忆)
 
+需要按名称或任务描述查找已发布 Skill 时，显式调用 `context_skill_discover`。选定命中项后，使用同一工作区 Key
+请求该项的固定版本下载路径。[Skill 发现合同](API.md#私有会话与-skill)
+
 给 Agent 准备上下文用 `context_resolve`。混合检索可用一跳图调整候选排序。需要候选列表用 `context_search`，需要固定来源和版本的证据包用 `context_bundle`。
 
 需要为工作区保留明确选定的事实或经验时，调用 `context_memory_retain`。提交会话反馈提炼经验时，提供自己的私有会话 ID、稳定的 `improve_id` 和明确适用条件。重试沿用原 `idempotency_key` 及负载。记录反馈后，提炼须单独发起。[长期记忆契约](contracts/memory-consolidation.md)

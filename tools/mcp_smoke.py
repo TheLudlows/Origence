@@ -68,6 +68,7 @@ TOOL_FIELDS = {
     "context_session": {},
     "context_turn_get": {"turn_id": "string", "include_memory_candidates": "boolean"},
     "context_turn_archive": {"turn": "object"},
+    "context_skill_discover": {"query": "string", "limit": "integer"},
 }
 
 
@@ -432,6 +433,11 @@ def check_tools(mcp):
         if name == "context_get":
             require(nullable(root, properties["version"]), "get version no longer accepts null")
             require(nullable(root, properties["scope"]), "get scope no longer accepts null")
+            continue
+        if name == "context_skill_discover":
+            require(tool.get("annotations", {}).get("readOnlyHint") is True,
+                    "Skill discovery must be advertised as read-only")
+            require(nullable(root, properties["limit"]), "Skill discovery limit must be optional")
             continue
         if name == "context_memory_retain":
             require(all(nullable(root, properties[field]) for field in ("content", "experience", "archive_candidate")),

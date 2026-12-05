@@ -34,6 +34,11 @@ async fn cli(base: &str, key: &str, args: &[&str], success: bool) -> Value {
 #[tokio::test]
 async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
     let dir = tempfile::tempdir().unwrap();
+    #[cfg(feature = "embedded-anyseek")]
+    let service = origence::service::Service::open_embedded(dir.path(), Models::disabled())
+        .await
+        .unwrap();
+    #[cfg(not(feature = "embedded-anyseek"))]
     let service = support::open_service(dir.path(), Models::disabled())
         .await
         .unwrap();
@@ -55,12 +60,47 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
         .await
         .unwrap();
     let administrator = store.rotate_deployment_admin().await.unwrap();
+    let peer = service
+        .issue_deployment_workspace_key(&administrator, scope.workspace_id)
+        .await
+        .unwrap();
+    let peer = peer["token"].as_str().unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
-    let app = origence::api::router(service.clone());
+    let app =
+        origence::api::router_with_mcp(service.clone(), origence::api::McpHttpConfig::default());
     let host = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let writer_client = HostClient::new(&base, writer.token.clone()).unwrap();
     let admin_client = HostClient::new(&base, administrator).unwrap();
+    let peer_client = HostClient::new(&base, peer.to_owned()).unwrap();
+    let foreign_client = HostClient::new(&base, other.token.clone()).unwrap();
+    let transport = reqwest::Client::new();
+    let mcp_discover = async |token: &str, args: &Value| {
+        let response: Value = transport
+            .post(format!("{base}/mcp"))
+            .bearer_auth(token)
+            .header("Accept", "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", "2025-11-25")
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                "params":{"name":"context_skill_discover","arguments":args}}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if let Some(error) = response.get("error") {
+            return Err(error.clone());
+        }
+        assert_ne!(response["result"]["isError"], true);
+        Ok(serde_json::from_str::<Value>(
+            response["result"]["content"][0]["text"].as_str().unwrap(),
+        )
+        .unwrap())
+    };
+
     let first = writer_client
         .call(
             Method::POST,
@@ -97,8 +137,10 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
         source,
         cli(&base, &writer.token, &["asset-source", asset, "2"], true).await
     );
+    let discover = "/v1/skills/discover";
+    let named = json!({"query":"SYNTHETIC-CHECK","limit":1});
     let candidate = Uuid::new_v4().to_string();
-    let skill = Uuid::new_v4().to_string();
+    let skill = Uuid::from_u128(1).to_string();
     let selection_path = dir.path().join("selection.json");
     let input = selection_path.to_str().unwrap();
     let mut selection = json!({"source":source,"name":"synthetic-check","description":"Verify outputs","steps":"Check outputs independently.","selected_basis":"Redacted synthetic observation","disclosure_confirmed":false,"private_notes":"PRIVATE support"});
@@ -142,12 +184,23 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
             1
         );
     }
+    assert_eq!(
+        peer_client
+            .call(Method::POST, discover, Some(&named), None)
+            .await
+            .unwrap()["hits"],
+        json!([])
+    );
+    assert_eq!(
+        mcp_discover(&writer.token, &named).await.unwrap()["hits"],
+        json!([])
+    );
     cli(&base, &other.token, &["candidate", &candidate], false).await;
     cli(&base, &writer.token, &["package", &skill, "1"], false).await;
     let tenant = scope.tenant_id.to_string();
     let workspace = scope.workspace_id.to_string();
     let review = Uuid::new_v4().to_string();
-    let submit = |review: &str, revision: &str| {
+    let submit = |review: &str, revision: &str, version: &str| {
         vec![
             "submit".to_string(),
             candidate.clone(),
@@ -161,10 +214,10 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
             "--skill-id".into(),
             skill.clone(),
             "--version".into(),
-            "1".into(),
+            version.into(),
         ]
     };
-    let args = submit(&review, "1");
+    let args = submit(&review, "1", "1");
     let packet = cli(
         &base,
         &writer.token,
@@ -215,7 +268,7 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
     );
     cli(&base, &writer.token, &["publish", &review, digest], false).await;
     let review2 = Uuid::new_v4().to_string();
-    let args = submit(&review2, "2");
+    let args = submit(&review2, "2", "1");
     let packet = cli(
         &base,
         &writer.token,
@@ -236,6 +289,222 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
     let package = cli(&base, &writer.token, &["publish", &review2, digest], true).await;
     assert!(!package.to_string().contains("observation"));
     cli(&base, &writer.token, &["package", &skill, "1"], true).await;
+    let review3 = Uuid::new_v4().to_string();
+    let args = submit(&review3, "2", "2");
+    let packet = cli(
+        &base,
+        &writer.token,
+        &args.iter().map(String::as_str).collect::<Vec<_>>(),
+        true,
+    )
+    .await;
+    let digest = packet["digest"].as_str().unwrap();
+    admin_client
+        .call(
+            Method::POST,
+            &format!("{}/decision", review_path(&review3)),
+            Some(&json!({"digest":digest,"approve":true})),
+            None,
+        )
+        .await
+        .unwrap();
+    cli(&base, &writer.token, &["publish", &review3, digest], true).await;
+
+    let named_result = peer_client
+        .call(Method::POST, discover, Some(&named), None)
+        .await
+        .unwrap();
+    let download = format!("/v1/skills/{skill}/versions/2/package");
+    assert_eq!(
+        named_result,
+        json!({
+            "hits":[{
+                "skill_id":skill,"version":2,"name":"synthetic-check","description":"Verify outputs",
+                "exact_name":true,"matched_terms":["check","synthetic"],"download_path":download,
+            }],
+            "scan_exhausted":false
+        })
+    );
+    assert_eq!(mcp_discover(peer, &named).await.unwrap(), named_result);
+    assert_eq!(
+        mcp_discover(&other.token, &named).await.unwrap()["hits"],
+        json!([])
+    );
+    let unknown = json!({"query":"synthetic-check","workspace_id":scope.workspace_id});
+    assert_eq!(
+        mcp_discover(peer, &unknown).await.unwrap_err()["code"],
+        -32602
+    );
+    let invalid_limit = json!({"query":"synthetic-check","limit":0});
+    let error = mcp_discover(peer, &invalid_limit).await.unwrap_err();
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("INVALID_ARGUMENT:")
+    );
+    let task = json!({"query":"Please verify outputs before reporting"});
+    let task_result = peer_client
+        .call(Method::POST, discover, Some(&task), None)
+        .await
+        .unwrap();
+    let first_hit = &task_result["hits"][0];
+    assert_eq!(first_hit["skill_id"], skill);
+    assert_eq!(first_hit["exact_name"], false);
+    assert_eq!(first_hit["matched_terms"], json!(["outputs", "verify"]));
+    let mcp_task_result = mcp_discover(peer, &task).await.unwrap();
+    assert_eq!(mcp_task_result, task_result);
+    let mcp_download = mcp_task_result["hits"][0]["download_path"]
+        .as_str()
+        .unwrap();
+    let loaded = peer_client
+        .call(Method::GET, mcp_download, None, None)
+        .await
+        .unwrap();
+    assert_eq!(loaded["manifest"]["version"], 2);
+    assert!(matches!(
+        foreign_client
+            .call(Method::GET, &download, None, None)
+            .await,
+        Err(origence::error::AppError::NotFound)
+    ));
+
+    let unrelated = json!({"query":"astronomy observatory"});
+    for (client, query) in [(&peer_client, &unrelated), (&foreign_client, &named)] {
+        assert_eq!(
+            client
+                .call(Method::POST, discover, Some(query), None)
+                .await
+                .unwrap()["hits"],
+            json!([])
+        );
+    }
+
+    let newer_id = Uuid::from_u128(2).to_string();
+    let order_query = json!({"query":"synthetic-check","limit":2});
+    for version in 1..=64 {
+        let review = Uuid::new_v4().to_string();
+        let packet = writer_client
+            .call(
+                Method::POST,
+                &format!("/v1/skill-candidates/{candidate}/reviews/{review}"),
+                Some(&json!({"revision":2,"basis":"Changed redacted observation","target":{
+                    "tenant_id":tenant,"workspace_id":workspace,"skill_id":newer_id,"version":version
+                }})),
+                None,
+            )
+            .await
+            .unwrap();
+        admin_client
+            .call(
+                Method::POST,
+                &format!("{}/decision", review_path(&review)),
+                Some(&json!({"digest":packet["digest"],"approve":true})),
+                None,
+            )
+            .await
+            .unwrap();
+        writer_client
+            .call(
+                Method::POST,
+                &format!("/v1/skill-reviews/{review}/publish"),
+                Some(&json!({"digest":packet["digest"]})),
+                None,
+            )
+            .await
+            .unwrap();
+        if version < 62 {
+            continue;
+        }
+        // The two versions of the smaller ID occupy the last positions at 64 rows.
+        // At 65 rows its old version is past the scan boundary, at 66 both are past it.
+        let expected = match version {
+            62 => vec![(&skill, 2), (&newer_id, 62)],
+            63 => vec![(&skill, 2), (&newer_id, 63)],
+            _ => vec![(&newer_id, 64)],
+        };
+        for _ in 0..2 {
+            let result = peer_client
+                .call(Method::POST, discover, Some(&order_query), None)
+                .await
+                .unwrap();
+            let hits = result["hits"].as_array().unwrap();
+            assert_eq!(result["scan_exhausted"], version > 62, "{version}");
+            assert_eq!(
+                hits.iter()
+                    .map(|hit| (
+                        hit["skill_id"].as_str().unwrap(),
+                        hit["version"].as_u64().unwrap()
+                    ))
+                    .collect::<Vec<_>>(),
+                expected
+                    .iter()
+                    .map(|(id, v)| (id.as_str(), *v))
+                    .collect::<Vec<_>>(),
+                "{version}"
+            );
+        }
+    }
+    for version in [64, 63] {
+        peer_client
+            .call(
+                Method::DELETE,
+                &format!("/v1/skills/{newer_id}/versions/{version}"),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        peer_client
+            .call(Method::POST, discover, Some(&order_query), None)
+            .await
+            .unwrap()["scan_exhausted"],
+        false
+    );
+
+    cli(&base, peer, &["withdraw", &skill, "2"], true).await;
+    let remaining = peer_client
+        .call(Method::POST, discover, Some(&named), None)
+        .await
+        .unwrap();
+    assert_eq!(remaining["hits"][0]["version"], 1);
+    assert_eq!(mcp_discover(peer, &named).await.unwrap(), remaining);
+
+    assert!(matches!(
+        peer_client.call(Method::GET, &download, None, None).await,
+        Err(origence::error::AppError::NotFound)
+    ));
+    let source_id = first["source_event_id"].as_str().unwrap();
+    writer_client
+        .call(
+            Method::DELETE,
+            &format!("/v1/events/{source_id}"),
+            Some(&json!({})),
+            Some("withdraw-skill-source"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        peer_client
+            .call(Method::POST, discover, Some(&named), None)
+            .await
+            .unwrap()["hits"],
+        json!([])
+    );
+    assert_eq!(mcp_discover(peer, &named).await.unwrap()["hits"], json!([]));
+    assert!(matches!(
+        peer_client
+            .call(
+                Method::GET,
+                remaining["hits"][0]["download_path"].as_str().unwrap(),
+                None,
+                None
+            )
+            .await,
+        Err(origence::error::AppError::NotFound)
+    ));
     cli(&base, &writer.token, &["withdraw", &skill, "1"], true).await;
     cli(&base, &writer.token, &["package", &skill, "1"], false).await;
     host.abort();
