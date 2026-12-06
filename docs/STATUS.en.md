@@ -23,6 +23,8 @@ The administrator sidebar switches workspaces and opens Sessions, Memory, Knowle
 Sessions displays archived client threads as cards with turn counts and latest archive times, with distinct Q&A in light, dark, and narrow layouts. Archiving automatically extracts and registers the stable key's own memories. Save-job completion makes them available in that key's catalog and retrieval without individual confirmation. Other keys in the same workspace cannot read them, and rotation preserves ownership. Session details show extraction status and memory text; refresh the memory catalog to inspect saved results. Only knowledge promotion requires review and publication. The new storage layout targets fresh databases and does not convert existing databases.
 Administrators and workspace key users can filter readable memories by text and type. The administrator catalog identifies the owning Key and lets administrators inspect source Q&A and withdraw an independently saved memory source.
 
+Knowledge pages share a document catalog across administrator and member views, showing titles, bases, versions, and publication status, with base selection, title filtering, refresh, and pagination. Base creation is collapsed by default. Desktop and narrow layouts support light and dark themes; title filtering covers loaded documents only.
+
 See [VALIDATION](VALIDATION.md) for exact environments, commits, and results.
 
 ## Publication and experience copies

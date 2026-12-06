@@ -40,6 +40,7 @@ async function scenario(browser, initialState, run) {
     const identity = workspaceIdentity(req.url, assetId, jobId);
     if (identity) return send(identity);
     if (req.method === "GET" && req.url === assetPath) return send(asset);
+    if (req.method === "GET" && req.url === "/v1/knowledge-bases?limit=100") return send({ items: [], next_after: null });
     if (req.method === "GET" && req.url === "/v1/assets?kind=knowledge&limit=25")
       return send({ items: [asset], next_after: null });
     if (req.method === "POST" && req.url === "/v1/knowledge") {
@@ -77,7 +78,7 @@ async function scenario(browser, initialState, run) {
   try {
     await page.goto(`${await listen(relay)}/#knowledge`);
     await signInWithKey(page, token);
-    await page.getByRole("button", { name: "查看详情 →" }).click();
+    await page.getByRole("button", { name: oldTitle, exact: true }).click();
     await page.getByRole("heading", { name: oldTitle }).waitFor();
     const update = page.getByRole("button", { name: "更新内容" });
     const dialog = page.getByRole("dialog", { name: "更新知识" });
