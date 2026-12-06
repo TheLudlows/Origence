@@ -3,6 +3,17 @@
 本页收录 2026-12-01 起的验证。各节所列提交为对应的验证基线。
 较早的结果见[历史验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md)。当前能力与后续工作见 [STATUS](STATUS.md)。
 
+## 2026-12-06 · 启动自动读取配置与固定数据目录
+
+基于主干 `4c4e062` 及当前修改，Windows、Rust 1.98.0、MSVC x64。`origence` 在线程启动前加载当前工作目录的 `.env`，保留命令参数和已有环境变量优先级；UI 直接启动与 npm 启动共用配置加载，移除 npm 脚本的重复加载参数。未修改 SQL、存储格式、Worker、取消或关闭语义。
+
+- `cargo test --locked --offline --test local local_app::cli_ -j4` 退出 0：3 项通过、203 项过滤。真实嵌入式宿主在新临时库上覆盖 `.env`、环境变量、命令参数三层目录选择，每种方式启动两次并核对同一管理员凭据；目录含中文和空格。另验证缺少 `.env` 的 CLI 行为以及错误配置不泄露内容、不创建默认库。
+- `cargo clippy --locked --offline --lib --bins --test local --test anyseek -j4 -- -D warnings`、`cargo fmt --all -- --check`、`git diff --check` 均通过。`cargo update -p origence --offline` 更新锁文件，新增仅供 host 使用的 `dotenvy`。
+- `npm.cmd --prefix ui test` 退出 0，TypeScript 构建与 30 项测试通过。扩展现有直接启动测试，验证共享根目录配置、UI 配置覆盖、环境覆盖和禁用管理员登录；首次运行发现 Windows 临时目录清理先于子进程退出，修正清理顺序后定向测试及完整 UI 测试均通过。
+- 用当前构建直接运行 `origence serve --local` 和 `node dist/server.js`，未向子进程传入 `OC_DATA_DIR` 或 `--data-dir`，由程序读取根目录 `.env` 指定的现有目录。API 就绪、UI 页面、管理员登录与工作空间列表接口均返回 200；旧实例数据未迁移、删除或覆盖。
+
+本次未运行 Linux、完整 Rust 测试集或真实模型验收。历史验证保持原样。
+
 ## 2026-12-05 · PR #240 检视与主干集成
 
 实现提交 `bfe681d`，基于主干 `f458ee7`；`5fb0704` 更新归档冒烟断言。检视发现未绑定资产的 `consolidate_memory` 和 `semantic_extract` 作业结果缺少同工作区 Key 隔离。扩展已有事实归纳和语义提取测试，修复前分别复现失败；现按创建凭据解析稳定逻辑 Key，在原存储事务内校验，保留轮换访问。经验回归同时核对另一个 Key 可读共享知识、不可读私有经验、来源、作业和召回结果。未新增生产依赖或 Worker。

@@ -15,7 +15,7 @@ npm run build
 npm start
 ```
 
-`npm start` uses built-in defaults. To override them, use the `.env` in this directory or deployment environment variables. For external access, set the exact HTTPS `ORIGENCE_UI_ORIGIN` and have the reverse proxy preserve that Host. Only loopback Hosts are allowed by default. The proxy takes an HTTP(S) origin for the upstream and does not follow redirects.
+`npm start` and direct `node dist/server.js` startup both load the repository-root `.env` and reuse its `OC_DATA_DIR`. Existing process environment variables take precedence over `ui/.env`, then the root `.env`, then built-in defaults. Relative data paths are always resolved against the repository root. For external access, set the exact HTTPS `ORIGENCE_UI_ORIGIN` and have the reverse proxy preserve that Host. Only loopback Hosts are allowed by default. The proxy takes an HTTP(S) origin for the upstream and does not follow redirects.
 
 ### Sign-in and workspace access
 

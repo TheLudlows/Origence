@@ -8,8 +8,9 @@
 
 用 `tools\build.ps1 -Action Build` 构建 Origence。首次启动在数据目录保存 `deployment-admin.key`，可用该凭据通过管理 API 创建工作空间。
 
+在仓库根目录 `.env` 中固定设置 `OC_DATA_DIR`，从根目录启动，程序会自动读取配置。重启沿用该目录；不要每次创建新目录。显式命令参数和已有进程环境变量仍可覆盖 `.env`。
+
 ```powershell
-$env:OC_DATA_DIR = 'C:\dev-data\origence'
 .\target\debug\origence.exe serve --local
 ```
 

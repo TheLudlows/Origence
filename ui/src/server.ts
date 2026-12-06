@@ -4,7 +4,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { readFile } from "node:fs/promises";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { loadConfiguredConsoleAdmin, loadLocalConsoleAdmin, type ConsoleAdmin } from "./console-accounts.js";
 import { checkedConsoleIdentity, consoleSessionPath, ConsoleSessions, loopbackHosts } from "./console-session.js";
@@ -266,6 +266,15 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
+  // Process environment wins; UI overrides precede the shared repository config.
+  for (const relative of ["../.env", "../../.env"]) {
+    try {
+      process.loadEnvFile(fileURLToPath(new URL(relative, import.meta.url)));
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT"))
+        throw new Error("Cannot load console environment configuration");
+    }
+  }
   const { values } = parseArgs({
     options: {
       host: { type: "string" },

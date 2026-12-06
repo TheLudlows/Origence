@@ -8,6 +8,21 @@ Maintain the project cleanup Skill in `SKILL.md` only.
 Read the relevant design, `docs/STATUS.md`, and current code before changing an
 implementation. Prefer the smallest change that meets the documented behavior.
 
+## Local startup
+
+- For ordinary starts and restarts, use the current checkout's build and run the
+  API from the repository root so it loads `.env`. Reuse its configured `OC_DATA_DIR`
+  for both the API and UI, resolving relative paths against the repository root.
+  The UI also loads the repository-root `.env`; explicit process environment and
+  command-line overrides must not accidentally select another data directory.
+- Keep the configured data directory fixed across starts. Do not substitute a
+  timestamped, commit-specific, temporary, or historical directory, or fall back
+  to an old executable, unless the user explicitly requests that exception.
+- If `OC_DATA_DIR` is not configured or its database is incompatible
+  with the current build, report the issue before choosing another directory or
+  version. Preserve existing data; do not migrate, overwrite, or delete it as a
+  startup workaround. Fresh test databases remain separate from normal startup.
+
 ## Cleanup after changes
 
 For feature changes, fixes, refactors, removals, renames, documentation, or tests,

@@ -8,8 +8,9 @@ Use Windows Terminal or a native console and build Origence with MSVC. Install N
 
 Build Origence with `tools\build.ps1 -Action Build`. First startup places `deployment-admin.key` in the data directory. Use this credential with the administration API to create a workspace.
 
+Set a fixed `OC_DATA_DIR` in the repository-root `.env` and launch from that root; the program loads the file automatically. Reuse the directory on restart instead of creating another one. Explicit command arguments and existing process environment variables can still override `.env`.
+
 ```powershell
-$env:OC_DATA_DIR = 'C:\dev-data\origence'
 .\target\debug\origence.exe serve --local
 ```
 

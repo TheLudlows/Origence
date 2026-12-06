@@ -67,6 +67,7 @@ fn cloud_host_requires_remote_configuration_and_rejects_local_mode() {
     let command = || {
         let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_origence"));
         command
+            .current_dir(dir.path())
             .args(["serve", "--bind", "127.0.0.1:0"])
             .env("OC_DATA_DIR", dir.path())
             .env("OC_ENABLE_MODELS", "false")

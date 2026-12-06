@@ -54,7 +54,9 @@ The old implementation used a subprocess to terminate parsing after a hard 30-se
 
 On first `origence serve`, a database with no deployment administrator uses `OC_DEPLOYMENT_ADMIN_KEY` or generates a random key in `OC_DATA_DIR/deployment-admin.key`. A supplied key uses `oc_admin_` followed by 64 lowercase hexadecimal characters. SQLite stores the digest. Later starts retain that administrator, and the environment variable applies only to initial registration. Keep the local key file or injected secret private. Use the console or the [deployment API](API.en.md#deployment-administrator) to create workspaces and rotate workspace keys.
 
-Origence reads process environment variables. It does not load `.env` automatically. Compose reads `.env`. Keep model credentials, API tokens, and `.env` out of Git. See origence --help for command arguments and the next section for local model setup.
+`origence` automatically loads `.env` from its working directory at startup, without searching parent directories. Explicit command arguments take precedence over existing process environment variables, then `.env`, then built-in defaults. A missing file is optional; an unreadable or malformed file stops startup without printing configuration contents. Loading happens before the async runtime starts and does not change worker, cancellation, or shutdown semantics. Compose also reads `.env`. Keep model credentials, API tokens, and `.env` out of Git. See origence --help for command arguments and the next section for local model setup.
+
+Keep `OC_DATA_DIR` in `.env` fixed across ordinary starts and restarts. Launching from the repository root makes relative paths relative to that root. The UI also reads the root `.env`. If the configured database is incompatible with the current code, stop and report the issue instead of automatically choosing an empty directory or an old executable.
 
 ## Remote MCP
 
@@ -110,8 +112,8 @@ The embedded point read waits up to 30 seconds for the SDK, matching the query d
 ## Local embedding service
 
 Set `OC_ENABLE_MODELS=true` and configure the model names you need. Origence
-reads its process environment at startup. Set variables in the environment when
-running the binary directly, or in `.env` for Compose.
+reads its process environment at startup. Both direct binary startup and Compose
+can use `.env`; existing process environment variables take precedence.
 
 | Purpose | Base URL | API key | Model name |
 | --- | --- | --- | --- |

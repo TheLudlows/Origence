@@ -22,7 +22,8 @@ fn id(v: &Value, k: &str) -> Uuid {
 }
 fn command(dir: &std::path::Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_origence"));
-    c.env("OC_DATA_DIR", dir)
+    c.current_dir(dir)
+        .env("OC_DATA_DIR", dir)
         .env("OC_ENABLE_MODELS", "false")
         .env("RUST_LOG", "error")
         .stderr(Stdio::inherit())
@@ -32,7 +33,9 @@ fn command(dir: &std::path::Path) -> Command {
 #[test]
 fn cli_exposes_only_serve() {
     let binary = env!("CARGO_BIN_EXE_origence");
+    let dir = tempfile::tempdir().unwrap();
     let output = std::process::Command::new(binary)
+        .current_dir(dir.path())
         .arg("--help")
         .output()
         .unwrap();
@@ -55,10 +58,82 @@ fn cli_exposes_only_serve() {
         ["workspace-create", "example"],
     ] {
         let rejected = std::process::Command::new(binary)
+            .current_dir(dir.path())
             .args(args)
             .output()
             .unwrap();
         assert_eq!(rejected.status.code(), Some(2));
+    }
+}
+
+#[cfg(feature = "embedded-anyseek")]
+#[tokio::test]
+async fn cli_loads_dotenv_and_preserves_data_directory_precedence_on_restart() {
+    for (environment, argument, selected) in [
+        (None, None, "configured data 中文"),
+        (Some("environment data"), None, "environment data"),
+        (
+            Some("environment data"),
+            Some("argument data"),
+            "argument data",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".env"),
+            "OC_DATA_DIR=\"configured data 中文\"\nOC_BIND=127.0.0.1:0\nOC_ENABLE_MODELS=false\n",
+        )
+        .unwrap();
+        let mut previous_key = None;
+        for _ in 0..2 {
+            let mut server = command(dir.path());
+            server
+                .env_remove("OC_DATA_DIR")
+                .env_remove("OC_BIND")
+                .env_remove("OC_ENABLE_MODELS")
+                .env_remove("OC_DEPLOYMENT_ADMIN_KEY")
+                .args(["serve", "--local"])
+                .stdout(Stdio::piped());
+            if let Some(value) = environment {
+                server.env("OC_DATA_DIR", value);
+            }
+            if let Some(value) = argument {
+                server.args(["--data-dir", value]);
+            }
+            let (mut child, _) = start_host(server).await;
+            let key =
+                std::fs::read_to_string(dir.path().join(selected).join("deployment-admin.key"))
+                    .unwrap();
+            if let Some(previous) = previous_key {
+                assert_eq!(key, previous);
+            }
+            previous_key = Some(key);
+            assert!(!dir.path().join(".data").exists());
+            stop(&mut child).await;
+        }
+    }
+}
+
+#[test]
+fn cli_rejects_invalid_dotenv_without_exposing_its_contents() {
+    for directory in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join(".env");
+        if directory {
+            std::fs::create_dir(&config).unwrap();
+        } else {
+            std::fs::write(&config, "INVALID SECRET CONFIGURATION\n").unwrap();
+        }
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_origence"))
+            .current_dir(dir.path())
+            .arg("serve")
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains("Could not load .env configuration"));
+        assert!(!stderr.contains("SECRET"));
+        assert!(!dir.path().join(".data").exists());
     }
 }
 

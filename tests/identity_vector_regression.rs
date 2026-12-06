@@ -219,6 +219,7 @@ impl Host {
             origence::storage::hash(model_url)
         )));
         let mut command = Command::new(env!("CARGO_BIN_EXE_origence"));
+        command.current_dir(dir);
         crate::support::command_env(&mut command, dir, Some(3));
         let mut child = command
             .env("OC_DATA_DIR", dir)
