@@ -55,7 +55,8 @@ TOOL_FIELDS = {
     },
     "context_get": {"asset_id": "string", "version": "integer", "scope": "string"},
     "context_memory_retain": {
-        "content": "string", "experience": None, "idempotency_key": "string",
+        "content": "string", "experience": None, "archive_candidate": "object",
+        "idempotency_key": "string",
     },
     "context_memory_recall": {
         "query": "string", "identity": "object", "version": "integer", "as_of_ms": "integer",
@@ -441,9 +442,12 @@ def check_tools(mcp):
             require(nullable(root, properties["limit"]), "Skill discovery limit must be optional")
             continue
         if name == "context_memory_retain":
-            require(all(nullable(root, properties[field]) for field in ("content", "experience")),
+            require(all(nullable(root, properties[field]) for field in ("content", "experience", "archive_candidate")),
                     "long-term retain source alternatives no longer accept null")
             experience_schema(root, properties["experience"])
+            schema_object(root, properties["archive_candidate"],
+                          {"job_id": "string", "candidate_id": "string"},
+                          ["job_id", "candidate_id"])
             continue
         if name == "context_memory_recall":
             require(all(nullable(root, properties[field])
@@ -540,7 +544,7 @@ def exercise(mcp, asset_id, workspace_id):
     mcp.error("context_bundle", {"query": QUERY, "mode": BAD_INPUT}, -32600,
               "INVALID_ARGUMENT: mode or budget invalid")
     mcp.error("context_memory_retain", {"idempotency_key": "missing-source"}, -32600,
-              "INVALID_ARGUMENT: submit exactly one of content or experience")
+              "INVALID_ARGUMENT: submit exactly one of content, experience or archive_candidate")
     # Exercise SDK parameter decoding as well as application-domain errors.
     mcp.invalid_arguments("context_search", {}, "failed to deserialize parameters: missing field `query`")
     mcp.error("context_missing", {}, -32602, "tool not found")

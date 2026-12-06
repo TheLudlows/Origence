@@ -1,10 +1,11 @@
-import { api } from "./api.js";
+import { api, idempotencyKey } from "./api.js";
 import { badge, button, code, cursor, date, el, empty, heading, message, paged, short } from "./components.js";
 
 interface MemoryExtraction {
+  id?: string;
   state: string;
   outcome?: string;
-  result?: { memories?: { asset_id: string; content: string; job_id: string }[] };
+  result?: { candidates?: { candidate_id: string; content: string }[] };
 }
 
 interface SessionTurnsPage {
@@ -28,7 +29,7 @@ const extractionLabels: Record<string, string> = {
 
 export function sessionsPage(root: HTMLElement, base: string, signal: AbortSignal) {
   const catalog = el("div", "session-catalog", heading("会话", "回看 Agent 的提问与回答，每段对话都有迹可循。"),
-    el("p", "session-note muted", "会话归档后自动整理为所属 Key 的记忆。只有晋升为知识并审核发布后，内容才会在工作区共享。"));
+    el("p", "session-note muted", "会话归档后自动提取记忆候选，确认后才可长期召回。只有晋升为知识并审核发布后，内容才会在工作区共享。"));
   const details = el("div", "session-detail");
   details.hidden = true;
   root.append(catalog, details);
@@ -59,10 +60,10 @@ export function sessionsPage(root: HTMLElement, base: string, signal: AbortSigna
         catalog.hidden = true;
         details.hidden = false;
         details.replaceChildren(heading(label, `${thread.turn_count} 轮对话 · 最近归档 ${date(thread.last_turn_at)}`, back),
-          el("p", "session-note muted", "原始问答与提取的记忆分别保留，均按 Key 隔离。记忆自动保存，无需逐条确认发布。"));
+          el("p", "session-note muted", "原始问答与提取候选均按 Key 隔离。确认某条候选后，才会保存为私有长期记忆。"));
         back.focus();
         const path = `${base}/sessions/${encodeURIComponent(thread.session_id)}/threads/${encodeURIComponent(thread.thread_id)}/turns`;
-        void sessionHistory(details, path, AbortSignal.any([signal, view.signal]));
+        void sessionHistory(details, path, base === "/v1", AbortSignal.any([signal, view.signal]));
       }
     },
     () => empty("暂无会话", "Agent 完成并归档问答后，会话会显示在这里。"));
@@ -75,18 +76,38 @@ export function questionAnswer(question: string, answer: string) {
   ];
 }
 
-function extractionView(job: MemoryExtraction) {
-  const memories = job.result?.memories ?? [];
-  const finished = job.state === "completed" && job.outcome === "memories_queued";
-  const label = finished ? memories.length ? `${memories.length} 条私有记忆 · 提取完成` : "本轮没有提取到记忆"
+function extractionView(job: MemoryExtraction, canConfirm: boolean, signal: AbortSignal) {
+  const candidates = job.result?.candidates ?? [];
+  const finished = job.state === "completed" && job.outcome === "awaiting_retain";
+  const label = finished ? candidates.length ? `${candidates.length} 条记忆候选 · 提取完成` : "本轮没有提取到记忆"
     : extractionLabels[job.state] ?? "记忆提取状态";
   const view = el("details", "turn-extraction", el("summary", "", label));
   if (finished) {
-    view.append(el("p", "muted", memories.length
-      ? "记忆已进入自动保存队列，保存完成后可在记忆页查看。其他 Key 无法读取；共享到工作区需要另行晋升为知识。"
-      : "本轮问答已归档，没有需要保存的记忆；原始问答仍然保留。"));
-    if (memories.length) view.append(el("ol", "extracted-memories", ...memories.map(memory =>
-      el("li", "plain-text", memory.content))));
+    view.append(el("p", "muted", candidates.length
+      ? "只有明确确认的候选才会保存。其他 Key 无法召回；共享到工作区须另行晋升为知识。"
+      : "本轮问答已归档，没有提取到候选。"));
+    if (candidates.length) view.append(el("ol", "extracted-memories", ...candidates.map(candidate => {
+      const item = el("li", "", el("p", "plain-text", candidate.content));
+      if (!canConfirm || !job.id) return item;
+      const input = { archive_candidate: { job_id: job.id, candidate_id: candidate.candidate_id } };
+      const key = idempotencyKey();
+      const status = el("span", "muted");
+      status.setAttribute("role", "status");
+      const save = button("确认保存", async () => {
+        save.disabled = true;
+        status.textContent = "正在提交…";
+        try {
+          await api.post("/v1/memories/retain", input, signal, key(input));
+          status.textContent = "已提交保存";
+        } catch (error) {
+          if (signal.aborted) return;
+          status.textContent = error instanceof Error ? error.message : "提交失败";
+          save.disabled = false;
+        }
+      });
+      item.append(save, status);
+      return item;
+    })));
   } else {
     view.append(el("p", "muted", "提取与问答归档独立处理；原始问答不会因提取未完成而丢失。"));
   }
@@ -94,7 +115,7 @@ function extractionView(job: MemoryExtraction) {
   return view;
 }
 
-async function sessionHistory(root: HTMLElement, path: string, signal: AbortSignal) {
+async function sessionHistory(root: HTMLElement, path: string, canConfirm: boolean, signal: AbortSignal) {
   const status = el("div", "");
   status.setAttribute("role", "status");
   const turns = el("div", "session-history");
@@ -121,7 +142,7 @@ async function sessionHistory(root: HTMLElement, path: string, signal: AbortSign
           el("header", "turn-header", el("h2", "", `第 ${turn.sequence} 轮`), timestamp),
           ...questionAnswer(turn.question, turn.answer),
           turn.feedback?.length ? el("details", "", el("summary", "", "反馈"), code(turn.feedback)) : null,
-          turn.memory_extraction ? extractionView(turn.memory_extraction) : null,
+          turn.memory_extraction ? extractionView(turn.memory_extraction, canConfirm, signal) : null,
         ));
       }
       more.hidden = after === null;

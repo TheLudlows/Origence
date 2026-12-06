@@ -520,9 +520,9 @@ SessionTurn 由调用方显式提交。`state:"archived"` 和 `state:"recorded"`
 
 归档成功返回 HTTP 200 和 `{session_id,turn_id,source_event_id,state:"archived"}`。同一授权逻辑 key 下，重试相同轮次、正文及有序证据返回原标识，改变请求内容返回 409。AnySeek 原子提交正文和投影。回执丢失时，携原请求重试。
 
-归档回执包含 `memory_job_id`。持久 Worker 自动提取并登记该稳定逻辑 Key 的记忆，无需逐条确认。原逻辑 Key 可用 `GET /v1/jobs/{job_id}` 查询结果，或用 MCP `context_turn_get` 的 `include_memory_status: true` 读取该轮的 `memory_extraction`；线程分页也返回提取状态。完成的提取作业返回 `outcome:"memories_queued"` 和 `result.memories:[{asset_id,source_event_id,job_id,content}]`，列表可以为空。每条的 `job_id` 可查询保存进度或按既有规则重试。提取失败时原始问答仍可读，重试沿用原提取作业 ID。
+归档回执包含 `memory_job_id`。持久 Worker 自动提取候选，但不会自动登记或发布长期记忆。原逻辑 Key 可用 `GET /v1/jobs/{job_id}` 查询结果，或用 MCP `context_turn_get` 的 `include_memory_status: true` 读取该轮的 `memory_extraction`；线程分页也返回提取状态。完成的提取作业返回 `outcome:"awaiting_retain"` 和 `result.candidates:[{candidate_id,content}]`，列表可以为空。提取失败时原始问答仍可读，重试沿用原提取作业 ID。
 
-记忆保存完成后，自动进入所属 Key 的目录、Search 与 Context Bundle，同 workspace 其他 Key 不可回读或检索。Retain 不再接受 `archive_candidate`，MCP 不再接受 `include_memory_candidates`。共享内容须通过记忆晋升为知识的披露、审核与发布流程。撤回独立记忆来源会隐藏派生记忆，归档原文仍保留。新结构只面向新库；不转换旧记忆或重放旧候选，旧结构在启动时拒绝。
+原逻辑 Key 明确确认一条后，通过 `POST /v1/memories/retain`（带 `Idempotency-Key`）或 `context_memory_retain` 提交 `{archive_candidate:{job_id,candidate_id}}`，不同时发送 `content` 或 `experience`。返回 `{state:"accepted",asset_id,source_event_id,job_id}`，可按保存作业 ID 查询进度。保存完成后进入该 Key 的目录、Search 与 Context Bundle，同工作区其他 Key 不可回读或检索。重复确认同一条不会创建新作业，撤回后不能用旧确认重新发布；已存在的长期记忆不会被批量修改。共享内容须通过记忆晋升为知识的披露、审核与发布流程。撤回独立记忆来源会隐藏派生记忆，归档原文仍保留。新结构只面向新库；不转换旧记忆或重放旧候选，旧结构在启动时拒绝。
 
 按稳定 ID 读取使用 `GET /v1/sessions/{session_id}/turns/{turn_id}`，按目录顺序分页使用
 `GET /v1/sessions/{session_id}/turns?after=0&limit=16`。以返回的 `next_after` 请求下一页。

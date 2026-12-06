@@ -1131,12 +1131,33 @@ async fn workspace_archive_extracts_once_across_restart_and_rotation() {
     assert!(origence::worker::process_next(&service).await.unwrap());
     let result = service.job(&auth, job).await.unwrap();
     assert_eq!(result["state"], "completed");
-    assert_eq!(result["outcome"], "memories_queued");
-    let memories = result["result"]["memories"].as_array().unwrap();
-    assert_eq!(memories.len(), 2);
-    let asset: Uuid = serde_json::from_value(memories[0]["asset_id"].clone()).unwrap();
-    let save_job: Uuid = serde_json::from_value(memories[0]["job_id"].clone()).unwrap();
-    let source: Uuid = serde_json::from_value(memories[0]["source_event_id"].clone()).unwrap();
+    assert_eq!(result["outcome"], "awaiting_retain");
+    let candidates = result["result"]["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(), 2);
+    assert!(!origence::worker::process_next(&service).await.unwrap());
+    let before = service
+        .recall_long_term_memories(
+            &auth,
+            serde_json::from_value(json!({"query":"Zürich"})).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(before.memories.is_empty());
+    let selection =
+        json!({"archive_candidate":{"job_id":job,"candidate_id":candidates[0]["candidate_id"]}});
+    let confirm = |key| {
+        service.retain_long_term_memory(
+            &auth,
+            key,
+            serde_json::from_value(selection.clone()).unwrap(),
+        )
+    };
+    let (first, replay) = tokio::join!(confirm("confirm-one"), confirm("confirm-replay"));
+    let saved = first.unwrap();
+    assert_eq!(saved, replay.unwrap());
+    let asset: Uuid = serde_json::from_value(saved["asset_id"].clone()).unwrap();
+    let save_job: Uuid = serde_json::from_value(saved["job_id"].clone()).unwrap();
+    let source: Uuid = serde_json::from_value(saved["source_event_id"].clone()).unwrap();
     service.engine.shutdown().await.unwrap();
     drop(service);
     let service = open_service(dir.path(), Models::disabled()).await.unwrap();
@@ -1158,6 +1179,63 @@ async fn workspace_archive_extracts_once_across_restart_and_rotation() {
         .auth(peer_key["token"].as_str().unwrap())
         .await
         .unwrap();
+    assert!(matches!(
+        service
+            .retain_long_term_memory(
+                &peer,
+                "peer-confirm",
+                serde_json::from_value(selection.clone()).unwrap()
+            )
+            .await,
+        Err(AppError::NotFound)
+    ));
+    let mcp = super::mcp_http::Peer::start(service.clone(), Default::default()).await;
+    let reported = mcp
+        .call(
+            &rotated.token,
+            None,
+            "context_turn_get",
+            json!({"turn_id":turn,"include_memory_status":true}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        reported["memory_extraction"]["result"]["candidates"]
+            .as_array()
+            .unwrap(),
+        candidates
+    );
+    let mut mcp_input = selection.clone();
+    mcp_input["idempotency_key"] = json!("mcp-replay");
+    let mcp_receipt = mcp
+        .call(
+            &rotated.token,
+            None,
+            "context_memory_retain",
+            mcp_input.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(mcp_receipt["asset_id"], json!(asset));
+    assert_eq!(mcp_receipt["job_id"], json!(save_job));
+    assert!(
+        mcp.call(
+            peer_key["token"].as_str().unwrap(),
+            None,
+            "context_memory_retain",
+            mcp_input
+        )
+        .await
+        .is_err()
+    );
+    let unselected = service
+        .search(
+            &auth,
+            serde_json::from_value(json!({"query":"Sentinel"})).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unselected["hits"], json!([]));
     for reader in [&auth, &peer] {
         let query = serde_json::from_value(json!({"query":"Zürich"})).unwrap();
         let hits = service.search(reader, query).await.unwrap();
@@ -1204,7 +1282,7 @@ async fn workspace_archive_extracts_once_across_restart_and_rotation() {
         .unwrap();
     assert_eq!(
         admin_turns["turns"][0]["memory_extraction"]["outcome"],
-        "memories_queued"
+        "awaiting_retain"
     );
     let inspected = service
         .inspect_asset(&admin, scope.workspace_id, asset, Some(1))
@@ -1228,6 +1306,18 @@ async fn workspace_archive_extracts_once_across_restart_and_rotation() {
         service.get(&auth, asset, Some(1)).await,
         Err(AppError::NotFound)
     ));
+    for key in ["confirm-one", "confirm-after-withdrawal"] {
+        assert!(matches!(
+            service
+                .retain_long_term_memory(
+                    &auth,
+                    key,
+                    serde_json::from_value(selection.clone()).unwrap()
+                )
+                .await,
+            Err(AppError::Conflict(_))
+        ));
+    }
     assert_eq!(
         service
             .archive_turn(&auth, "after-delete", session, input)

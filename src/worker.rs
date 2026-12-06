@@ -125,9 +125,15 @@ async fn guard(tx: &mut SqliteTx, claim: &ClaimedJob, payload: &JobPayload) -> R
         archive_extract_job,
         ..
     } = payload
-        && !tx.require_archive_job_scope(*archive_extract_job).await?
     {
-        return Err(AppError::NotFound);
+        if !tx.require_archive_job_scope(*archive_extract_job).await? {
+            return Err(AppError::NotFound);
+        }
+        if tx.scoped_job_view(*archive_extract_job).await?["outcome"] != "awaiting_retain" {
+            return Err(AppError::Conflict(
+                "archive memory was not confirmed".into(),
+            ));
+        }
     }
     if let JobPayload::SemanticPublish {
         parser,
@@ -197,40 +203,29 @@ async fn extract_archive_memories(
     let source = json!({"question":record.body.question,"answer":record.body.answer}).to_string();
     let memories = service.models.extract_archive_memory(&source).await?;
     let mut seen = std::collections::HashSet::new();
-    let memories: Vec<_> = memories
+    let candidates: Vec<_> = memories
         .iter()
         .filter(|content| first_extracted_fact(&mut seen, content, claim.job_id))
+        .enumerate()
+        .map(
+            |(ordinal, content)| crate::long_term_memory::ArchiveMemoryCandidate {
+                candidate_id: graph::entity_id(&format!(
+                    "archive-candidate:{}:{ordinal}",
+                    claim.job_id
+                )),
+                content: content.clone(),
+            },
+        )
         .collect();
-    if json!(&memories).to_string().len() > 128 * 1024 {
+    let result = json!({"candidates":candidates});
+    if result.to_string().len() > 128 * 1024 {
         return Err(AppError::Unavailable(
             "archive extraction result exceeds 128 KiB".into(),
         ));
     }
     let mut tx = service.write(&auth, Permission::Write).await?;
     guard(&mut tx, claim, payload).await?;
-    let mut saved = Vec::with_capacity(memories.len());
-    for (ordinal, content) in memories.into_iter().enumerate() {
-        let asset = tx.unnormalized_memory_slot().await?;
-        let source = tx.create_event("archive_memory", content, None).await?;
-        let job = graph::entity_id(&format!("archive-memory:{}:{ordinal}", claim.job_id));
-        let (kind, payload) = JobPayload::ArchiveMemorySave {
-            archive_extract_job: claim.job_id,
-            embedding_profile: service.models.profile.clone(),
-        }
-        .encode()?;
-        tx.enqueue(WorkItem {
-            job_id: job,
-            kind: kind.as_str().into(),
-            payload,
-            asset: Some(asset),
-            source: Some(source),
-        })
-        .await?;
-        saved.push(
-            json!({"asset_id":asset,"source_event_id":source,"job_id":job,"content":content}),
-        );
-    }
-    tx.settle_completed(claim.job_id, "memories_queued", &json!({"memories":saved}))
+    tx.settle_completed(claim.job_id, "awaiting_retain", &result)
         .await?;
     tx.commit().await?;
     Ok(())

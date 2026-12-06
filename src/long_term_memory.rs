@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
@@ -16,10 +16,10 @@ use crate::{
     learning::{DirectExperienceInput, ExperiencePublication, ImproveInput, LearningCandidate},
     memory_identity::MemoryIdentity,
     parsing,
-    service::Service,
+    service::{Service, decode},
     session::{EvidenceKind, UsedEvidence},
     storage::{
-        DomainTx, Permission,
+        DomainTx, Permission, StorageError, WorkItem,
         sqlite::{SqliteTx, now_ms},
     },
     types::{AuthContext, CaptureInput},
@@ -40,11 +40,28 @@ pub enum ExperienceSource {
     Direct(DirectExperienceInput),
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ArchiveCandidateSelection {
+    #[schemars(with = "String")]
+    pub job_id: Uuid,
+    #[schemars(with = "String")]
+    pub candidate_id: Uuid,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ArchiveMemoryCandidate {
+    pub candidate_id: Uuid,
+    pub content: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LongTermRetainInput {
     pub content: Option<String>,
     pub experience: Option<ExperienceSource>,
+    pub archive_candidate: Option<ArchiveCandidateSelection>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -253,8 +270,8 @@ impl Service {
         key: &str,
         input: LongTermRetainInput,
     ) -> Result<Value> {
-        match (input.content, input.experience) {
-            (Some(content), None) => {
+        match (input.content, input.experience, input.archive_candidate) {
+            (Some(content), None, None) => {
                 self.retain_memory(auth, key, CaptureInput { content })
                     .await
             }
@@ -264,14 +281,101 @@ impl Service {
                     session_id,
                     improve,
                 }),
+                None,
             ) => self.admit_improve(auth, key, session_id, improve).await,
-            (None, Some(ExperienceSource::Direct(input))) => {
+            (None, Some(ExperienceSource::Direct(input)), None) => {
                 self.retain_experience(auth, key, input).await
             }
+            (None, None, Some(selected)) => {
+                self.retain_archive_candidate(auth, key, selected).await
+            }
             _ => Err(AppError::Invalid(
-                "submit exactly one of content or experience".into(),
+                "submit exactly one of content, experience or archive_candidate".into(),
             )),
         }
+    }
+
+    async fn retain_archive_candidate(
+        &self,
+        auth: &AuthContext,
+        key: &str,
+        selected: ArchiveCandidateSelection,
+    ) -> Result<Value> {
+        if selected.job_id.is_nil() || selected.candidate_id.is_nil() {
+            return Err(AppError::Invalid(
+                "archive job and candidate must be non-nil".into(),
+            ));
+        }
+        let (mut tx, cached) = self
+            .command(
+                auth,
+                Permission::Write,
+                RETAIN_SOURCE_KIND,
+                key,
+                &json!({"archive_candidate":selected}),
+            )
+            .await?;
+        if !tx.require_archive_job_scope(selected.job_id).await? {
+            return Err(AppError::NotFound);
+        }
+        let extraction = tx.job_view(selected.job_id).await?;
+        if extraction["outcome"] != "awaiting_retain" {
+            return Err(AppError::NotFound);
+        }
+        let candidates: Vec<ArchiveMemoryCandidate> =
+            decode(extraction["result"]["candidates"].clone())?;
+        let candidate = candidates
+            .into_iter()
+            .find(|item| item.candidate_id == selected.candidate_id)
+            .ok_or(AppError::NotFound)?;
+        let job = crate::graph::entity_id(&format!(
+            "retain-archive-candidate:{}:{}",
+            selected.job_id, selected.candidate_id
+        ));
+        let (asset, source) = match tx.job_row(job).await {
+            Ok(existing) => {
+                let asset = decode(existing["asset_id"].clone())?;
+                let source = decode(existing["source_event_id"].clone())?;
+                tx.valid_targets(Some(asset), Some(source)).await?;
+                (asset, source)
+            }
+            Err(StorageError::NotFound) if cached.is_none() => {
+                let asset = tx.unnormalized_memory_slot().await?;
+                let source = tx
+                    .create_event("archive_memory", &candidate.content, None)
+                    .await?;
+                let (kind, payload) = JobPayload::ArchiveMemorySave {
+                    archive_extract_job: selected.job_id,
+                    embedding_profile: self.models.profile.clone(),
+                }
+                .encode()?;
+                tx.enqueue(WorkItem {
+                    job_id: job,
+                    kind: kind.as_str().into(),
+                    payload,
+                    asset: Some(asset),
+                    source: Some(source),
+                })
+                .await?;
+                tx.audit(
+                    "memory.archive_candidate_retained",
+                    source,
+                    json!({"archive_candidate":selected,"asset_id":asset,"job_id":job}),
+                )
+                .await?;
+                (asset, source)
+            }
+            Err(error) => return Err(error.into()),
+        };
+        if let Some(receipt) = cached {
+            tx.commit().await?;
+            return Ok(receipt);
+        }
+        Self::finish(
+            tx,
+            json!({"state":"accepted","asset_id":asset,"source_event_id":source,"job_id":job}),
+        )
+        .await
     }
 
     async fn retain_experience(
