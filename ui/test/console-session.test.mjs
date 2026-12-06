@@ -85,16 +85,32 @@ test("explicit administrator credentials use the default account database", asyn
   assert.equal((await login.json()).session.account, credentials.username);
 });
 
-test("direct UI startup uses the local instance key unless administrator sign-in is disabled", { timeout: 10000 }, async (t) => {
-  const dataDir = await mkdtemp(join(tmpdir(), "origence-console-startup-"));
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
+test("direct UI startup loads shared configuration with UI and environment overrides", { timeout: 20000 }, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "origence-console-startup-"));
+  const dataDir = join(root, "configured data 中文");
+  const uiDir = join(root, "ui");
+  const children = [];
+  t.after(async () => {
+    for (const { child, closed } of children) {
+      child.kill();
+      await closed;
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+  await mkdir(dataDir);
+  await mkdir(uiDir);
+  await cp(new URL("../dist", import.meta.url), join(uiDir, "dist"), { recursive: true });
+  await cp(new URL("../package.json", import.meta.url), join(uiDir, "package.json"));
   await writeFile(join(dataDir, "deployment-admin.key"), adminKey + "\n", { mode: 0o600 });
   const upstream = await listen(createServer((req, res) => {
     assert.equal(req.url, "/admin/deployment/me");
     assert.equal(req.headers.authorization, `Bearer ${adminKey}`);
     res.end(JSON.stringify({ role: "deployment_admin" }));
   }), t);
-  const env = { ...process.env, OC_DATA_DIR: dataDir, ORIGENCE_API_BASE_URL: upstream };
+  await writeFile(join(root, ".env"), `OC_DATA_DIR="configured data 中文"\nORIGENCE_API_BASE_URL=${upstream}\n`);
+  const env = { ...process.env };
+  delete env.OC_DATA_DIR;
+  delete env.ORIGENCE_API_BASE_URL;
   delete env.ORIGENCE_UI_ACCOUNTS_DB;
   delete env.ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY;
   delete env.ORIGENCE_UI_ORIGIN;
@@ -106,13 +122,10 @@ test("direct UI startup uses the local instance key unless administrator sign-in
     const { port } = reservation.address();
     await new Promise((resolve) => reservation.close(resolve));
     const child = spawn(process.execPath, ["dist/server.js", "--host", "127.0.0.1", "--port", String(port)], {
-      cwd: new URL("../", import.meta.url), env: uiEnv, stdio: ["ignore", "pipe", "inherit"],
+      cwd: uiDir, env: uiEnv, stdio: ["ignore", "pipe", "inherit"],
     });
     const closed = once(child, "close");
-    t.after(async () => {
-      child.kill();
-      await closed;
-    });
+    children.push({ child, closed });
     await Promise.race([
       once(child.stdout, "data"),
       closed.then(([code]) => { throw new Error(`UI exited before listening (${code})`); }),
@@ -130,7 +143,17 @@ test("direct UI startup uses the local instance key unless administrator sign-in
   assert.equal((await login.json()).mode, "deployment");
   assert.deepEqual(await readdir(dataDir), ["deployment-admin.key"]);
 
-  const disabled = await startUi({ ...env, ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY: "" });
+  await writeFile(join(uiDir, ".env"), "OC_DATA_DIR=missing-data\n");
+  const overridden = await startUi(env);
+  assert.equal((await (await fetch(overridden + sessionPath)).json()).setupRequired, true);
+  const explicit = await startUi({ ...env, OC_DATA_DIR: dataDir });
+  const explicitLogin = await fetch(explicit + sessionPath, {
+    method: "POST",
+    headers: { Origin: explicit, "Content-Type": "application/json" },
+    body: JSON.stringify({ username: "admin", password: "123" }),
+  });
+  assert.equal(explicitLogin.status, 200);
+  const disabled = await startUi({ ...env, OC_DATA_DIR: dataDir, ORIGENCE_UI_DEPLOYMENT_ADMIN_KEY: "" });
   assert.deepEqual(await (await fetch(disabled + sessionPath)).json(), {
     mode: "account", session: null, setupRequired: true,
   });

@@ -9,7 +9,7 @@
   "scripts": {
     "build": "tsc && node scripts/copy.mjs",
     "check": "tsc --noEmit",
-    "start": "node --env-file-if-exists=.env dist/server.js",
+    "start": "node dist/server.js",
     "dev": "npm run build && node --watch dist/server.js",
     "test": "npm run build && node --test test/*.test.mjs"
   },

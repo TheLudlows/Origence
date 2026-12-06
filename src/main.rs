@@ -27,10 +27,20 @@ enum Command {
     },
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    // Load configuration before starting runtime threads. Existing environment
+    // variables win, and Clap applies explicit command-line overrides afterward.
+    if let Err(error) = dotenvy::from_path(".env")
+        && !error.not_found()
+    {
+        anyhow::bail!("Could not load .env configuration");
+    }
     init_tracing()?;
-    Box::pin(dispatch(Cli::parse())).await
+    let cli = Cli::parse();
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(Box::pin(dispatch(cli)))
 }
 
 fn init_tracing() -> anyhow::Result<()> {

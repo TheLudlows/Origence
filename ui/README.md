@@ -17,7 +17,7 @@ npm run build
 npm start
 ```
 
-`npm start` 使用内置默认值。需要覆盖时，可使用本目录的 `.env` 或部署环境变量。对外提供服务时将 `ORIGENCE_UI_ORIGIN` 设为准确的 HTTPS origin，并让反向代理保留该 Host。默认仅允许 loopback Host。上游 origin 只接受 HTTP(S) 域名及端口，且转发不跟随重定向。
+`npm start` 和直接运行 `node dist/server.js` 都自动读取仓库根目录 `.env`，复用其中的 `OC_DATA_DIR`。已有进程环境变量优先于 `ui/.env`，后者优先于根目录 `.env`，最后使用内置默认值。相对数据路径始终以仓库根目录为基准。对外提供服务时将 `ORIGENCE_UI_ORIGIN` 设为准确的 HTTPS origin，并让反向代理保留该 Host。默认仅允许 loopback Host。上游 origin 只接受 HTTP(S) 域名及端口，且转发不跟随重定向。
 
 ### 工作空间 Key 登录
 

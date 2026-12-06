@@ -2,7 +2,7 @@
 
 **English** · [简体中文](STATUS.md)
 
-Updated 2026-12-05. The local implementation is based on main `f458ee7` and the current changes. Origence is the unified data foundation for AI agents, covering memory, knowledge, and Skills. See the [product roadmap](ROADMAP.en.md) and [architecture plan](design/agent-data-foundation.en.md) for first-release goals.
+Updated 2026-12-06. The local implementation is based on main `4c4e062` and the current changes. Origence is the unified data foundation for AI agents, covering memory, knowledge, and Skills. See the [product roadmap](ROADMAP.en.md) and [architecture plan](design/agent-data-foundation.en.md) for first-release goals.
 
 AML evaluation-protocol HTTP endpoints and startup switches have been removed. Message batches remain available via the [common Rust library APIs](API.en.md#message-batch-rust-library-apis).
 
@@ -52,6 +52,8 @@ AnySeek stores the chunks and keyword index of independent global releases. SQLi
 Workspaces support multiple member Keys. Each Key stays in its workspace. Private sessions, feedback and candidates are isolated by logical member identity. Rotation retains the member's archive and individual revocation leaves other members and published content available. The sole deployment administrator can inspect full content in any workspace, including private sessions, candidates, attachments and Skill drafts. Ordinary retrieval and explicit publication reads both use the Key's workspace. See the [API](API.en.md#deployment-administrator).
 
 ## Origence local and cloud startup
+
+Direct `origence` startup loads `.env` from the current working directory; command-line arguments and existing environment variables take precedence. Normal starts run from the repository root and reuse the configured `OC_DATA_DIR`. The UI also reads the root configuration, with `ui/.env` and process environment overrides. Configuration read errors stop startup; old databases are not automatically migrated or replaced. See [operations](OPERATIONS.en.md) and [validation](VALIDATION.md).
 
 The default build includes the full host and embedded SDK. The cloud image disables default features and enables `host`. Library callers can still enable `sqlite` for the standalone authority adapter.
 
