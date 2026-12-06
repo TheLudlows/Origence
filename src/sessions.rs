@@ -14,7 +14,10 @@ use crate::{
     types::AuthContext,
 };
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, HashMap};
+use std::{
+    collections::{BTreeSet, HashMap},
+    time::Instant,
+};
 use uuid::Uuid;
 
 pub(crate) struct ArchiveCandidate {
@@ -50,6 +53,13 @@ fn session_id(id: Uuid) -> Result<()> {
     Ok(())
 }
 
+struct ArchiveProjection {
+    terms: String,
+    embedding: Option<Vec<f32>>,
+    terms_ms: f64,
+    embedding_ms: Option<f64>,
+}
+
 impl Service {
     /// Resolve the authenticated logical key's server-assigned private archive.
     pub async fn private_session(&self, a: &AuthContext) -> Result<Value> {
@@ -69,17 +79,23 @@ impl Service {
         session: Uuid,
         input: SessionTurnInput,
     ) -> Result<Value> {
+        let started = Instant::now();
         session_id(session)?;
         input.validate().map_err(|e| AppError::Invalid(e.into()))?;
         let request = json!({"session_id":session,"input":input});
         let digest = hash(request.to_string());
         let turn = input.turn_id;
+        let admission_started = Instant::now();
         let admission = self.engine.relational().archive_dependencies.lock().await;
+        let dependency_wait_ms = admission_started.elapsed().as_secs_f64() * 1000.0;
+        let scope_started = Instant::now();
         let mut tx = self.read(a, Permission::Write).await?;
         let domain = tx.archive_domain(session).await?;
         let initialized = tx.native_archive_initialized(session).await?;
         tx.commit().await?;
+        let scope_ms = scope_started.elapsed().as_secs_f64() * 1000.0;
 
+        let collection_started = Instant::now();
         let backend = self.engine.vector().private_archive();
         let existing = if self.require_native_collection(domain, initialized).await? {
             backend
@@ -89,6 +105,8 @@ impl Service {
             backend.native_archive_collection(domain, true).await?;
             None
         };
+        let collection_ms = collection_started.elapsed().as_secs_f64() * 1000.0;
+        let binding_started = Instant::now();
         let (mut tx, cached) = self
             .command(a, Permission::Write, "session.turn.archive", key, &request)
             .await?;
@@ -126,23 +144,32 @@ impl Service {
         }
         tx.commit().await?;
         drop(admission);
-        let record = if needs_write {
-            let (terms, vector) = self.archive_projection(&record.body).await?;
-            backend
-                .native_archive_write(domain, &record, terms, vector)
-                .await?
+        let binding_ms = binding_started.elapsed().as_secs_f64() * 1000.0;
+        let (record, terms_ms, embedding_ms, native_write_ms) = if needs_write {
+            let projection = self.archive_projection(&record.body).await?;
+            let write_started = Instant::now();
+            let record = backend
+                .native_archive_write(domain, &record, projection.terms, projection.embedding)
+                .await?;
+            (
+                record,
+                Some(projection.terms_ms),
+                projection.embedding_ms,
+                Some(write_started.elapsed().as_secs_f64() * 1000.0),
+            )
         } else {
-            record
+            (record, None, None, None)
         };
+        let proof_started = Instant::now();
         let mut tx = self.write(a, Permission::Write).await?;
         require_native_record(&mut tx, &record).await?;
-        let job = match tx.archive_extraction_job(record.source).await? {
-            Some(job) => job,
+        let (job, job_reused) = match tx.archive_extraction_job(record.source).await? {
+            Some(job) => (job, true),
             None => {
                 // Record only metadata and immutable provenance. The worker
                 // loads the existing native body outside this transaction.
                 tx.attach_native_archive_proof(&record).await?;
-                Self::enqueue(
+                let job = Self::enqueue(
                     &mut tx,
                     JobPayload::ArchiveExtract {
                         archive_turn: turn,
@@ -151,33 +178,59 @@ impl Service {
                     None,
                     Some(record.source),
                 )
-                .await?
+                .await?;
+                (job, false)
             }
         };
         tx.commit().await?;
+        // Opt-in diagnostics omit private identifiers, contents, and provider details.
+        tracing::debug!(
+            target: "origence::archive_timing",
+            archive_initialized = initialized,
+            job_reused,
+            dependency_wait_ms,
+            scope_ms,
+            collection_ms,
+            binding_ms,
+            terms_ms,
+            embedding_ms,
+            native_write_ms,
+            proof_job_commit_ms = proof_started.elapsed().as_secs_f64() * 1000.0,
+            total_ms = started.elapsed().as_secs_f64() * 1000.0,
+            "private archive completed"
+        );
         Ok(
             json!({"session_id":session,"turn_id":turn,"source_event_id":record.source,
             "state":"archived","memory_job_id":job}),
         )
     }
 
-    async fn archive_projection(
-        &self,
-        body: &ArchivedTurnBody,
-    ) -> Result<(String, Option<Vec<f32>>)> {
+    async fn archive_projection(&self, body: &ArchivedTurnBody) -> Result<ArchiveProjection> {
+        let terms_started = Instant::now();
         let text = format!("{}\n{}", body.question, body.answer);
         let terms = tokio::task::spawn_blocking(move || archive_terms(&text))
             .await
             .map_err(|e| AppError::Internal(e.into()))?;
-        let embedding = if self.models.profile.is_some() {
+        let terms_ms = terms_started.elapsed().as_secs_f64() * 1000.0;
+        let (embedding, embedding_ms) = if self.models.profile.is_some() {
             // Bound provider input independently of the authoritative record.
             // Include both fields even at the archive's original byte limit.
             let excerpt = format!("{}\n{}", prefix(&body.question), prefix(&body.answer));
-            Some(self.models.embed(&excerpt).await?)
+            let embedding_started = Instant::now();
+            let embedding = self.models.embed(&excerpt).await?;
+            (
+                Some(embedding),
+                Some(embedding_started.elapsed().as_secs_f64() * 1000.0),
+            )
         } else {
-            None
+            (None, None)
         };
-        Ok((terms, embedding))
+        Ok(ArchiveProjection {
+            terms,
+            embedding,
+            terms_ms,
+            embedding_ms,
+        })
     }
 
     pub(crate) async fn archive_memory_status(

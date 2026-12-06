@@ -41,6 +41,7 @@ struct Wire {
     run_requested: AtomicBool,
     unavailable: AtomicBool,
     posts: Mutex<Vec<Submission>>,
+    receipts: Mutex<Vec<Value>>,
     identity_responses: Mutex<Vec<(&'static str, StatusCode, u128)>>,
 }
 
@@ -79,10 +80,19 @@ async fn archive_wire(State(wire): State<Arc<Wire>>, request: Request, next: Nex
     let response = next
         .run(Request::from_parts(parts, Body::from(bytes)))
         .await;
-    if response.status().is_success() && wire.lost_receipt.swap(false, Ordering::SeqCst) {
+    if !response.status().is_success() {
+        return response;
+    }
+    let (parts, body) = response.into_parts();
+    let bytes = to_bytes(body, 1024 * 1024).await.unwrap();
+    wire.receipts
+        .lock()
+        .unwrap()
+        .push(serde_json::from_slice(&bytes).unwrap());
+    if wire.lost_receipt.swap(false, Ordering::SeqCst) {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({}))).into_response();
     }
-    response
+    Response::from_parts(parts, Body::from(bytes))
 }
 
 #[derive(Clone)]
@@ -336,21 +346,37 @@ async fn turn_sync_pairs_both_clients_and_replays_lost_receipts_without_leaking_
             .contains("delivery deferred")
     );
     assert_eq!(codex.saved(), waiting);
-    let end = codex.event("SessionEnd", "turn-1");
-    let (a, b) = tokio::join!(codex.invoke(end.clone(), true), codex.invoke(end, true));
-    assert!(a.stderr.is_empty() && b.stderr.is_empty());
+    let mut reopened = codex.open("turn-1", "First question in the reopened client");
+    reopened["session_id"] = json!("reopened-native-session");
+    codex.invoke(reopened.clone(), false).await;
+    different_workspace.invoke(reopened.clone(), true).await;
+    different_key.invoke(reopened.clone(), true).await;
+    assert_eq!(wire.posts.lock().unwrap().len(), 1);
+    assert_eq!(codex.saved(), waiting);
+    assert!(codex.invoke(reopened, true).await.stderr.is_empty());
     let first = {
         let posts = wire.posts.lock().unwrap();
         assert_eq!(posts.len(), 2);
         assert_eq!(posts[0], posts[1]);
         serde_json::from_slice::<Value>(&posts[1].body).unwrap()
     };
+    {
+        let receipts = wire.receipts.lock().unwrap();
+        assert_eq!(receipts.len(), 2);
+        assert_eq!(receipts[0], receipts[1]);
+        assert!(receipts[1]["memory_job_id"].is_string());
+    }
     assert_eq!(first["question"], "中文测试 [redacted] [redacted]");
     assert_eq!(first["answer"], "final answer\n[redacted]");
     assert_eq!(first["used_evidence"], json!([]));
     assert_eq!(first["evidence_use"], "unknown");
     assert_eq!(first["client_thread"]["client"], "codex");
     assert!(!codex.saved().contains("final answer"));
+    assert!(
+        codex
+            .saved()
+            .contains("First question in the reopened client")
+    );
     let continuation = codex
         .invoke(codex.stop("turn-1", "changed after Stop"), true)
         .await;
@@ -405,6 +431,8 @@ async fn turn_sync_pairs_both_clients_and_replays_lost_receipts_without_leaking_
         .call(Method::GET, &path(&second), None, None)
         .await
         .unwrap();
+    assert_eq!(first_view["question"], first["question"]);
+    assert_eq!(first_view["answer"], first["answer"]);
     assert_eq!(first_view["evidence_use"], "unknown");
     assert_eq!(second_view["answer"], "Claude answer");
     let bundle = authorized
