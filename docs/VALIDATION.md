@@ -3,6 +3,15 @@
 本页收录 2026-12-01 起的验证。各节所列提交为对应的验证基线。
 较早的结果见[历史验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md)。当前能力与后续工作见 [STATUS](STATUS.md)。
 
+## 2026-12-06 · 知识目录 UI
+
+基于 `41e481f` 的前端变更。管理员与成员复用知识目录，移除旧标题按钮列表、五列表格及其专用窄屏样式；显示所属库、版本与发布状态，增加已加载标题筛选、刷新、分页计数与读取失败重试。建库表单默认折叠。保留原有读写权限、成员打开当前版本与管理员打开选定版本的行为；无后端、SQL、依赖、数据库、Worker 或运行目录变更。
+
+- Windows，Node.js 24，`npm.cmd --prefix ui test` 退出 0：TypeScript 构建与 31 项测试通过。新增一项共享目录行为回归，在成员及管理员路径验证库范围、分页后沿用筛选、失败重试、标题安全文本、版本传递和旧请求不覆盖新库结果。更新既有浏览器脚本的建库展开和文档标题入口。
+- `node .local/knowledge-ui-check.cjs` 退出 0：本地 Chrome 与合成 API 分别验证成员和管理员的 1440px 亮色、375px 暗色布局、长标题、安全文本、筛选、切库、刷新与建库；无横向溢出或页面异常，并检查截图。夹具为隔离页面与模拟 API，不作为真实后端端到端验收。
+- 配置 `NODE_PATH=D:\code\Origence\.local\issue-218-browser\node_modules`、`CHROMIUM=C:\Program Files\Google\Chrome\Application\chrome.exe` 后，`node ui/scripts/check-knowledge-job-browser.cjs` 退出 0：通过真实 UI 代理与合成 HTTP 验证发布重试、状态请求乱序及返回/前进。首次运行暴露成员列表改用固定版本影响历史导航，恢复既有当前版本导航后复验通过。
+- Rust 1.98.0，设置 `CARGO_HOME=D:\code\Origence\.local\issue-202-cargo`、`CARGO_TARGET_DIR=D:\code\Origence\.local\issue-218-target`。`cargo +1.98.0 fmt --all -- --check` 与 `cargo +1.98.0 clippy --quiet --locked --offline --all-targets -j 2 -- -D warnings` 均退出 0；`git diff --check` 通过。此次仅改前端，未运行 Rust 行为测试、Linux 浏览器或完整真实后端成员 Key 冒烟。
+
 ## 2026-12-06 · 启动自动读取配置与固定数据目录
 
 基于主干 `4c4e062` 及当前修改，Windows、Rust 1.98.0、MSVC x64。`origence` 在线程启动前加载当前工作目录的 `.env`，保留命令参数和已有环境变量优先级；UI 直接启动与 npm 启动共用配置加载，移除 npm 脚本的重复加载参数。未修改 SQL、存储格式、Worker、取消或关闭语义。

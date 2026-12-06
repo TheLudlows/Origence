@@ -177,6 +177,7 @@ async function run(binary) {
             ["发布说明", "Registry serves the release notes."],
           ];
           for (const [name, content] of cases) {
+            await memberPage.locator(".knowledge-create > summary").click();
             await memberPage.getByLabel("新知识库名称").fill(name);
             const created = memberPage.waitForResponse((response) =>
               new URL(response.url()).pathname === "/api/v1/knowledge-bases" &&
@@ -225,7 +226,7 @@ async function run(binary) {
     await workspaceSecret.waitFor({ state: "detached" });
     const browserData = await page.evaluate(() => JSON.stringify({ session: { ...sessionStorage }, local: { ...localStorage }, cookie: document.cookie }));
     assert.ok(secrets.every((value) => !browserData.includes(value)));
-    await page.getByRole("button", { name: "新建知识", exact: true }).click();
+    await page.getByRole("button", { name: "＋ 新建 / 上传", exact: true }).click();
     const createKnowledge = open("新建知识");
     await createKnowledge.getByLabel("文档标题").fill("浏览器测试知识");
     await createKnowledge.getByLabel("正文", { exact: true }).fill("合成正文第一版");

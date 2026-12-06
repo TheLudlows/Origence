@@ -15,7 +15,7 @@ export async function readKnowledgeBases(base: string, signal: AbortSignal) {
   return items;
 }
 
-export function knowledgeBaseControls(base: string, signal: AbortSignal, onChange: () => void) {
+export function knowledgeBaseControls(base: string, signal: AbortSignal, onChange: () => void, onLoad?: () => void) {
   const path = `${base}/knowledge-bases`;
   const selection = select([["", "全部知识"]]);
   const feedback = el("div");
@@ -42,7 +42,9 @@ export function knowledgeBaseControls(base: string, signal: AbortSignal, onChang
     feedback.replaceChildren();
     try {
       bases = await readKnowledgeBases(base, signal);
+      if (signal.aborted) return;
       updateOptions(selection.value);
+      onLoad?.();
     } catch (error) {
       if (!signal.aborted) {
         message(feedback, error);
@@ -60,11 +62,15 @@ export function knowledgeBaseControls(base: string, signal: AbortSignal, onChang
     feedback.replaceChildren();
     try {
       const payload = { name: name.value.trim() };
+      if (!payload.name) throw new Error("请输入知识库名称");
       const created = await api.post<KnowledgeBase>(path, payload, signal, keyFor(payload));
+      if (signal.aborted) return;
       if (!bases.some((base) => base.knowledge_base_id === created.knowledge_base_id)) bases.push(created);
       updateOptions(created.knowledge_base_id);
       name.value = "";
       keyFor = idempotencyKey();
+      disclosure.open = false;
+      selection.focus();
       onChange();
     } catch (error) {
       if (!signal.aborted) message(feedback, error);
@@ -73,7 +79,8 @@ export function knowledgeBaseControls(base: string, signal: AbortSignal, onChang
     }
   }, field("新知识库名称", name), create);
   selection.addEventListener("change", onChange);
-  const root = el("div", "form-grid", field("知识库", selection), creation, retry, feedback);
+  const disclosure = el("details", "knowledge-create", el("summary", "", "＋ 新建知识库"), creation);
+  const root = el("div", "knowledge-base-controls", field("知识库", selection), disclosure, retry, feedback);
   void load();
   return { root, selected: () => selection.value, choices: () => bases };
 }

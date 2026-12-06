@@ -12,7 +12,6 @@ import {
   form,
   heading,
   input,
-  labelControl,
   message,
   panel,
   parseObject,
@@ -20,15 +19,15 @@ import {
   short,
   status,
   submit,
-  table,
   type ViewContext,
 } from "./components.js";
-import type { Asset, Page, Receipt } from "./types.js";
+import type { Asset, Receipt } from "./types.js";
 import { sourcePreview, sourcePreviewTarget, textDelta } from "./source.js";
 
 import { editor, capture } from "./asset-editor.js";
 import { trackJob } from "./jobs.js";
 import { publicationStatus, type GlobalKnowledge } from "./global-knowledge.js";
+import { knowledgeCatalog } from "./knowledge-catalog.js";
 import { knowledgeBaseControls } from "./knowledge-bases.js";
 import { promotionDrafting } from "./memory-promotion.js";
 
@@ -40,9 +39,7 @@ export async function assetsPage(
 ) {
   const kindLabel = kind === "memory" ? "记忆" : "知识";
   const title = `${kindLabel}管理`;
-  const list = el("div");
   const error = el("div");
-  const search = input("筛选本页：标题、主体、属性或条件");
   const query = input("检索可见的记忆与知识");
   query.required = true;
   const mode = select([
@@ -52,15 +49,13 @@ export async function assetsPage(
   ]);
   const hits = el("div");
   let currentSearch: AbortController | undefined;
-  let catalogRead: AbortController | undefined;
   const bases = kind === "knowledge" ? knowledgeBaseControls("/v1", ctx.signal, () => {
     currentSearch?.abort();
     hits.replaceChildren();
-    items = [];
-    after = null;
-    list.replaceChildren();
-    void load();
-  }) : undefined;
+    void knowledge?.reload();
+  }, () => knowledge?.render()) : undefined;
+  const knowledge = bases ? knowledgeCatalog("/v1", ctx.signal,
+    asset => ctx.navigate("asset", asset.asset_id), bases) : null;
   const retrieve = form(
     async () => {
       currentSearch?.abort();
@@ -166,88 +161,15 @@ export async function assetsPage(
   const jobId = input("任务 UUID");
   const draftId = input("晋升草稿 UUID");
   draftId.required = true;
-  let items: Asset[] = [],
-    after: string | null = null;
-  const render = () => {
-    const filtered = items.filter((a) =>
-      JSON.stringify([a.title, a.identity])
-        .toLowerCase()
-        .includes(search.value.toLowerCase()),
-    );
-    const rows = filtered.map((a) => [
-      el(
-        "div",
-        "",
-        el("strong", "", a.title || a.identity?.predicate || short(a.asset_id)),
-        el(
-          "p",
-          "mono muted",
-          a.identity
-            ? `${a.identity.subject.kind}:${a.identity.subject.stable_id} · ${a.identity.predicate}`
-            : a.asset_id,
-        ),
-      ),
-      badge("来源有效"),
-      badge("已发布", "good"),
-      a.normalization_status === "unnormalized" ? "—" : `v${a.version}`,
-      button("查看详情 →", () => ctx.navigate("asset", a.asset_id), "link"),
-    ]);
-    list.replaceChildren(
-      filtered.length
-        ? table(
-            [
-              "标题",
-              "来源",
-              "状态",
-              "版本",
-              "操作",
-            ],
-            rows,
-          )
-        : empty(
-            after ? `本批暂无匹配的${kindLabel}` : `没有匹配的${kindLabel}`,
-            after
-              ? "仍有候选可检查，请加载下一页。只显示已发布且来源有效的匹配内容。"
-              : "此处仅显示当前权限下已发布且来源有效的内容。",
-          ),
-    );
-  };
-  const more = button("加载下一页", () => load());
-  const load = async () => {
-    catalogRead?.abort();
-    const request = new AbortController();
-    catalogRead = request;
-    const signal = AbortSignal.any([ctx.signal, request.signal]);
-    more.disabled = true;
-    error.replaceChildren();
-    try {
-      const library = bases?.selected();
-      const page = await api.get<Page<Asset>>(
-        `/v1/assets?kind=knowledge&limit=25${after ? "&after=" + after : ""}${library ? "&knowledge_base_id=" + encodeURIComponent(library) : ""}`,
-        signal,
-      );
-      if (signal.aborted) return;
-      items.push(...page.items);
-      after = page.next_after;
-      more.hidden = !after;
-      render();
-    } catch (e) {
-      if (!signal.aborted) message(error, e);
-    } finally {
-      if (!signal.aborted) more.disabled = false;
-    }
-  };
-  search.addEventListener("input", render);
   const memories = kind === "memory" ? memoryCatalog("/v1", ctx.signal,
     asset => ctx.navigate("asset", asset.asset_id, asset.version), { form: applyFilter, value: () => appliedFilter }) : null;
-  const catalog = memories?.root ?? panel("已发布知识", bases?.root, labelControl(search, "筛选已加载的知识"), list, more);
-  if (!memories) catalog.classList.add("knowledge-catalog");
+  const catalog = memories?.root ?? panel("文档目录", bases?.root, knowledge?.root);
   root.append(
     heading(
       title,
       kind === "memory"
         ? "管理可复用的事实、偏好、决策与经验。"
-        : "管理文档、来源及异步入库生命周期。",
+        : "按知识库整理文档，让工作区共享可追溯的知识。",
       kind === "memory"
         ? button("从文本提取", () => capture(ctx))
         : null,
@@ -261,8 +183,8 @@ export async function assetsPage(
     el(
       "div", "columns catalog-tools",
       panel("检索预览", retrieve, hits),
-      panel(
-        "通过标识打开",
+      el(
+        "details", "panel catalog-advanced", el("summary", "", "通过标识打开"),
         form(
           () => ctx.navigate("asset", direct.value.trim()),
           field("内容 ID", direct),
@@ -287,7 +209,7 @@ export async function assetsPage(
     ),
     error,
   );
-  await (memories ? memories.reload() : load());
+  await (memories ? memories.reload() : knowledge?.reload());
 }
 
 function assetContent(asset: Asset, ctx: ViewContext, base: string) {
