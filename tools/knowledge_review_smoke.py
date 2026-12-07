@@ -152,6 +152,8 @@ def exercise(host, admin, temp):
         assert published==f.publish(id,key="publish-"+format)
         assert f.job(published)['outcome']=='published'
         asset=published['asset_id']
+        assert f.request(f.reader,f'/v1/assets/{asset}?version=1')['format']==format
+        assert f.request(f.admin,f'{ADMIN}/{f.space}/assets/{asset}?version=1')['format']==format
         hits=reader.tool("context_search",query)['hits']
         assert len(hits)==1 and hits[0]['version']==1 and '100' in hits[0]['content']
         observed = time.monotonic()

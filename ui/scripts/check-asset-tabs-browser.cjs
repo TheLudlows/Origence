@@ -11,6 +11,28 @@ const sourcePath = `/v1/events/${sourceId}`;
 const assetPath = `/v1/assets/${assetId}`;
 const versionPath = (version) => `${assetPath}?version=${version}`;
 const contents = ["", "历史旧词", "上版旧词", "当前正文", "另一个固定版本"];
+const markdown = [
+  "# 工程手册",
+  "",
+  "这里包含 **加粗** 和中文 e\u0301 🦀。",
+  "",
+  "- 项目内容",
+  "",
+  "| 场景 | 限额 |",
+  "| --- | --- |",
+  "| 生产 | 80 |",
+  "",
+  "```text",
+  "<保持代码原样>",
+  "```",
+  "",
+  "[使用说明](https://example.invalid/docs) [禁用链接](data:text/plain,test)",
+  "",
+  "![远程图](https://example.invalid/preview-image.png)",
+  "",
+  "<b id=\"literal-document-tag\">HTML 原样可见</b>",
+  "",
+].join("\r\n");
 const original = "合成原始来源";
 const comparisonLoading = "正在比较正文…";
 const comparisonFailure = "合成故障：历史正文暂不可读";
@@ -29,6 +51,13 @@ const upstream = createServer((req, res) => {
     return deliver({ content: original });
   }
   if (path === versionPath(5)) return deliver({ error: { message: comparisonFailure } }, 503);
+  for (const [version, format] of [[6, "markdown"], [7, "text"], [8, "pdf"]]) {
+    if (path === versionPath(version)) return send({
+      asset_id: assetId, source_event_id: sourceId, kind: "knowledge", format,
+      title: "格式化文档", version, content: markdown,
+      normalization_status: "confirmed", identity: null, content_hash: "fixture-hash",
+    });
+  }
   const version = contents.findIndex((_, i) => path === versionPath(i));
   if (version > 0) return deliver({
     asset_id: assetId, source_event_id: sourceId, kind: "knowledge",
@@ -311,6 +340,46 @@ async function feedbackChecks(page, displayedVersion, measurements) {
   await cdp.detach();
 }
 
+async function markdownChecks(page, origin) {
+  const externalRequests = [];
+  const inspect = (request) => {
+    if (request.url().startsWith("https://example.invalid/")) externalRequests.push(request.url());
+  };
+  page.on("request", inspect);
+  try {
+    await page.goto(origin + "/#asset/" + assetId + "?version=6");
+    const body = page.getByRole("tabpanel", { name: "正文" });
+    await body.getByRole("heading", { name: "工程手册" }).waitFor();
+    assert.equal(await body.locator("strong").textContent(), "加粗");
+    assert.equal(await body.getByRole("listitem").textContent(), "项目内容");
+    assert.equal(await body.getByRole("table").getByRole("cell", { name: "80" }).count(), 1);
+    assert.equal((await body.locator(".asset-markdown pre code").textContent()).trim(), "<保持代码原样>");
+    const link = body.getByRole("link", { name: "使用说明" });
+    assert.equal(await link.getAttribute("href"), "https://example.invalid/docs");
+    assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
+    assert.equal(await body.getByRole("link", { name: "禁用链接" }).count(), 0);
+    assert.equal(await body.locator(".asset-markdown img, #literal-document-tag").count(), 0);
+    assert.match(await body.locator(".asset-markdown").textContent(), /HTML 原样可见/);
+    assert.deepEqual(externalRequests, []);
+
+    await body.getByRole("button", { name: "查看 Markdown 原文" }).click();
+    assert.equal(await body.locator("pre.asset-prose").textContent(), markdown);
+    assert.equal(await body.getByRole("heading", { name: "工程手册" }).count(), 0);
+    await body.getByRole("button", { name: "查看排版正文" }).click();
+    assert.equal(await body.getByRole("heading", { name: "工程手册" }).count(), 1);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true);
+
+    for (const version of [7, 8]) {
+      await page.goto(origin + "/#asset/" + assetId + "?version=" + version);
+      await body.locator("pre.asset-prose:visible").waitFor();
+      assert.equal(await body.locator("pre.asset-prose").textContent(), markdown);
+      assert.equal(await body.locator(".asset-markdown").count(), 0);
+    }
+  } finally {
+    page.off("request", inspect);
+  }
+}
+
 (async () => {
   const { createUiServer } = await import("../dist/server.js");
   let relay, browser;
@@ -334,6 +403,7 @@ async function feedbackChecks(page, displayedVersion, measurements) {
         await checkContrast(measurements, "versionBadge", page.getByText("confirmed", { exact: true }));
         await workspaceChecks(page, sourceRequests, measurements);
         await feedbackChecks(page, 4, measurements);
+        await markdownChecks(page, origin);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true);
         await page.close();
         console.log(`PASS ${width}px ${colorScheme} contrast ${JSON.stringify(measurements)}`);

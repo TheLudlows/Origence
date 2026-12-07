@@ -15,7 +15,9 @@
   },
   "devDependencies": {
     "@types/node": "24.10.1",
+    "dompurify": "3.5.1",
     "happy-dom": "21.0.4",
+    "marked": "18.4.0",
     "typescript": "5.9.3"
   }
 }

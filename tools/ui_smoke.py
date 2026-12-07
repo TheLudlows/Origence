@@ -26,7 +26,8 @@ def main():
         workspace = seed_workspace(env, "UI smoke")
         token = workspace["token"]
         other = seed_workspace(env, "UI smoke isolated workspace", workspace["workspace_id"])
-        with Host(binary, env, token, [token, other["token"]]) as host, tempfile.TemporaryFile() as log:
+        serve_args = ("--local",) if "OC_ANYSEEK_URL" not in env else ()
+        with Host(binary, env, token, [token, other["token"]], serve_args) as host, tempfile.TemporaryFile() as log:
             with socket.socket() as sock:
                 sock.bind(("127.0.0.1", 0))
                 port = sock.getsockname()[1]
@@ -81,7 +82,24 @@ def main():
                 require(bundle["used_bytes"] <= 4000 and bundle["items"], "context budget or content changed")
                 updated = request("/v1/knowledge", {"title": "Atlas 手册 v2", "content": "Atlas 新版操作说明", "format": "text", "asset_id": knowledge["asset_id"], "expected_version": 1})
                 finish(updated)
-                require(request(f'/v1/assets/{knowledge["asset_id"]}?version=1')["title"] == "Atlas 发布手册", "historical title changed")
+                asset_path = f'/v1/assets/{knowledge["asset_id"]}'
+                v1 = request(f"{asset_path}?version=1")
+                v2 = request(asset_path)
+                require(v1["title"] == "Atlas 发布手册", "historical title changed")
+                require(v1["format"] == "markdown" and v1["content"].encode() == document, "Markdown format or source changed")
+                require(v2["format"] == "text" and v2["content"] == "Atlas 新版操作说明", "current version format or source changed")
+                restored = request(f"{asset_path}/restore", {"target_version": 1, "expected_version": 2, "reason": "format fixture"})
+                finish(restored)
+                v3 = request(asset_path)
+                require(v3["format"] == "markdown" and v3["content"].encode() == document, "restore lost pinned format or source")
+                require(v3["version"] == 3 and v3["restored_from"] == 1
+                        and v3["source_event_id"] == v1["source_event_id"]
+                        and v3["content_hash"] == v1["content_hash"], "restore changed source or digest")
+                try:
+                    request(f"{asset_path}?version=1", key=other["token"])
+                    raise RuntimeError("foreign workspace read a historical knowledge version")
+                except urllib.error.HTTPError as error:
+                    require(error.code == 404, "unexpected foreign-workspace asset denial")
                 owner_session = host.request("/v1/session")["session_id"]
                 turn = str(uuid.uuid4())
                 host.request(f"/v1/sessions/{owner_session}/turns", {
