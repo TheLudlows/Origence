@@ -65,12 +65,18 @@ async function run() {
       }
       await a.getByLabel("文档标题").fill(title);
       await a.getByLabel("格式").selectOption("markdown");
-      await a.getByRole("textbox", { name: "正文", exact: true }).fill(`Scope: production\nEffective: 2026-12-05\n${tag} limit is ${units} units.\n`);
+      const content = `Scope: production\nEffective: 2026-12-05\n${tag} limit is ${units} units.\n`;
+      if (existing) await a.getByRole("textbox", { name: "正文", exact: true }).fill(content);
+      else await a.getByLabel(/上传文件/).setInputFiles({
+        name: "review.md", mimeType: "text/markdown", buffer: Buffer.from(content),
+      });
       await named(a, existing ? "提交新版本" : "提交发布").click();
       await a.getByText("该知识库要求评审。请再次确认创建评审稿。", { exact: false }).waitFor();
       const [response] = await Promise.all([a.waitForResponse(r => isWrite(r, "/knowledge-reviews")), named(a, "创建知识评审稿").click()]);
       assert.equal(response.status(), 200);
       const { draft_id } = await response.json();
+      await a.getByText("已创建评审稿", { exact: true }).waitFor();
+      await a.getByText("稿件发布后才会进入已发布知识。", { exact: true }).waitFor();
       await named(a, "提交评审").click();
       await a.getByText(/^待审核 · 修订 1/).waitFor();
       return draft_id;

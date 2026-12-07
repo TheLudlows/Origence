@@ -128,7 +128,7 @@ export async function knowledgeReviewPage(root: HTMLElement, id: string, ctx: Vi
     }
     const jobId = draft.state === "preparing" ? draft.prepare_job_id : draft.state === "queued" ? draft.publish_job_id : null;
     if (jobId) void trackJob({ job_id: jobId }, job, { ...ctx, signal: jobSignal }, base, {
-      review: true, readOnly: !draft.can_edit,
+      review: true, readOnly: !draft.can_edit, knowledge: draft.state === "preparing" ? "review" : "publication",
       onTerminal: settled => {
         if (settled.state !== "completed" && settled.state !== "cancelled") return;
         void load().then(latest => {

@@ -110,10 +110,10 @@ async function run(binary) {
     await page.getByRole("button", { name: "研发", exact: true }).waitFor();
     await page.getByRole("button", { name: "运营", exact: true }).waitFor();
     await page.getByRole("button", { name: "运营", exact: true }).click();
-    await page.getByRole("button", { name: "Skill 审核", exact: true }).click();
+    await page.getByRole("button", { name: "Skill", exact: true }).click();
     await page.getByText("暂无记录", { exact: true }).waitFor();
     await page.getByRole("button", { name: "研发", exact: true }).click();
-    await page.getByRole("button", { name: "Skill 审核", exact: true }).click();
+    await page.getByRole("button", { name: "Skill", exact: true }).click();
     await page.getByRole("button", { name: /修订 1 · 待审核/ }).click();
     await page.getByText("Browser fixture disclosed basis", { exact: true }).waitFor();
     assert.equal(await page.getByText("Browser fixture private notes", { exact: true }).count(), 0);
@@ -124,7 +124,7 @@ async function run(binary) {
     await page.getByText("已发布", { exact: true }).waitFor();
     assert.equal((await call(packagePath, a.token)).status, 200);
     assert.equal((await call(packagePath, b.token)).status, 404);
-    await page.getByRole("button", { name: "来源、附件和草稿", exact: true }).click();
+    await page.getByRole("button", { name: "内容管理", exact: true }).click();
     await page.getByRole("button", { name: "Skill 草稿", exact: true }).click();
     await page.getByRole("button", { name: /^Skill · / }).click();
     await page.getByText(/Browser fixture private notes/).waitFor();
@@ -172,11 +172,20 @@ async function run(binary) {
           const library = memberPage.getByRole("combobox", { name: "知识库", exact: true });
           const query = memberPage.getByLabel("查询", { exact: true });
           const retrieve = memberPage.getByRole("button", { name: "检索预览", exact: true });
+          const markdownText = "Registry serves the operations handbook.";
+          const pdfText = "Registry serves the release notes.";
+          const pdfPage = await browser.newPage();
+          let pdf;
+          try {
+            await pdfPage.setContent(`<p>${pdfText}</p>`);
+            pdf = await pdfPage.pdf();
+          } finally { await pdfPage.close(); }
           const cases = [
-            ["运维手册", "Registry serves the operations handbook."],
-            ["发布说明", "Registry serves the release notes."],
+            ["运维手册", markdownText,
+              { name: "handbook.md", mimeType: "text/markdown", buffer: Buffer.from(markdownText) }],
+            ["发布说明", pdfText, { name: "release.pdf", mimeType: "application/pdf", buffer: pdf }],
           ];
-          for (const [name, content] of cases) {
+          for (const [name, , file] of cases) {
             await memberPage.getByLabel("新知识库名称").fill(name);
             const created = memberPage.waitForResponse((response) =>
               new URL(response.url()).pathname === "/api/v1/knowledge-bases" &&
@@ -189,12 +198,14 @@ async function run(binary) {
             const upload = memberPage.getByRole("dialog", { name: "新建知识", exact: true });
             assert.equal(await upload.getByLabel("目标知识库").locator("option:checked").textContent(), name);
             await upload.getByLabel("文档标题").fill("Registry handbook");
-            await upload.getByLabel(/上传文件/).setInputFiles({
-              name: "handbook.md", mimeType: "text/markdown", buffer: Buffer.from(content),
-            });
+            await upload.getByLabel(/上传文件/).setInputFiles(file);
             await upload.getByRole("button", { name: "提交发布", exact: true }).click();
-            await upload.getByRole("button", { name: "查看内容 →", exact: true }).waitFor();
+            await upload.getByText("任务已受理。关闭页面不会取消后台任务。", { exact: true }).waitFor();
             await upload.getByRole("button", { name: "关闭", exact: true }).click();
+            const latest = memberPage.locator(".knowledge-import").first();
+            await latest.getByText("已发布 · v1", { exact: true }).waitFor();
+            await latest.getByRole("button", { name: "查看内容 →", exact: true }).waitFor();
+            await memberPage.locator(".knowledge-catalog").getByText("Registry handbook", { exact: true }).waitFor();
           }
           for (const [name, content] of cases) {
             await library.selectOption({ label: name });
@@ -203,6 +214,18 @@ async function run(binary) {
             await memberPage.getByText(content, { exact: true }).waitFor();
             assert.equal(await memberPage.getByText(cases.find(([other]) => other !== name)[1], { exact: true }).count(), 0);
           }
+          await memberPage.getByRole("button", { name: "＋ 新建 / 上传", exact: true }).click();
+          const invalid = memberPage.getByRole("dialog", { name: "新建知识", exact: true });
+          await invalid.getByLabel("文档标题").fill("损坏的合成 PDF");
+          await invalid.getByLabel(/上传文件/).setInputFiles({
+            name: "broken.pdf", mimeType: "application/pdf", buffer: Buffer.from("intentionally invalid PDF"),
+          });
+          await invalid.getByRole("button", { name: "提交发布", exact: true }).click();
+          await invalid.getByText("处理失败", { exact: true }).waitFor();
+          assert.equal(await invalid.getByRole("button", { name: "查看内容 →", exact: true }).count(), 0);
+          await invalid.getByRole("button", { name: "关闭", exact: true }).click();
+          await memberPage.locator(".knowledge-import").first().getByText("处理失败", { exact: true }).waitFor();
+          assert.equal(await memberPage.locator(".knowledge-catalog").getByText("损坏的合成 PDF", { exact: true }).count(), 0);
         }
         await memberPage.getByRole("button", { name: "会话", exact: true }).click();
         const thread = memberPage.getByRole("button", { name: /未标注客户端的归档/ });
@@ -225,11 +248,14 @@ async function run(binary) {
     await workspaceSecret.waitFor({ state: "detached" });
     const browserData = await page.evaluate(() => JSON.stringify({ session: { ...sessionStorage }, local: { ...localStorage }, cookie: document.cookie }));
     assert.ok(secrets.every((value) => !browserData.includes(value)));
-    await page.getByRole("button", { name: "新建知识", exact: true }).click();
+    await page.getByRole("button", { name: "新建 / 上传知识", exact: true }).click();
     const createKnowledge = open("新建知识");
     await createKnowledge.getByLabel("文档标题").fill("浏览器测试知识");
-    await createKnowledge.getByLabel("正文", { exact: true }).fill("合成正文第一版");
+    await createKnowledge.getByLabel(/上传文件/).setInputFiles({
+      name: "reference.txt", mimeType: "text/plain", buffer: Buffer.from("合成正文第一版"),
+    });
     await createKnowledge.getByRole("button", { name: "提交发布", exact: true }).click();
+    await createKnowledge.getByText("已发布 · v1", { exact: true }).waitFor();
     await createKnowledge.getByRole("button", { name: "查看内容 →", exact: true }).click();
     await createKnowledge.waitFor({ state: "detached" });
     await page.getByText("合成正文第一版", { exact: true }).waitFor();
@@ -251,7 +277,12 @@ async function run(binary) {
     await page.getByText("v3", { exact: true }).waitFor();
     await page.getByText("合成正文第一版", { exact: true }).waitFor();
     await page.getByRole("tab", { name: "原始来源", exact: true }).click();
-    await page.getByRole("tabpanel", { name: "原始来源", exact: true }).getByText(/合成正文第一版/).waitFor();
+    const source = page.getByRole("tabpanel", { name: "原始来源", exact: true }).locator("pre");
+    const { file_id: originalFile } = JSON.parse(await source.textContent());
+    assert.ok(originalFile, "restoring the uploaded version must keep its original file");
+    const original = await call(`/admin/deployment/workspaces/${firstIdentity.workspace_id}/files/${originalFile}`, deploymentKey);
+    assert.equal(original.status, 200);
+    assert.deepEqual(Buffer.from(await original.arrayBuffer()), Buffer.from("合成正文第一版"));
     page.once("dialog", (dialog) => {
       assert.match(dialog.message(), /独立试点/);
       void dialog.accept();

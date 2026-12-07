@@ -39,7 +39,8 @@ async function scenario(browser, initialState, run) {
     if (req.headers.authorization !== `Bearer ${token}`) return send({}, 401);
     const identity = workspaceIdentity(req.url, assetId, jobId);
     if (identity) return send(identity);
-    if (req.method === "GET" && req.url === assetPath) return send(asset);
+    if (req.method === "GET" && (req.url === assetPath || req.url === `${assetPath}?version=${version}`))
+      return send(asset);
     if (req.method === "GET" && req.url === "/v1/assets?kind=knowledge&limit=25")
       return send({ items: [asset], next_after: null });
     if (req.method === "POST" && req.url === "/v1/knowledge") {
@@ -59,7 +60,9 @@ async function scenario(browser, initialState, run) {
       return send({ id: jobId, state });
     }
     if (req.method === "GET" && req.url === jobPath) {
-      const job = { id: jobId, state, error_code: state === "failed" ? "synthetic_error" : undefined };
+      const job = { id: jobId, state, error_code: state === "failed" ? "synthetic_error" : undefined,
+        outcome: state === "completed" ? "published" : undefined,
+        result: state === "completed" ? { asset_id: assetId, version: 2 } : undefined };
       if (hold) {
         const received = hold;
         hold = undefined;
@@ -125,24 +128,24 @@ async function scenario(browser, initialState, run) {
       await dialog.getByRole("button", { name: "读取当前版本" }).click();
       await dialog.getByText(`当前已发布 v1 · ${oldTitle}`, { exact: true }).waitFor();
       await dialog.getByRole("button", { name: "重试任务" }).press("Enter");
-      await dialog.getByText("pending", { exact: true }).waitFor();
+      await dialog.getByText("排队中", { exact: true }).waitFor();
       complete();
       // There is no manual refresh: retry must resume polling until the server publishes.
-      await dialog.getByText("completed", { exact: true }).waitFor();
+      await dialog.getByText("已发布 · v2", { exact: true }).waitFor();
       await dialog.getByRole("button", { name: "查看内容 →", exact: true }).click();
       await page.getByRole("heading", { name: newTitle }).waitFor();
       await page.getByRole("tabpanel", { name: "正文" }).getByText(newContent, { exact: true }).waitFor();
       await dialog.waitFor({ state: "detached" });
     });
     if (!scenarioName || scenarioName === "ordering") await scenario(browser, "processing", async ({ page, dialog, update, holdNextRead, complete }) => {
-      await dialog.getByText("processing", { exact: true }).waitFor();
+      await dialog.getByText("正在处理文档", { exact: true }).waitFor();
       const release = await holdNextRead()();
       const cancelled = page.waitForEvent("requestfailed", {
         predicate: (request) => request.url().endsWith(`/api${jobPath}`),
       });
       complete();
       await dialog.getByRole("button", { name: "刷新状态" }).press("Enter");
-      await dialog.getByText("completed", { exact: true }).waitFor();
+      await dialog.getByText("已发布 · v2", { exact: true }).waitFor();
       // Let the delayed non-terminal response arrive after the terminal one.
       release();
       assert.equal((await cancelled).failure().errorText, "net::ERR_ABORTED");

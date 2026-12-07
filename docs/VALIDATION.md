@@ -3,6 +3,14 @@
 本页收录 2026-12-01 起的验证。各节所列提交为对应的验证基线。
 较早的结果见[历史验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md)。当前能力与后续工作见 [STATUS](STATUS.md)。
 
+## 2026-12-07 · 知识文档上传进度
+
+基线 `be9faf51f823db0b8a807f617963b121312cde9f`。在 Linux 使用 Rust 1.98.0、Node.js 24.22.1、Chromium 和隔离合成工作区。
+
+- `ui/scripts/check-key-management-browser.cjs` 在真实 Origence 和嵌入式 AnySeek 上通过。成员上传 Markdown 和有文本层的 PDF 到不同知识库，关闭弹窗后读到各自的发布版本并按库检索。损坏的 PDF 显示处理失败且未进入目录。管理员上传 Text，随后验证更新、历史恢复与原始文件逐字节读回。
+- `tools/knowledge_review_smoke.py --browser` 验证文件送审、草稿状态、审批和显式发布。`ui/scripts/check-knowledge-job-browser.cjs` 在合成 HTTP 夹具上验证原任务重试、固定版本链接与乱序状态响应。
+- `npm --prefix ui test` 的 30 项测试通过，覆盖上传、入队、关闭弹窗后继续跟踪、发布刷新和失败、取消、替代终态。Rust 格式、严格全目标 Clippy 和 diff 检查通过。本地验证使用 Linux。
+
 ## 2026-12-07 · #246 会话记忆候选与显式更正
 
 基线 `98edfa43cee6f706a181aeb102e55e18f980ea04`。Windows 10.0.22631、Rust 1.98.0、嵌入式 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。每组使用独立合成新库。
