@@ -69,7 +69,7 @@ The Claude Code and Codex plugins use Origence's `/mcp` endpoint for retrieval a
 
 ## Client session archiving
 
-The plugins archive main-session questions and answers without reporting Runs. Codex pairs by `turn_id`; Claude Code pairs by `prompt_id`. A fresh install [archives new turns from any directory](CLIENTS.en.md#automatic-session-archiving) unless scoped or paused.
+The plugins archive main-session questions and answers without reporting Runs. Codex pairs by `turn_id`; Claude Code pairs by `prompt_id`. A fresh install [archives new turns from any directory](CLIENTS.en.md#automatic-session-archiving) unless scoped or paused. The next prompt after reopening the client retries pending turns in the same archive scope.
 
 ## Workspace credentials
 

@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import {
-  clientId, digest, host, HttpStatus, identify, pathBytes, rawUuid, scopedId, uuid,
+  archiveDeliverySignal, clientId, digest, host, HttpStatus, identify, pathBytes, rawUuid, scopedId, uuid,
 } from "./protocol.mjs";
 import { spool, spoolDirectory } from "./spool.mjs";
 
@@ -126,14 +126,14 @@ function observe(state, { kind, turn, sessionKey, text }, client) {
   });
 }
 
-function scopedHost({ base, token, workspace }) {
-  return host(base, token, workspace, AbortSignal.timeout(2000));
+function scopedHost({ base, token, workspace }, signal) {
+  return host(base, token, workspace, signal);
 }
 
-async function deliver(queue, context, target) {
+async function deliver(queue, context, target, kind) {
   return queue.send(async () => {
     if (!queue.read().pending.length) return;
-    const identity = await identify(scopedHost(context), context.workspace);
+    const identity = await identify(scopedHost(context, archiveDeliverySignal(kind)), context.workspace);
     if (!sameTarget(identity.target, target)) throw new Error("archive scope changed");
     const path = "/v1/sessions/" + target.session + "/turns";
     let notice;
@@ -188,7 +188,7 @@ export async function syncArchive(context, input, configured) {
   let target = snapshot.target;
   if (!target) {
     if (event.kind !== "UserPromptSubmit" || !event.text) return;
-    target = (await identify(scopedHost(context), workspace)).target;
+    target = (await identify(scopedHost(context, AbortSignal.timeout(2000)), workspace)).target;
   }
   if (!uuid(target.tenant) || !uuid(target.workspace) || !uuid(target.logical_key) || !uuid(target.session) ||
       workspace && target.workspace !== workspace) throw new Error("invalid archive target");
@@ -206,7 +206,10 @@ export async function syncArchive(context, input, configured) {
       notice = "a turn could not be recorded";
     }
   }
-  if (!["Stop", "SessionEnd"].includes(event.kind)) return notice;
-  const delivered = await deliver(queue, context, target).catch(() => "delivery deferred");
+  // A new native session can flush completed turns left by an earlier process.
+  const shouldDeliver = ["Stop", "SessionEnd"].includes(event.kind) ||
+    event.kind === "UserPromptSubmit" && snapshot.pending.length > 0;
+  if (!shouldDeliver) return notice;
+  const delivered = await deliver(queue, context, target, event.kind).catch(() => "delivery deferred");
   return notice ?? delivered;
 }

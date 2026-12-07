@@ -262,6 +262,10 @@ HTTP 错误提供安全的 x-anyseek-error-code。该日志只说明响应已准
 私有问答的恢复依赖 SQLite 与 AnySeek 的配套备份。工作区与管理员接口保留归档原文。
 [AnySeek 备份保留策略](#anyseek-全文与向量) · [归档 API](API.md#会话归档与幂等反馈)
 
+两端的 `Stop` 和 `UserPromptSubmit` Hook 最多运行 10 秒。一次投递中的身份查询及归档请求共用 8 秒 HTTP 预算。`SessionEnd` 的 HTTP 预算为 2 秒，客户端退出时可提前取消。超时后，已配对问答留在本地队列，由下一条提示按原轮次和幂等键补投。
+
+诊断冷启动归档时，在服务端设置 `RUST_LOG=warn,origence::archive_timing=debug`。`private archive completed` 记录集合准备、词项和向量计算、AnySeek 写入、来源证明和提取作业登记的毫秒耗时。`archive_initialized` 区分归档是否已初始化，`job_reused` 标记作业复用。事件仅记录成功归档和重放的服务端耗时。客户端等待回执的耗时需另行测量。
+
 1. 停止 Origence 和配套 AnySeek，记录版本并备份完整 Origence 数据目录。独立模式另备份 AnySeek
    数据目录，嵌入模式的 AnySeek 在 Origence 目录内。保留原始备份。
 2. 用同版本在隔离环境恢复成对目录和绑定文件，再通过 API 验证按序分页、关键词、向量召回及跨 Key 隔离。

@@ -3,6 +3,16 @@
 本页收录 2026-12-01 起的验证。各节所列提交为对应的验证基线。
 较早的结果见[历史验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md)。当前能力与后续工作见 [STATUS](STATUS.md)。
 
+## 2026-12-06 · #241 客户端归档补投与冷态计时
+
+基于 `ea7ac14ec4c7c72489db3b32b0cab0acd3d22cce`。Windows 10.0.22631、Rust 1.98.0、Node 24.15.0、嵌入式 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。Claude Code 2.1.336 和 Codex 0.174.0 使用回环 Qwen3-1.7B Q8_0 完成实际对话，`bge-m3` 生成归档向量。每个场景使用独立合成新库。
+
+- 原版 Claude Code 冷态直连生成了完整答案，退出后未读到服务端归档。改版两个客户端分别在各自新库直连，首轮归档各一条，读回的问答与客户端逐字一致。最终样本的服务端归档耗时分别为 1433 ms 和 1403 ms。
+- 在回环转发层丢弃一次服务端成功回执，并在首个 Claude Code 进程退出前保持该轮回执不可达。重新打开客户端后，下一条用户提示在向模型发送请求前补投旧轮次。原幂等键、完整回执、归档 ID、来源 ID 和提取作业 ID 均一致，原问答只出现一次。
+- 试测中较慢的首次归档样本耗时 5976 ms，其中向量计算 4527 ms、词项计算 1226 ms、集合准备 174 ms。最终 Hook 外层上限采用 10 秒，`Stop` 与待发提示补投中的 HTTP 请求共用 8 秒，`SessionEnd` HTTP 预算为 2 秒。模型驻留状态未强制统一，样本用于定位阶段与调整测试预算。
+- `cargo +1.98.0 build --locked --offline --bin origence -j 4`、`cargo +1.98.0 clippy --locked --offline --lib --bins --test local -j 4 -- -D warnings` 和 `cargo +1.98.0 fmt --all -- --check` 均退出 0。`cargo +1.98.0 test --locked --offline --test local -j 4 turn_sync:: -- --test-threads=1` 与定向 `session_feedback::session_turn_and_feedback_replays_are_immutable_and_side_effect_free` 各 1 项通过。
+- `node --disable-warning=ExperimentalWarning --test tools/plugin-hook.test.mjs tools/knowledge-upload.test.mjs` 6 项通过。插件清单检查、回环共享截止时间探针与 `git diff --check` 通过。本轮验证限于 Windows 嵌入式宿主及合成新库。
+
 ## 2026-12-06 · #241 会话记忆确认入库
 
 基于主干 `0b79442`，Linux x86_64、Rust 1.98.0、Node 24.22.3。归档与模型提取照常运行，未确认候选不创建记忆或保存作业。选中的候选由同一逻辑 Key 通过 Retain 确认，复用既有持久发布；不修改已有记忆或原始会话。唯一修改的业务查询按同一工作区读取 `oc_jobs` 中完成的提取作业，保留既有源引用；未增加 JOIN 或跨表子查询。

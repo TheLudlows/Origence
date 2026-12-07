@@ -148,8 +148,9 @@ All-directory mode uses the client's private plugin data directory. The queue ca
 The plugin removes private spans, the current Origence credential, and common credential forms locally.
 It stages paired main-session questions and answers observed after archiving is enabled. Transcripts, tool arguments,
 and output stay out of collection. Initial staging requires a confirmed host identity. Later turns can
-queue offline and retry with the same project, server, workspace, and credential. Windows uses the plugin
-data directory’s inherited ACL. To pause an installer-managed configuration, run `origence-setup install --no-turn-sync`
+queue offline. The next user prompt retries paired turns still waiting for an archive receipt, even after the original client process exits.
+Retries keep the same project, server, workspace, credential, turn ID, and idempotency key. A receipt confirms delivery, and temporary failures leave turns in the queue.
+Windows uses the plugin data directory’s inherited ACL. To pause an installer-managed configuration, run `origence-setup install --no-turn-sync`
 with the original `--agent` selection, then restart the terminal and client. With a manual installation,
 clear the variable and restart the client. Staged turns can retry if the same configuration is enabled again.
 

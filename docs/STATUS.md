@@ -73,7 +73,7 @@ Claude Code 和 Codex 插件通过 Origence 服务端的 `/mcp` 检索和调用�
 
 ## 客户端会话归档
 
-插件只归档主会话问答，不再自动上报 Run。Codex 用 `turn_id`、Claude Code 用 `prompt_id` 配对。首次安装默认[归档任意目录的新问答](CLIENTS.md#自动归档会话)，可限定项目或暂停。
+插件只归档主会话问答，不再自动上报 Run。Codex 用 `turn_id`、Claude Code 用 `prompt_id` 配对。首次安装默认[归档任意目录的新问答](CLIENTS.md#自动归档会话)，可限定项目或暂停。客户端重开后，下一条提示会补投同一归档范围的待发问答。
 
 ## 工作区凭据
 
