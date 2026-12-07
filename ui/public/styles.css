@@ -391,20 +391,10 @@ small {
   border-radius: 0;
 }
 
-.thread-meta {
-  display: block;
-  margin-top: 4px;
-  font-size: 13px;
-}
 .session-catalog, .session-detail {
   display: grid;
   gap: 24px;
   min-width: 0;
-}
-.session-catalog > div:not(.session-note) {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
-  gap: 16px;
 }
 .session-note {
   padding: 14px 18px;
@@ -413,43 +403,32 @@ small {
   border-radius: var(--radius);
   line-height: 1.7;
 }
-.session-card.catalog-row {
-  position: relative;
-  display: grid;
-  align-content: start;
-  justify-content: stretch;
-  gap: 16px;
-  padding: 22px;
+.session-list > div:first-child:not(:empty) {
   border: 1px solid var(--line);
-  border-radius: 12px;
-  color: var(--text);
+  border-radius: var(--radius);
   background: var(--panel);
 }
-.session-card:hover {
-  background: var(--soft);
-  border-color: var(--control-line);
-}
-.session-card-top {
+.session-list > button { margin-top: 12px; }
+.session-row.catalog-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px;
-  font-size: 12px;
+  gap: 6px 20px;
+  padding: 14px 16px;
+  color: var(--text);
 }
-.session-card-title {
-  padding-inline-end: 24px;
-  font-size: 17px;
+.session-row:first-child { border-start-start-radius: var(--radius); border-start-end-radius: var(--radius); }
+.session-row:last-child { border-end-start-radius: var(--radius); border-end-end-radius: var(--radius); }
+.session-row:hover { background: var(--soft); }
+.session-row-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   font-weight: 650;
 }
-.session-arrow {
-  position: absolute;
-  inset-inline-end: 22px;
-  bottom: 20px;
-  color: var(--accent);
-  font-size: 20px;
-}
-.session-card .thread-meta { padding-inline-end: 22px; margin: 0; font-weight: 400; }
+.session-row-meta { font-size: 13px; font-weight: 400; }
 .turn-extraction {
   min-width: 0;
   border-top: 1px solid var(--line);

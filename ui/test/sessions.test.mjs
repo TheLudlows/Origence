@@ -18,6 +18,9 @@ test("session list opens one thread and confirms one candidate and keeps paging 
   Object.assign(globalThis, { window, document: window.document, Node: window.Node });
   const pages = [];
   const writes = [];
+  const now = 1796135561551;
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now });
+  let catalogReads = 0;
   const endpoint = "/api/v1/sessions/private-session/threads/thread-one/turns?after=";
   globalThis.fetch = async (path, request) => {
     if (path === "/api/v1/memories/retain") {
@@ -28,7 +31,14 @@ test("session list opens one thread and confirms one candidate and keeps paging 
     }
     assert.equal(request.method, "GET");
     if (path === "/api/v1/session-threads") return Response.json({
-      items: [{ session_id: "private-session", thread_id: "thread-one", client: "codex", turn_count: 2, last_turn_at: 1796135561551 }],
+      items: [
+        { session_id: "private-session", thread_id: "thread-one", client: "codex", turn_count: 2,
+          last_turn_at: ++catalogReads === 1 ? now - 179_000 : Date.now() },
+        { session_id: "private-session", thread_id: "unassigned", client: null, turn_count: 1,
+          last_turn_at: now - 179_000 },
+        { session_id: "private-session", thread_id: "thread-two", client: "claude_code", turn_count: 1,
+          last_turn_at: now - 180_000 },
+      ],
       next_after: null,
     });
     pages.push(path);
@@ -54,12 +64,17 @@ test("session list opens one thread and confirms one candidate and keeps paging 
   async function waitFor(text) {
     for (let attempt = 0; attempt < 50; attempt++) {
       if (root.textContent.includes(text)) return;
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await new Promise((resolve) => setImmediate(resolve));
     }
     assert.fail("Missing text: " + text);
   }
   await waitFor("Codex 会话");
-  const row = root.querySelector(".catalog-row");
+  const [row, unassigned, inactive] = root.querySelectorAll(".catalog-row");
+  assert.match(row.textContent, /Codex 会话.*在线/);
+  assert.match(inactive.textContent, /Claude Code 会话/);
+  assert.doesNotMatch(inactive.textContent + unassigned.textContent, /在线/);
+  t.mock.timers.tick(1_000);
+  assert.doesNotMatch(row.textContent, /在线/);
   assert.equal(pages.length, 0);
   row.click();
   await waitFor("第一条答复");
@@ -83,4 +98,8 @@ test("session list opens one thread and confirms one candidate and keeps paging 
   click("返回会话列表");
   assert.equal(root.querySelector("article"), null);
   assert.equal(document.activeElement, row);
+  click("刷新会话");
+  await waitFor("Codex 会话");
+  assert.equal(catalogReads, 2);
+  assert.match(root.querySelector(".catalog-row").textContent, /在线/);
 });
