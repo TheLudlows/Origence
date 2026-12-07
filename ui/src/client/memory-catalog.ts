@@ -45,7 +45,7 @@ export function memoryCatalog(base: string, lifetime: AbortSignal, open: (asset:
     }));
     if (!matches.length) list.append(empty(after ? "本批暂无匹配的记忆" : "没有匹配的记忆",
       after ? "加载下一页可继续查找。" : items.length ? "试试其他关键词或清除筛选。"
-        : "当前范围内暂无记忆。会话归档后会自动提取并保存到所属 Key，可稍后刷新。只有晋升为知识才需要审核发布。"));
+        : "当前范围内暂无记忆。会话归档后自动提取候选，所属 Key 确认保存后可在这里查看。只有晋升为知识才需要审核发布。"));
   }
 
   const more = button("加载下一页", () => load(false));

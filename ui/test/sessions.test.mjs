@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { Window } from "happy-dom";
 import { sessionsPage } from "../dist/client/sessions.js";
 
-test("session list opens one thread and keeps read-only paging and return navigation", async (t) => {
+test("session list opens one thread and confirms one candidate and keeps paging and return navigation", async (t) => {
   const window = new Window();
   const saved = new Map(["window", "document", "Node", "fetch"].map(
     (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)],
@@ -17,8 +17,15 @@ test("session list opens one thread and keeps read-only paging and return naviga
   });
   Object.assign(globalThis, { window, document: window.document, Node: window.Node });
   const pages = [];
+  const writes = [];
   const endpoint = "/api/v1/sessions/private-session/threads/thread-one/turns?after=";
   globalThis.fetch = async (path, request) => {
+    if (path === "/api/v1/memories/retain") {
+      assert.equal(request.method, "POST");
+      assert.ok(request.headers.get("Idempotency-Key"));
+      writes.push(JSON.parse(request.body));
+      return Response.json({state: "accepted"}, {status: 202});
+    }
     assert.equal(request.method, "GET");
     if (path === "/api/v1/session-threads") return Response.json({
       items: [{ session_id: "private-session", thread_id: "thread-one", client: "codex", turn_count: 2, last_turn_at: 1796135561551 }],
@@ -29,8 +36,8 @@ test("session list opens one thread and keeps read-only paging and return naviga
     if (pages.length === 1) return Response.json({
       next_after: 16,
       turns: [{ sequence: 1, created_at: 1796135561551, question: "第一轮\n保留换行", answer: "第一条答复",
-        memory_extraction: { state: "completed", outcome: "memories_queued", result: {
-          memories: [{ asset_id: "memory-one", job_id: "save-one", content: "用户叫李青 <script>alert(1)</script>" }],
+        memory_extraction: { id: "extract-one", state: "completed", outcome: "awaiting_retain", result: {
+          candidates: [{ candidate_id: "candidate-one", content: "用户叫李青 <script>alert(1)</script>" }],
         } } }],
     });
     return Response.json({ next_after: null, turns: [{ sequence: 17, created_at: 1796136561551, question: "第二轮", answer: "第二条答复",
@@ -56,11 +63,14 @@ test("session list opens one thread and keeps read-only paging and return naviga
   assert.equal(pages.length, 0);
   row.click();
   await waitFor("第一条答复");
-  assert.match(root.querySelector(".turn-extraction > summary").textContent, /1 条私有记忆/);
+  assert.match(root.querySelector(".turn-extraction > summary").textContent, /1 条记忆候选/);
   assert.match(root.querySelector(".extracted-memories").textContent, /用户叫李青 <script>/);
   assert.equal(root.querySelector("script"), null);
   assert.equal(root.querySelector(".turn-question p").textContent, "第一轮\n保留换行");
-  assert.match(root.querySelector(".turn-extraction").textContent, /记忆已进入自动保存队列/);
+  assert.deepEqual(writes, []);
+  click("确认保存");
+  await waitFor("已提交保存");
+  assert.deepEqual(writes, [{archive_candidate: {job_id: "extract-one", candidate_id: "candidate-one"}}]);
   click("加载更多");
   await waitFor("重试读取");
   click("重试读取");

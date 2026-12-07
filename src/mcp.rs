@@ -2,7 +2,9 @@ use crate::{
     api::skill_discovery_response,
     consolidation::RecallInput,
     error::AppError,
-    long_term_memory::{ExperienceSource, LongTermRecallInput, LongTermRetainInput},
+    long_term_memory::{
+        ArchiveCandidateSelection, ExperienceSource, LongTermRecallInput, LongTermRetainInput,
+    },
     member_memory::{MemberMemoryInput, MemberMemoryQuery},
     memory_identity::MemoryIdentity,
     service::Service,
@@ -37,6 +39,7 @@ struct MemoryRetainInput {
     idempotency_key: String,
     content: Option<String>,
     experience: Option<ExperienceSource>,
+    archive_candidate: Option<ArchiveCandidateSelection>,
 }
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -93,7 +96,7 @@ impl ContextMcp {
     }
 
     #[tool(
-        description = "Save a chosen source to your own long-term memory, isolated by stable logical key. Requires writer access and exactly one of content (fact source text) or experience. Session-derived memories are saved automatically without confirmation. For direct experience, supply statement, why, conditions and a pinned asset_version or human_confirmation basis. To request Learning from feedback, supply experience.session_id for your private archive and experience.improve with improve_id and explicit conditions. The worker verifies supporting evidence before publication. Reuse the same idempotency_key and identical inputs on retry."
+        description = "Save a chosen source to your own long-term memory, isolated by stable logical key. Requires writer access and exactly one of content (fact source text), experience, or archive_candidate. For archive_candidate, show the candidate from context_turn_get with include_memory_status and get explicit user confirmation before submitting its job_id and candidate_id. For direct experience, supply statement, why, conditions and a pinned asset_version or human_confirmation basis. To request Learning from feedback, supply experience.session_id for your private archive and experience.improve with improve_id and explicit conditions. The worker verifies supporting evidence before publication. Reuse the same idempotency_key and identical inputs on retry."
     )]
     async fn context_memory_retain(
         &self,
@@ -107,6 +110,7 @@ impl ContextMcp {
                     LongTermRetainInput {
                         content: input.content,
                         experience: input.experience,
+                        archive_candidate: input.archive_candidate,
                     },
                 )
                 .await,
@@ -190,7 +194,7 @@ impl ContextMcp {
     }
 
     #[tool(
-        description = "Find current explicitly authored memories for your authenticated workspace member by question. For automatic session memories and unified recall, use context_memory_recall. All memories are isolated by stable logical key."
+        description = "Find current explicitly authored memories for your authenticated workspace member by question. For confirmed session memories and unified recall, use context_memory_recall. All memories are isolated by stable logical key."
     )]
     async fn context_private_memory_recall(
         &self,
@@ -238,7 +242,7 @@ impl ContextMcp {
     }
 
     #[tool(
-        description = "Read a turn from your private Origence session. Set include_memory_status to see its extraction job and automatically queued private memories."
+        description = "Read a turn from your private Origence session. Set include_memory_status to see its extraction job and private candidates awaiting confirmation."
     )]
     async fn context_turn_get(
         &self,

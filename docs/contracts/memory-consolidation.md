@@ -32,7 +32,7 @@
 | `POST /v1/memories/identified` | 以完整身份和预期版本更正已确认正文，保留固定条目 ID 和版本历史。 |
 | `POST /v1/memories/semantic` | 提交经确认的语义事实，复核登记属性、原文引文和预期版本。 |
 | `POST /v1/captures/semantic` | 控制台使用调用方提供的候选身份和预期版本。服务核对目录与条件，按陈述状态发布或单独保留证据。 |
-| 会话后台提取 | 归档持久化后，`ArchiveExtract` 自动提取记忆，并在同一事务登记该 Key 的记忆条目、独立来源和保存作业。结果为 `outcome:memories_queued` 与 `result.memories:[{asset_id,source_event_id,job_id,content}]`。保存后自动进入该 Key 的目录与检索，无需确认发布。作业可独立失败和重试，重启和归档重放不重复生成；撤回派生记忆不删除原始问答。 |
+| 会话后台提取 | 归档后 `ArchiveExtract` 自动提取候选，返回 `outcome:awaiting_retain` 与 `result.candidates:[{candidate_id,content}]`，不创建长期记忆。原逻辑 Key 明确选择后，通过 Retain 的 `archive_candidate:{job_id,candidate_id}` 创建独立来源及保存作业，完成后才可召回。同条候选重复确认沿用一个作业；撤回后禁止重放，原始问答独立保留。 |
 
 ## 统一召回
 
@@ -41,7 +41,7 @@
 - `fact` 使用最多 32 个查询词项匹配按主题 ID 和证据版本排列的最多 512 条有效证据。还有证据未扫描时，`fact_scan_exhausted` 为 `true`。指定完整 `identity` 可跳过扫描。词项命中标为 `unverified`，精确身份命中标为 `caller_identity_exact_match`。结果包含事实版本和所用来源的字节区间。
 - `experience` 使用已发布内容的全文索引，每条经验返回结论、解释、适用条件和一个发布分块引用。直接提交的经验还返回 `publication`，包含选定依据和提交记录。它记录发布者声明和知识版本的有效性。调用方传入的 `applicability_context` 逐字匹配全部原始条件时标为 `caller_context_exact_match`，否则标为 `unverified`。
 
-统一召回还返回 `evidence`（会话自动保存及其他原始记忆分块）和 `authored`（成员明确保存的私有记忆）两类，每类沿用 `limit`。`evidence` 含 `memory_id`、`version`、`content` 和可归档的 `citation`；已经返回归纳事实的同身份分块不重复交付。`authored` 含 `memory_id`、`version`、`identity`、`content`，最终事务复核该成员的当前版本；其独立扫描截断用 `authored_scan_exhausted` 标明。
+统一召回还返回 `evidence`（经确认保存的会话记忆及其他原始记忆分块）和 `authored`（成员明确保存的私有记忆）两类，每类沿用 `limit`。`evidence` 含 `memory_id`、`version`、`content` 和可归档的 `citation`；已经返回归纳事实的同身份分块不重复交付。`authored` 含 `memory_id`、`version`、`identity`、`content`，最终事务复核该成员的当前版本；其独立扫描截断用 `authored_scan_exhausted` 标明。
 
 所有结果在同一个最终授权快照内检查归属、当前版本与来源有效性。经验和原始记忆的分块引用可直接用于会话归档的 `used_evidence`。
 

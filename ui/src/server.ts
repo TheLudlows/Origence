@@ -53,7 +53,7 @@ const rules: [string, RegExp][] = [
   ["DELETE", new RegExp(`^/v1/sessions/${uuid}(?:/turns/${uuid})?$`)],
   [
     "POST",
-    /^\/v1\/(search|context|knowledge|knowledge-bases|files|memories\/(identified|semantic|lookup)|captures\/(identified|semantic))$/,
+    /^\/v1\/(search|context|knowledge|knowledge-bases|files|memories\/(identified|semantic|lookup|retain)|captures\/(identified|semantic))$/,
   ],
   ["GET", new RegExp(`^/v1/(assets|events|jobs|files)/${uuid}$`)],
   ["GET", new RegExp(`^/v1/memories/long-term/${uuid}$`)],

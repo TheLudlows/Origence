@@ -3,6 +3,15 @@
 本页收录 2026-12-01 起的验证。各节所列提交为对应的验证基线。
 较早的结果见[历史验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md)。当前能力与后续工作见 [STATUS](STATUS.md)。
 
+## 2026-12-06 · #241 会话记忆确认入库
+
+基于主干 `0b79442`，Linux x86_64、Rust 1.98.0、Node 24.22.3。归档与模型提取照常运行，未确认候选不创建记忆或保存作业。选中的候选由同一逻辑 Key 通过 Retain 确认，复用既有持久发布；不修改已有记忆或原始会话。唯一修改的业务查询按同一工作区读取 `oc_jobs` 中完成的提取作业，保留既有源引用；未增加 JOIN 或跨表子查询。
+
+- `cargo test --locked --offline --test local -j 2 -- workspace_access::`：6 项通过，包含重启、Key 轮换、提交前不可召回、并发确认去重、异 Key 隔离及撤回不复活。
+- `cargo test --locked --offline --test local -j 2 -- selected_memory_draft_is_private_editable_and_retries_without_publishing`：1 项通过，真实嵌入式 AnySeek、合成模型端点和实际 HTTP 确认入口，保留单独的知识晋升路径。
+- `python -B tools/mcp_smoke.py --local --binary <binary>`、`npm --prefix ui test`（30 项）、`cargo clippy --locked --offline --lib --bins --test local -j 2 -- -D warnings` 与格式、差异检查通过。控制台由成员确认，部署管理员仍只检查会话候选。
+- 本地结果不替代 Windows、独立 AnySeek、真实模型或双原生客户端的验收。
+
 ## 2026-12-06 · 启动自动读取配置与固定数据目录
 
 基于主干 `4c4e062` 及当前修改，Windows、Rust 1.98.0、MSVC x64。`origence` 在线程启动前加载当前工作目录的 `.env`，保留命令参数和已有环境变量优先级；UI 直接启动与 npm 启动共用配置加载，移除 npm 脚本的重复加载参数。未修改 SQL、存储格式、Worker、取消或关闭语义。

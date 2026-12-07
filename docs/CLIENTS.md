@@ -118,7 +118,7 @@ origence-setup upload --file "docs/runbook.md" --knowledge-base "9aadb6b6-637f-4
 
 插件只上报配对后的问答，不创建 Run，也不上报工具和子 Agent 事件。
 
-归档完成后，服务端自动提取并保存所属逻辑 Key 的记忆，无需逐条确认发布。用 `context_turn_get` 的 `include_memory_status: true` 查看提取与自动保存作业。保存后的记忆可由同一 Key 跨客户端检索；其他 Key 即使在同一工作区也不可读取。需要共享时，选定记忆晋升为知识，经审核发布后供工作区使用。[记忆契约](contracts/memory-consolidation.md#写入)
+归档完成后，服务端自动提取候选。用 `context_turn_get` 的 `include_memory_status: true` 查看候选，经明确确认后再用 `context_memory_retain` 保存选中的一条。保存后的记忆可由同一 Key 跨客户端检索；其他 Key 即使在同一工作区也不可读取。需要共享时，选定记忆晋升为知识，经审核发布后供工作区使用。[记忆契约](contracts/memory-consolidation.md#写入)
 
 使用可写 Key 首次接入时，`origence-setup install` 默认归档任意目录的新问答，包括用户主目录，并显示接收问答的工作区名称。
 重新安装时沿用保存的归档范围。可用 `--turn-sync-project <目录>` 限定到一个项目，或用 `--turn-sync-all-projects` 切换到不限目录。
