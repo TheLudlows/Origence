@@ -3,6 +3,26 @@
 本页收录 2026-12-01 起的验证。各节所列提交为对应的验证基线。
 较早的结果见[历史验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md)。当前能力与后续工作见 [STATUS](STATUS.md)。
 
+## 2026-12-07 · #246 会话记忆候选与显式更正
+
+基线 `98edfa43cee6f706a181aeb102e55e18f980ea04`。Windows 10.0.22631、Rust 1.98.0、嵌入式 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。每组使用独立合成新库。
+
+在固定主干上，Claude Code 2.1.337 通过 `mcp_call` 调用 `context_private_memory_save`，同一身份从 41/v1 更正为 27/v2。新开 Claude Code 和 Codex CLI 0.174.0 会话，分别通过 `mcp_call` 和 `mcpServer/tool/call` 调用 `context_private_memory_recall`。同一逻辑 Key 下，两端实际工具结果都只返回同一 ID 的 v2，正文逐字相同。召回只发送主题词，不带新旧值。直接调用客户端的原生工具接口，未运行生成模型。脱敏结果 SHA-256 `9d7f6029b65422708fdbc3e2f567594899a132ae1c78605f0fe659f97f4ae249`。
+
+候选对照使用本机 Qwen3-1.7B Q8_0，温度 0，权重 SHA-256 `061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a`，归档向量使用回环 `bge-m3`。先固定 16 条合成问答，再用 8 条新问答复核。两份输入 SHA-256 分别为 `97fef3a8979016f5038d46197567f63a0b80a3cadbb8aab232bbec3135f594a4` 和 `ee55d3936a30c2cb712f0ef28400847c0f496d7df70dbfe64b8a08584142b30c`。更严格的提示词曾丢失简短决定或其适用条件。最终改动只增加问候、寒暄和应答语的排除要求。
+
+| 真实归档提取结果 | 基线 | 改版 |
+| --- | ---: | ---: |
+| 问候误提 | 5/6 | 0/6 |
+| 一次性指令误提 | 4/6 | 3/6 |
+| 一句话长期决定完整保留 | 6/6 | 6/6 |
+| 混合问答保留决定且无附加误提 | 4/6 | 4/6 |
+
+两版各 24 条问答均能逐字回读，确认前 Search 和 Recall 均为空。显式确认同一条合成决定后，两入口只返回对应记忆，原问答仍完整。两版均保留了所有 6 条混合问答中的长期决定，其中 2 条仍额外误提。实际 HTTP/MCP 结果 SHA-256 分别为 `909a5c18e1e1b62583f58d1e321a4ee2d964b22e867685d6d57e591eaf18d9fe` 和 `28d939d101226a48e05d0dbefa3b1bf4496934ecc66652fc04506b260ced7f60`。
+
+- `cargo +1.98.0 build --locked --offline --bin origence -j 4`、`cargo +1.98.0 clippy --locked --offline --lib --bins --test local -j 4 -- -D warnings`、`cargo +1.98.0 fmt --all -- --check` 和 `git diff --check` 均退出 0。构建和检查使用隔离输出目录。
+- `cargo +1.98.0 test --locked --offline --test local -j 4 -- workspace_archive_extracts_once_across_restart_and_rotation private_memory_tools_use_only_the_authenticated_member_and_current_version selected_memory_draft_is_private_editable_and_retries_without_publishing --test-threads=1` 退出 0，3 项通过，203 项过滤。本机只测试了 Windows 嵌入式模式、这组冻结问答和这一提取模型。
+
 ## 2026-12-06 · #241 客户端归档补投与冷态计时
 
 基于 `ea7ac14ec4c7c72489db3b32b0cab0acd3d22cce`。Windows 10.0.22631、Rust 1.98.0、Node 24.15.0、嵌入式 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。Claude Code 2.1.336 和 Codex 0.174.0 使用回环 Qwen3-1.7B Q8_0 完成实际对话，`bge-m3` 生成归档向量。每个场景使用独立合成新库。
