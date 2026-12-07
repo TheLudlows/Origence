@@ -22,51 +22,73 @@ interface SessionThread {
 }
 
 const clientLabels = { codex: "Codex", claude_code: "Claude Code" };
+const onlineWindowMs = 3 * 60_000;
 const extractionLabels: Record<string, string> = {
   pending: "记忆提取排队中", processing: "记忆提取中", retry_wait: "记忆提取等待重试",
   failed: "记忆提取失败", cancelled: "记忆提取已取消",
 };
 
 export function sessionsPage(root: HTMLElement, base: string, signal: AbortSignal) {
-  const catalog = el("div", "session-catalog", heading("会话", "回看 Agent 的提问与回答，每段对话都有迹可循。"),
-    el("p", "session-note muted", "会话归档后自动提取记忆候选，确认后才可长期召回。只有晋升为知识并审核发布后，内容才会在工作区共享。"));
+  const list = el("div", "session-list");
+  const catalog = el("div", "session-catalog", heading("会话", "按最近归档时间排序。在线表示该会话在近 3 分钟内同步过问答。",
+    button("刷新会话", loadCatalog)), list);
   const details = el("div", "session-detail");
   details.hidden = true;
   root.append(catalog, details);
-  paged<SessionThread, string>(catalog, signal,
-    (after) => api.get(cursor(base + "/session-threads", after), signal),
-    (thread) => {
-      const label = thread.client
-        ? `${clientLabels[thread.client]} 会话 ${short(thread.thread_id)}`
-        : `未标注客户端的归档 ${short(thread.session_id)}`;
-      const row = button("", open, "catalog-row session-card");
-      const arrow = el("span", "session-arrow", "↗");
-      arrow.setAttribute("aria-hidden", "true");
-      row.append(el("span", "session-card-top", badge(thread.client ? clientLabels[thread.client] : "归档"),
-        el("span", "muted", `${thread.turn_count} 轮对话`)),
-        el("span", "session-card-title", label),
-        el("span", "muted thread-meta", `最近归档 · ${date(thread.last_turn_at)}`), arrow);
-      return row;
+  let catalogRequest: AbortController | undefined;
+  loadCatalog();
 
-      function open() {
-        const view = new AbortController();
-        const back = button("返回会话列表", () => {
-          view.abort();
-          details.replaceChildren();
-          details.hidden = true;
-          catalog.hidden = false;
-          row.focus();
-        });
-        catalog.hidden = true;
-        details.hidden = false;
-        details.replaceChildren(heading(label, `${thread.turn_count} 轮对话 · 最近归档 ${date(thread.last_turn_at)}`, back),
-          el("p", "session-note muted", "原始问答与提取候选均按 Key 隔离。确认某条候选后，才会保存为私有长期记忆。"));
-        back.focus();
-        const path = `${base}/sessions/${encodeURIComponent(thread.session_id)}/threads/${encodeURIComponent(thread.thread_id)}/turns`;
-        void sessionHistory(details, path, base === "/v1", AbortSignal.any([signal, view.signal]));
-      }
-    },
-    () => empty("暂无会话", "Agent 完成并归档问答后，会话会显示在这里。"));
+  function loadCatalog() {
+    catalogRequest?.abort();
+    catalogRequest = new AbortController();
+    const listSignal = AbortSignal.any([signal, catalogRequest.signal]);
+    list.replaceChildren();
+    paged<SessionThread, string>(list, listSignal,
+      (after) => api.get(cursor(base + "/session-threads", after), listSignal),
+      (thread) => threadRow(thread, listSignal),
+      () => empty("暂无会话", "Agent 完成并归档问答后，会话会显示在这里。"));
+  }
+
+  function threadRow(thread: SessionThread, listSignal: AbortSignal) {
+    const label = thread.client
+      ? `${clientLabels[thread.client]} 会话 ${short(thread.thread_id)}`
+      : `未标注客户端的归档 ${short(thread.session_id)}`;
+    const row = button("", open, "catalog-row session-row");
+    const title = el("span", "session-row-title", label);
+    const timestamp = el("time", "", date(thread.last_turn_at));
+    timestamp.dateTime = new Date(thread.last_turn_at).toISOString();
+    row.append(title, el("span", "muted session-row-meta", `${thread.turn_count} 轮对话 · `, timestamp));
+    const age = Date.now() - thread.last_turn_at;
+    if (thread.client && age >= 0 && age < onlineWindowMs) {
+      const online = badge("在线", "good");
+      title.append(online);
+      const timer = setTimeout(() => {
+        online.remove();
+        listSignal.removeEventListener("abort", cancelExpiry);
+      }, onlineWindowMs - age);
+      const cancelExpiry = () => clearTimeout(timer);
+      listSignal.addEventListener("abort", cancelExpiry, { once: true });
+    }
+    return row;
+
+    function open() {
+      const view = new AbortController();
+      const back = button("返回会话列表", () => {
+        view.abort();
+        details.replaceChildren();
+        details.hidden = true;
+        catalog.hidden = false;
+        row.focus();
+      });
+      catalog.hidden = true;
+      details.hidden = false;
+      details.replaceChildren(heading(label, `${thread.turn_count} 轮对话 · 最近归档 ${date(thread.last_turn_at)}`, back),
+        el("p", "session-note muted", "原始问答与提取候选均按 Key 隔离。确认某条候选后，才会保存为私有长期记忆。"));
+      back.focus();
+      const path = `${base}/sessions/${encodeURIComponent(thread.session_id)}/threads/${encodeURIComponent(thread.thread_id)}/turns`;
+      void sessionHistory(details, path, base === "/v1", AbortSignal.any([signal, view.signal]));
+    }
+  }
 }
 
 export function questionAnswer(question: string, answer: string) {

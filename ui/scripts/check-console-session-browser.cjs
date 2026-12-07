@@ -14,8 +14,12 @@ const reviewCursor = "77777777-7777-4777-8777-777777777777";
 const retainedSource = "88888888-8888-4888-8888-888888888888";
 const password = "console-fixture-密码-01";
 const threadPath = `sessions/${singleWorkspace}/threads/${alpha}/turns`;
-const threads = { items: [{ session_id: singleWorkspace, thread_id: alpha, client: "codex",
-  turn_count: 1, last_turn_at: 1770000000000 }], next_after: null };
+const threads = { items: [
+  { session_id: singleWorkspace, thread_id: alpha, client: "codex",
+    turn_count: 1, last_turn_at: Date.now() },
+  { session_id: singleWorkspace, thread_id: beta, client: "claude_code",
+    turn_count: 2, last_turn_at: 1770000000000 },
+], next_after: null };
 async function listen(server) {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -171,6 +175,13 @@ async function run() {
     await keyPage.waitForURL("**/#sessions");
     await keyPage.getByRole("heading", { name: "会话", exact: true }).waitFor();
     const threadRow = keyPage.getByRole("button", { name: /^Codex 会话/ });
+    const olderThread = keyPage.getByRole("button", { name: /^Claude Code 会话/ });
+    await threadRow.getByText("在线", { exact: true }).waitFor();
+    await olderThread.waitFor();
+    assert.equal(await olderThread.getByText("在线", { exact: true }).count(), 0);
+    const firstRow = await threadRow.boundingBox();
+    const secondRow = await olderThread.boundingBox();
+    assert.ok(secondRow.y >= firstRow.y + firstRow.height && secondRow.x === firstRow.x);
     assert.equal(await keyPage.getByText("归档原文", { exact: true }).count(), 0);
     await threadRow.click();
     await keyPage.getByText("归档原文", { exact: true }).waitFor();
