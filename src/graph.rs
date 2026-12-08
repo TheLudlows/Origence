@@ -1,3 +1,5 @@
+pub mod witness;
+
 use crate::{
     error::{AppError, Result},
     types::{Entity, GraphExtraction, Relation},
