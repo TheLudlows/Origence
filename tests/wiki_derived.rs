@@ -1,0 +1,278 @@
+//! Exercise the actual Wiki model adapter, shared publication queue and HTTP reads.
+use super::{Room, id};
+use axum::{Json, Router, routing::post};
+use origence::{
+    api,
+    derived::{DerivedKind, SetDerivedPolicy},
+    models::Models,
+    service::Service,
+    types::KnowledgeInput,
+    wiki_derived::{WIKI_RECIPE, WikiCompiler},
+    worker,
+};
+use serde_json::{Value, json};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+use uuid::Uuid;
+
+const A: &str = "ticket 设计：上限 80。";
+const B: &str = "ticket 实测：允许重试。";
+const C: &str = " 含共同条款：保留书面记录。";
+const FOREIGN: &str = "ticket untouched outside publication cohort";
+
+async fn model(request: Value, wrong_inputs: Arc<AtomicUsize>) -> Json<Value> {
+    let raw = request["messages"][1]["content"].as_str().unwrap();
+    let Ok(input) = serde_json::from_str::<Value>(raw) else {
+        return Json(json!({"choices":[{"message":{"content":"stub legacy summary"}}]}));
+    };
+    let Some(passages) = input.get("passages").and_then(Value::as_array) else {
+        return Json(json!({"choices":[{"message":{"content":"stub legacy summary"}}]}));
+    };
+    if raw.contains("outside publication cohort") {
+        wrong_inputs.fetch_add(1, Ordering::Relaxed);
+    }
+    let mut ca = None;
+    let mut cb = None;
+    for row in passages {
+        let body = row["text"].as_str().unwrap();
+        if body.contains("malformed-model") {
+            return Json(json!({"choices":[{"message":{"content":"not valid JSON"}}]}));
+        }
+        for (expected, c) in [(A, &mut ca), (B, &mut cb)] {
+            if let Some(start) = body.find(expected) {
+                *c = Some(
+                    json!({"passage":row["id"],"quote":expected,"start":start,"end":start+expected.len()}),
+                );
+            }
+        }
+    }
+    let independent: Vec<_> = passages
+        .iter()
+        .filter_map(|row| {
+            let body = row["text"].as_str()?;
+            let start = body.find(C)?;
+            Some(vec![
+                json!({"passage":row["id"],"start":start,"end":start+C.len(),"quote":C}),
+            ])
+        })
+        .collect();
+    let claim = |statement: &str, groups: Value| json!({"topic":"ticket","statement":statement,"groups":groups});
+    let mut claims = vec![];
+    if !independent.is_empty() {
+        claims.push(claim("paper records required", json!(independent)));
+    }
+
+    if let Some(a) = ca.clone() {
+        claims.push(claim("maximum 80", json!([[a]])));
+    }
+    if let Some(b) = cb.clone() {
+        claims.push(claim("retries are allowed", json!([[b]])));
+    }
+    if let (Some(a), Some(b)) = (ca, cb) {
+        claims.push(claim("maximum 80 together with retries", json!([[a, b]])));
+    }
+    Json(json!({"choices":[{"message":{"content":json!({"claims":claims}).to_string()}}]}))
+}
+
+async fn put(s: &Service, r: &Room, lib: Uuid, nonce: &str, text: &str) -> Value {
+    let original = s
+        .knowledge(
+            &r.auth,
+            nonce,
+            KnowledgeInput {
+                title: "Ticket quota".into(),
+                content: Some(text.into()),
+                format: "text".into(),
+                file_id: None,
+                asset_id: None,
+                expected_version: None,
+                knowledge_base_id: Some(lib),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(worker::process_next(s).await.unwrap());
+    assert_eq!(
+        s.job(&r.auth, id(&original, "job_id")).await.unwrap()["outcome"],
+        "published"
+    );
+    original
+}
+
+#[tokio::test]
+async fn wiki_http_answers_from_checked_quotes_while_worker_is_stopped() {
+    let wrong = Arc::new(AtomicUsize::new(0));
+    let model_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model_url = format!("http://{}/v1", model_listener.local_addr().unwrap());
+    let c = wrong.clone();
+    let model_router = Router::new().route(
+        "/v1/chat/completions",
+        post(move |Json(j): Json<Value>| model(j, c.clone())),
+    );
+    let model_host = tokio::spawn(async move {
+        axum::serve(model_listener, model_router).await.unwrap();
+    });
+    let models = Models::configured(
+        model_url,
+        String::new(),
+        None,
+        Some("deterministic-wiki-fixture".into()),
+        0,
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    #[cfg(feature = "embedded-anyseek")]
+    let s = Service::open_embedded(dir.path(), models).await.unwrap();
+    #[cfg(not(feature = "embedded-anyseek"))]
+    let s = Service::open_with_anyseek(dir.path(), models, crate::config())
+        .await
+        .unwrap();
+    let s = s.with_derived_compiler(DerivedKind::Wiki, Arc::new(WikiCompiler));
+    let r = Room::create(&s).await;
+    let other_library = id(
+        &s.create_knowledge_base(&r.auth, "elsewhere", "Elsewhere")
+            .await
+            .unwrap(),
+        "knowledge_base_id",
+    );
+    put(&s, &r, other_library, "foreign-library", FOREIGN).await;
+    put(&s, &r, r.library, "predates-enable", FOREIGN).await;
+    s.set_derived_policy(
+        &r.admin,
+        r.space,
+        "explicit-wiki",
+        r.library,
+        DerivedKind::Wiki,
+        SetDerivedPolicy {
+            enabled: true,
+            expected_revision: 0,
+            recipe: WIKI_RECIPE.into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(!worker::process_next(&s).await.unwrap());
+    let first = put(&s, &r, r.library, "manual", &format!("{A}{C}")).await;
+    assert!(worker::process_next(&s).await.unwrap());
+    let second = put(&s, &r, r.library, "output", &format!("{B}{C}")).await;
+    assert!(worker::process_next(&s).await.unwrap());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let router = api::router(s.clone());
+    let host = tokio::spawn(async move {
+        axum::serve(listener, router).await.unwrap();
+    });
+    let client = reqwest::Client::new();
+    let topic = |token: &str, library| {
+        client
+            .post(format!("{url}/v1/knowledge-bases/{library}/wiki/topic"))
+            .bearer_auth(token)
+            .json(&json!({"topic":"ticket"}))
+    };
+    let before: Value = topic(&r.token, r.library)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(before["coverage"], "bounded_topic_candidates");
+    let both = before["claims"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["statement"] == "maximum 80 together with retries")
+        .unwrap();
+    let sources = both["sources"].as_array().unwrap();
+    assert_eq!(sources.len(), 2);
+    for (text, event, original) in [(A, "manual", first.clone()), (B, "output", second.clone())] {
+        let row = sources
+            .iter()
+            .find(|p| p[1] == text)
+            .unwrap_or_else(|| panic!("missing {event}"));
+        assert_eq!(row[0]["asset_id"], original["asset_id"]);
+        assert_eq!(row[0]["source_event_id"], original["source_event_id"]);
+        assert_eq!(row[0]["version"], 1);
+        assert_eq!(row[0]["locator"]["byte_start"], 0);
+        assert_eq!(row[0]["start"], 0);
+        assert_eq!(row[0]["end"], text.len());
+    }
+    let other = Room::create(&s).await;
+    assert_eq!(
+        topic(&other.token, r.library)
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16(),
+        404
+    );
+    assert_eq!(wrong.load(Ordering::Relaxed), 0);
+    s.delete(
+        &r.auth,
+        "withdraw-a",
+        id(&first, "source_event_id"),
+        "event",
+    )
+    .await
+    .unwrap();
+    // Do not advance the worker. SQLite's final snapshot must suppress only the affected claim.
+    let after: Value = topic(&r.token, r.library)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let claims = after["claims"].as_array().unwrap();
+    assert_eq!(claims.len(), 2);
+    for (statement, quote) in [("retries are allowed", B), ("paper records required", C)] {
+        let row = claims.iter().find(|c| c["statement"] == statement).unwrap();
+        assert_eq!(row["sources"][0][1], quote);
+        assert_eq!(row["sources"][0][0]["asset_id"], second["asset_id"]);
+    }
+    while worker::process_next(&s).await.unwrap() {}
+    let bad = put(
+        &s,
+        &r,
+        r.library,
+        "failed-model",
+        "malformed-model remains searchable",
+    )
+    .await;
+    assert!(worker::process_next(&s).await.unwrap());
+    let status = s
+        .derived_status(
+            &r.auth,
+            r.library,
+            DerivedKind::Wiki,
+            Some(id(&bad, "asset_id")),
+        )
+        .await
+        .unwrap();
+    assert_ne!(status["state"], "ready");
+    let raw: Value = client
+        .post(format!("{url}/v1/search"))
+        .bearer_auth(&r.token)
+        .json(&json!({"query":"remains searchable","knowledge_base_id":r.library}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(raw["hits"][0]["asset_id"], bad["asset_id"]);
+    host.abort();
+    model_host.abort();
+    let _ = host.await;
+    let _ = model_host.await;
+    s.engine.shutdown().await.unwrap();
+}

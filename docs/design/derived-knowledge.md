@@ -29,3 +29,28 @@ A deployment administrator can rebuild one observed source with `POST /admin/dep
 Trusted compilers can use `Service::derived_input_passages` for an exact current version enrolled in the same epoch, including a second document. The returned title, approved applicability labels, bytes and chunk-local proof share the final authority check. A query inspects at most 32 candidate units and 256 support references before emitting its requested maximum of 16 units. An exhausted lookup window makes no claim of completeness.
 
 Adapters must be registered on the Service before the router and worker clone it. The shared layer can be verified with a synthetic compiler and the original AnySeek store. That test does not establish automatic Wiki quality, relationship semantics or an Agent task gain.
+
+## Explicit Wiki topic navigation
+
+An isolated host can register `WikiCompiler` with `Service::with_derived_compiler`
+and opt a test library into recipe `wiki-claims:v1`. Registration, enabling a
+library, and publishing new original text are separate actions. Existing Search,
+Resolve, Bundle and their defaults remain unchanged.
+
+For an authenticated member, `POST /v1/knowledge-bases/{library}/wiki/topic` accepts
+`{"topic":"ticket","limit":8,"applicability_labels":{"region":["cn"]}}`.
+Topic selection is exact. Each returned claim contains its statement, stable
+claim ID, generation, effective applicability labels, and one complete group of
+current original quotes with immutable file/chunk location and byte ranges.
+`bounded_topic_candidates` does not imply complete coverage; `no_verified_claims`
+is not evidence that the original does not exist. Continue using original search
+for coverage and when no authoritative Wiki result is available.
+
+One trigger batch may inspect two candidate topics in the current named library,
+check no more than two further source publications, and issue one follow-up
+model call. Only current publications enrolled in that policy revision can
+contribute. Unrelated or historical sources cannot join the batch. Withdrawal
+uses the shared dependency index to plan its affected source shards and exact
+authority checks to suppress unsupported claims immediately, independent of
+worker progress. The current bounded implementation does not guarantee discovery
+of every topic, and regenerates a whole affected shard, not each claim separately.

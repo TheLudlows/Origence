@@ -29,3 +29,21 @@
 受信编译器可用 `Service::derived_input_passages` 读取本代已登记的另一篇精确现行文档。返回的标题、已审适用标签、字节和 chunk 内部证明经过最终授权检查。查询至多检查 32 条候选单元和 256 条来源证明，经授权与版本过滤后最多交付 16 条。扫描窗口耗尽不能证明没有其他匹配。
 
 应在 router 和 Worker 克隆 Service 前注册编译器。共用层通过合成编译器与真实 AnySeek 原文服务检查。自动 Wiki 质量、关系语义与 Agent 任务收益需分别实测。
+
+## 显式查询 Wiki 主题
+
+隔离宿主可用 `Service::with_derived_compiler` 登记 `WikiCompiler`，然后对
+测试库显式选用配方 `wiki-claims:v1`。登记编译器、启用某个库、发布新原文
+是三个步骤。原有 Search、Resolve、Bundle 及其默认行为不变。
+
+成员鉴权后可调用 `POST /v1/knowledge-bases/{library}/wiki/topic`，
+例如 `{"topic":"ticket","limit":8,"applicability_labels":{"region":["cn"]}}`。
+主题名精确匹配。每条结论返回陈述、稳定 ID、生效代次、适用标签，以及一组
+完整的现行原文引文及精确来源、分块和字节范围。
+`bounded_topic_candidates` 表示有通过终检的有限候选，不等于找齐；
+`no_verified_claims` 不表示原文不存在。仍可检索已授权原文。
+
+一次触发最多探查同库两个候选主题，复核并取用不超过两份其他来源，再发起
+一次补充编译。只有同一策略代中已登记的现行发布可参与。撤回依靠共用反向依赖
+重排涉及的来源分片，而逐条终检即时过滤不再可用的结论，不等 Worker。
+当前有界发现不保证覆盖全部主题；重编的单位是受影响的来源分片，不是单个结论。
