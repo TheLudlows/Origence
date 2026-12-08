@@ -26,6 +26,7 @@ export interface Asset {
   owner_logical_key_id?: string | null;
   kind: "memory" | "knowledge";
   knowledge_base_id?: string | null;
+  format?: "text" | "markdown" | "pdf";
   title: string;
   version: number;
   content?: string;

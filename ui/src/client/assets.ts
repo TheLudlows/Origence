@@ -32,6 +32,7 @@ import { publicationStatus, type GlobalKnowledge } from "./global-knowledge.js";
 import { knowledgeBaseControls } from "./knowledge-bases.js";
 import { promotionDrafting } from "./memory-promotion.js";
 import { describeApplicability, environmentLabels, hasApplicabilityLabels } from "./knowledge-review.js";
+import { markdownBody } from "./markdown-body.js";
 
 
 export async function assetsPage(
@@ -308,7 +309,20 @@ export async function assetsPage(
 }
 
 function assetContent(asset: Asset, ctx: ViewContext, base: string) {
-  const body = el("pre", "asset-prose", asset.content);
+  const raw = el("pre", "asset-prose", asset.content);
+  const rendered = asset.kind === "knowledge" && asset.format === "markdown" && asset.content
+    ? markdownBody(asset.content)
+    : null;
+  let body: HTMLElement = raw;
+  if (rendered) {
+    raw.hidden = true;
+    const toggle = button("查看 Markdown 原文", () => {
+      raw.hidden = !raw.hidden;
+      rendered.hidden = !raw.hidden;
+      toggle.textContent = raw.hidden ? "查看 Markdown 原文" : "查看排版正文";
+    }, "link");
+    body = el("div", "", rendered, raw, toggle);
+  }
 
   const source = el("div");
   let sourceRequest: AbortController | undefined;

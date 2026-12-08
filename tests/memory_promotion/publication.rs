@@ -435,6 +435,7 @@ async fn check_publication(
     let found = get(&room.peer, &document).await;
     assert_eq!(found["title"], "Approved release");
     assert_eq!(found["version"], 1);
+    assert_eq!(found["format"], "markdown");
     assert!(id(&found, "content").contains(marker));
     assert_eq!(found["promotion_sources"], json!([]));
     let own_document = get(&room.owner, &document).await;

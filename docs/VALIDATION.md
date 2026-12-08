@@ -92,6 +92,16 @@ python3 tools/private_archive_smoke.py --paired-backup --binary target/debug/ori
 - 两种模式在相同冒烟命令追加 `--browser` 均通过。真实 Chromium 覆盖作者标注、审核人确认、显式发布、切换适用范围和读者检索；控制台 `npm test` 为 30 项通过。嵌入式 `tools/mcp_smoke.py --local --binary "$ORIGENCE_BIN"` 校验兼容与枚举 schema。
 - `cargo test --locked --offline --test local knowledge_review:: -j 2` 为 2 项通过。真实嵌入式索引关闭后失败的范围更新保留 v1 条件，重启重试成功后才对 v2 生效。`cargo fmt --all -- --check` 和 `cargo clippy --locked --offline --all-targets -j 2 -- -D warnings` 通过。未运行 Windows 或外部模型对照。
 
+## 2026-12-07 · 知识正文 Markdown 预览
+
+基于 GitHub 主干 `be9faf51f823db0b8a807f617963b121312cde9f`。Linux x86_64、Node 24.22.3、Rust 1.98.0、嵌入式 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。文档详情只读出已授权版本的原始成功入库格式；恢复复用原来源，格式未知时不推断。不改原文、写入、索引、引用定位和下载。
+
+- `npm --prefix ui run check`、`npm --prefix ui test`（30 项）、`cargo fmt --all -- --check`、`cargo clippy --locked --offline --lib --bins --test local -- -D warnings` 通过。新增的格式查询只访问 `oc_jobs`，沿用同一授权回读事务，不新增表、索引或跨表查询。
+- 用 `node ui/scripts/check-asset-tabs-browser.cjs` 验证 320/375/736/1024px 明暗两种主题。在应用与回环合成上游间覆盖标题、列表、表格、代码和链接、无图片请求、原文 CRLF 与 Unicode 字符串相同、Text/PDF 不渲染、原始来源和键盘交互。
+- `python3 tools/knowledge_review_smoke.py --browser --binary <origence>` 在真实新建嵌入式宿主覆盖作者/管理员/阅读者流程，发布后当前版本 80、固定旧版 100 均渲染，原文与提交逐字相等，撤回后不再命中。无 `--browser` 的同一脚本核对三种格式及会员、管理员读取。 `python3 tools/ui_smoke.py --binary <origence> --ui-entry ui/dist/server.js` 验证上传 Markdown v1 → Text v2 → 恢复为 Markdown v3，v1/v3 的原字节、哈希与来源一致，异空间历史读取 404。已审记忆晋升的既有 `reviewed_promotion_publishes_an_independent_knowledge_version` 回归通过。
+
+实际浏览器及后端验收限于 Linux 和嵌入式宿主，未运行真实独立 AnySeek、Windows 原生浏览器或远端 CI。本轮未使用真实用户数据。
+
 ## 2026-12-07 · #246 会话记忆候选与显式更正
 
 基线 `98edfa43cee6f706a181aeb102e55e18f980ea04`。Windows 10.0.22631、Rust 1.98.0、嵌入式 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。每组使用独立合成新库。

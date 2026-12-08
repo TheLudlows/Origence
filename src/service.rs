@@ -535,6 +535,13 @@ impl Service {
             }
         }
         if v["kind"] == "knowledge"
+            && let Some(format) = verify
+                .published_knowledge_format(id, decode(v["source_event_id"].clone())?)
+                .await?
+        {
+            v["format"] = json!(format);
+        }
+        if v["kind"] == "knowledge"
             && v["version"] == 1
             && let Some(sources) = verify
                 .visible_promotion_sources(id, decode(v["source_event_id"].clone())?)

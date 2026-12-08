@@ -10,6 +10,7 @@ const named = (page, name) => page.getByRole("button", { name, exact: true });
 const isWrite = (response, tail, method = "POST") => response.url().endsWith(tail) && response.request().method() === method;
 const title = "合成审核手册";
 const tag = "reviewbrowserstablemarker";
+const reviewedText = (units) => `# 适用限额\n\nScope: production\nEffective: 2026-12-05\n\n${tag} limit is ${units} units.\n`;
 
 async function run() {
   const { createUiServer } = await import("../dist/server.js");
@@ -65,7 +66,7 @@ async function run() {
       }
       await a.getByLabel("文档标题").fill(title);
       await a.getByLabel("格式").selectOption("markdown");
-      const content = `Scope: production\nEffective: 2026-12-05\n${tag} limit is ${units} units.\n`;
+      const content = reviewedText(units);
       if (existing) await a.getByRole("textbox", { name: "正文", exact: true }).fill(content);
       else await a.getByLabel(/上传文件/).setInputFiles({
         name: "review.md", mimeType: "text/markdown", buffer: Buffer.from(content),
@@ -138,9 +139,16 @@ async function run() {
     await search("staging");
     await named(b, "查看命中版本 v2").click();
     await b.waitForURL(url => url.hash === `#asset/${asset}?version=2`);
-    await b.getByText(/limit is 80 units/).first().waitFor();
+    const readPublished = async (units) => {
+      const body = b.getByRole("tabpanel", { name: "正文" });
+      await body.getByRole("heading", { name: "适用限额" }).waitFor();
+      await body.getByText(`${tag} limit is ${units} units.`, { exact: true }).waitFor();
+      await named(body, "查看 Markdown 原文").click();
+      assert.equal(await body.locator("pre.asset-prose").textContent(), reviewedText(units));
+    };
+    await readPublished(80);
     await b.goto(`${origin}/#asset/${asset}?version=1`);
-    await b.getByText(/limit is 100 units/).first().waitFor();
+    await readPublished(100);
     await a.goto(`${origin}/#asset/${asset}?version=1`);
     const bareRestore = [];
     a.on("request", request => {
