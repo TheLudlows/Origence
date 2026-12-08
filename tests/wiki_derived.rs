@@ -23,6 +23,12 @@ const C: &str = " 含共同条款：保留书面记录。";
 const FOREIGN: &str = "ticket untouched outside publication cohort";
 
 async fn model(request: Value, wrong_inputs: Arc<AtomicUsize>) -> Json<Value> {
+    let system = request["messages"][0]["content"].as_str().unwrap();
+    if system == origence::models::GRAPH_EXTRACTION_PROMPT {
+        return Json(
+            json!({"choices":[{"message":{"content":json!({"entities":[],"relations":[]}).to_string()}}]}),
+        );
+    }
     let raw = request["messages"][1]["content"].as_str().unwrap();
     let Ok(input) = serde_json::from_str::<Value>(raw) else {
         return Json(json!({"choices":[{"message":{"content":"stub legacy summary"}}]}));
