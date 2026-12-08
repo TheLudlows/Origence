@@ -21,6 +21,7 @@ FORMATS = {".txt": "text", ".md": "markdown", ".markdown": "markdown", ".pdf": "
 MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 MAX_FILES = 1000
+TERMINAL_JOBS = {"failed", "cancelled", "superseded"}
 
 
 class SyncError(Exception):
@@ -28,8 +29,11 @@ class SyncError(Exception):
 
 
 class ApiError(SyncError):
-    def __init__(self, status, code=None):
+    def __init__(self, status, code=None, message=None):
         self.status = status
+        # The server shares this code with CAS and idempotency conflicts.
+        self.review_required = (status == 409 and code == "VERSION_OR_IDEMPOTENCY_CONFLICT"
+                                and message == "knowledge review required; use /v1/knowledge-reviews")
         super().__init__(f"HTTP {status}" + (f" {code}" if code else ""))
 
 
@@ -76,10 +80,12 @@ class Api:
         except HTTPError as error:
             with error:
                 try:
-                    code = json.loads(error.read(8192))["error"]["code"]
+                    detail = json.loads(error.read(8192))["error"]
+                    code, message = detail["code"], detail.get("message")
                 except (ValueError, TypeError, KeyError):
-                    code = None
-            raise ApiError(error.code, code if isinstance(code, str) and re.fullmatch(r"[A-Z_]+", code) else None) from None
+                    code, message = None, None
+            safe_code = code if isinstance(code, str) and re.fullmatch(r"[A-Z_]+", code) else None
+            raise ApiError(error.code, safe_code, message) from None
         except (URLError, OSError, ValueError):
             raise SyncError("An HTTP result could not be confirmed. Re-run with the same state file.") from None
 
@@ -201,18 +207,18 @@ def finish(api, library, item, operation, receipt):
     item.pop("reserved_asset", None)
 
 
-def submit(api, journal, library, path, operation, data):
-    if operation["digest"] != sha256(data).hexdigest():
-        raise SyncError("Pending request has no receipt. Restore the exact previous local bytes and retry.")
-    upload = "/v1/knowledge-review-files" if operation["review"] else "/v1/files"
+def submit(api, journal, library, name, operation, data):
     if "upload_id" not in operation:
-        uploaded = api.request(upload + "?" + urlencode({"name": path.name, "format": operation["format"]}),
+        if data is None or operation["digest"] != sha256(data).hexdigest():
+            raise SyncError("Pending upload has no receipt. Restore the exact previous local bytes and retry.")
+        upload = "/v1/knowledge-review-files" if operation["review"] else "/v1/files"
+        uploaded = api.request(upload + "?" + urlencode({"name": name, "format": operation["format"]}),
                                data, key(operation["id"], "upload"))
         operation["upload_id"] = id_string(uploaded["attachment_id" if operation["review"] else "file_id"])
         journal()
     target = {"knowledge_base_id": library, "asset_id": operation["asset_id"],
               "expected_version": operation["expected_version"]}
-    document = {"title": path.name, "format": operation["format"]}
+    document = {"title": name, "format": operation["format"]}
     if operation["review"]:
         document["attachment_id"] = operation["upload_id"]
         if "edit_revision" in operation:
@@ -226,10 +232,18 @@ def submit(api, journal, library, path, operation, data):
         operation["review_revision"] = receipt["revision"]
     else:
         document["file_id"] = operation["upload_id"]
-        receipt = api.request("/v1/knowledge", {**target, **document}, key(operation["id"], "write"))
-        operation["job_id"] = id_string(receipt["job_id"])
-        operation["admitted_asset"] = id_string(receipt["asset_id"])
-        operation["admitted_source"] = id_string(receipt["source_event_id"])
+        try:
+            receipt = api.request("/v1/knowledge", {**target, **document}, key(operation["id"], "write"))
+        except ApiError as error:
+            if not error.review_required:
+                raise
+            # A cached receipt wins over this policy check on the server.
+            # This specific response confirms the original command was not admitted.
+            operation["terminal"] = "review_required"
+        else:
+            operation["job_id"] = id_string(receipt["job_id"])
+            operation["admitted_asset"] = id_string(receipt["asset_id"])
+            operation["admitted_source"] = id_string(receipt["source_event_id"])
     journal()
 
 
@@ -244,13 +258,17 @@ def observe(api, library, item, operation, wait):
                 "version": (draft["base_version"] or 0) + 1,
             })
             return "published"
-        if draft["state"] == "queued" and draft["publish_job_id"]:
-            operation["job_id"] = id_string(draft["publish_job_id"])
+        if draft["state"] in ("preparing", "queued"):
+            preparing = draft["state"] == "preparing"
+            operation["review_editable"] = False
+            operation["job_id"] = id_string(draft["prepare_job_id" if preparing else "publish_job_id"])
             job = api.request("/v1/jobs/" + operation["job_id"])
-            if job["state"] in ("failed", "cancelled", "superseded"):
-                record_error(operation, job)
-                return "review_" + job["state"]
+            record_error(operation, job)
+            if job["state"] in TERMINAL_JOBS:
+                return ("review_prepare_" if preparing else "review_") + job["state"]
             return "awaiting_job"
+        operation.pop("job_id", None)
+        operation.pop("error_code", None)
         operation["review_editable"] = (draft["can_edit"] and not draft.get("publish_job_id")
                                         and draft["state"] in ("draft", "rejected", "cancelled"))
         return {"rejected": "review_rejected", "cancelled": "review_cancelled"}.get(
@@ -266,7 +284,7 @@ def observe(api, library, item, operation, wait):
                 "version": job["result"]["version"],
             })
             return "published"
-        if job["state"] in ("failed", "cancelled", "superseded"):
+        if job["state"] in TERMINAL_JOBS:
             operation["terminal"] = job["state"]
             record_error(operation, job)
             return job["state"]
@@ -276,30 +294,49 @@ def observe(api, library, item, operation, wait):
 
 
 def record_error(operation, job):
+    operation.pop("error_code", None)
     code = job.get("error_code")
     if isinstance(code, str) and re.fullmatch(r"[A-Z_]+", code):
         operation["error_code"] = code
 
 
-def sync_file(api, journal, root, library, path, item, use_review, wait):
+def advance(api, journal, library, name, item, operation, wait, data=None):
+    if "job_id" not in operation and "review_revision" not in operation:
+        if not operation.get("terminal"):
+            try:
+                submit(api, journal, library, name, operation, data)
+            except ApiError as error:
+                if error.status in (400, 422) and "draft_id" not in operation:
+                    operation["terminal"] = "rejected_input"
+                    journal()
+                raise
+        if operation.get("terminal"):
+            return operation["terminal"]
+    before = dict(operation)
+    outcome = observe(api, library, item, operation, wait)
+    if outcome == "published" or before != operation:
+        journal()
+    return outcome
+
+
+def sync_file(api, journal, root, library, name, path, item, use_review, wait):
     operation = item.get("pending")
     published_now = False
     review_state = None
-    if operation and ("review_revision" in operation or "job_id" in operation):
-        before = dict(operation)
-        observed = observe(api, library, item, operation, wait)
-        if observed == "published" or before != operation:
-            journal()
+    if operation and any(field in operation for field in ("upload_id", "review_revision", "job_id")):
+        # The journaled upload fixes the bytes. Recover the original command
+        # before reading a changed file or treating a missing path as absent.
+        observed = advance(api, journal, library, name, item, operation, wait)
         if observed == "published":
             published_now = True
             operation = None
-        elif observed.startswith(("awaiting_", "review_")):
+        elif observed.startswith(("awaiting_", "review_")) and observed != "review_required":
             if not operation.get("review_editable") or path is None:
                 return observed
             review_state = observed
     if path is None:
         if operation and not operation.get("terminal"):
-            raise SyncError("Pending request has no receipt and the source file is missing.")
+            raise SyncError("Pending upload has no receipt and the source file is missing.")
         return "published" if published_now else "absent"
 
     data = contents(root, path)
@@ -317,22 +354,26 @@ def sync_file(api, journal, root, library, path, item, use_review, wait):
         item["pending"] = operation
         journal()
     if operation and operation.get("terminal"):
-        if operation["digest"] == digest:
-            return operation["terminal"]
-        if not item.get("published") and operation.get("admitted_asset"):
-            item["reserved_asset"] = operation["admitted_asset"]
-        item.pop("pending")
+        if operation["terminal"] == "review_required":
+            use_review = True
+        else:
+            if operation["digest"] == digest:
+                return operation["terminal"]
+            if not item.get("published") and operation.get("admitted_asset"):
+                item["reserved_asset"] = operation["admitted_asset"]
+            item.pop("pending")
+            journal()
         operation = None
-        journal()
 
-    # A receipt can be lost after publication. An unresolved operation
-    # must replay its original command before a current-version check.
     if operation is None:
         published = item.get("published")
         if published:
             current(api, library, id_string(published["asset_id"]),
                     published["version"], id_string(published["source_event_id"]))
             if published["digest"] == digest:
+                if "pending" in item:
+                    item.pop("pending")
+                    journal()
                 return "published" if published_now else "unchanged"
         if use_review and item.get("reserved_asset"):
             raise SyncError("A failed unversioned direct write cannot be converted to a new review automatically.")
@@ -342,16 +383,19 @@ def sync_file(api, journal, root, library, path, item, use_review, wait):
                      "expected_version": published["version"] if published else None}
         item["pending"] = operation
         journal()
-    try:
-        submit(api, journal, library, path, operation, data)
-    except ApiError as error:
-        if error.status in (400, 422) and "draft_id" not in operation:
-            operation["terminal"] = "rejected_input"
-            journal()
-        raise
-    outcome = observe(api, library, item, operation, wait)
+
+    outcome = advance(api, journal, library, name, item, operation, wait, data)
+    if outcome != "review_required":
+        return outcome
+    if operation["asset_id"] is not None and operation["expected_version"] is None:
+        raise SyncError("A failed unversioned direct write cannot be converted to a new review automatically.")
+    # Use a new command and a private review attachment, preserving the exact
+    # publication target and baseline. The rejected direct command stays unused.
+    operation = {field: operation[field] for field in ("digest", "format", "asset_id", "expected_version")}
+    operation.update(id=str(uuid4()), review=True)
+    item["pending"] = operation
     journal()
-    return outcome
+    return advance(api, journal, library, name, item, operation, wait, data)
 
 
 def synchronize(api, root, output, workspace, library, review, wait):
@@ -402,8 +446,10 @@ def synchronize(api, root, output, workspace, library, review, wait):
         item = tracked[name]
         row = {"path": name, "source_id": item["source_id"]}
         try:
-            row["state"] = sync_file(api, journal, root, library, candidates.get(name),
+            row["state"] = sync_file(api, journal, root, library, Path(name).name, candidates.get(name),
                                      item, review or policy["required"], wait)
+            if row["state"].startswith("review_prepare_"):
+                row["error"] = "Cancel the failed review before syncing corrected bytes, or recover it explicitly."
         except (SyncError, OSError) as error:
             row.update(state="error", error=str(error) if isinstance(error, SyncError) else "Local file or state write failed.")
         row.update({key: val for key, val in item.get("published", {}).items() if key != "digest"})

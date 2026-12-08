@@ -26,6 +26,9 @@ def replay_proxy():
             headers = {k: v for k, v in self.headers.items() if k.lower() in
                        {"authorization", "x-origence-workspace", "content-type", "idempotency-key"}}
             body = self.rfile.read(int(self.headers["Content-Length"])) if "Content-Length" in self.headers else None
+            if self.command == "POST" and self.path == "/v1/knowledge" and sample.before_write:
+                before_write, sample.before_write = sample.before_write, None
+                before_write()
             try:
                 response = sample.opener.open(Request(sample.upstream + self.path, body, headers,
                                                       method=self.command), timeout=10)
@@ -56,6 +59,7 @@ def replay_proxy():
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         server.opener = build_opener(ProxyHandler({}))
         server.lose_receipt = False
+        server.before_write = None
         server.lost = None
         server.post_paths = []
         server.url = f"http://127.0.0.1:{server.server_port}"
@@ -140,12 +144,15 @@ def exercise(host, proxy, root, admin):
 
     # Accepted write with the response discarded by this local loopback peer.
     guide.write_text(new, encoding="utf-8", newline="\n")
-    extra = directory / "c-new.md"
-    extra.write_text("# Added\ncontentsyncmarkdown\n", encoding="utf-8", newline="\n")
     proxy.lose_receipt = True
-    lost = invoke(*input_args, expected=1)
-    assert lost["a-guide.txt"]["state"] == "error" and lost["c-new.md"]["state"] == "published"
-    assert probe.job(proxy.lost)["result"]["version"] == 2
+    lost = invoke(*input_args, expected=1)["a-guide.txt"]
+    assert lost["state"] == "error"
+    first_lost = proxy.lost
+    assert probe.job(first_lost)["result"]["version"] == 2
+    pending = json.loads(manifest.read_text())["files"]["a-guide.txt"]["pending"]
+    assert pending["upload_id"] and "job_id" not in pending
+    newer = "directionsyncpolicy changed after the lost receipt 60\n"
+    guide.write_text(newer, encoding="utf-8", newline="\n")
     # Also replay this uncertain receipt after the same logical Key rotates.
     before = probe.member("/v1/whoami")
     previous_token = probe.owner
@@ -158,11 +165,13 @@ def exercise(host, proxy, root, admin):
     replayed = invoke(*input_args)
     assert replayed["a-guide.txt"]["asset_id"] == guide_id
     assert replayed["a-guide.txt"]["source_id"] == first["a-guide.txt"]["source_id"]
-    assert replayed["a-guide.txt"]["version"] == 2
-    assert replayed["a-guide.txt"]["source_event_id"] == proxy.lost["source_event_id"] != first_source
+    assert replayed["a-guide.txt"]["version"] == 3
     assert probe.member(f"/v1/assets/{guide_id}?version=1")["content"] == old
+    v2_view = probe.member(f"/v1/assets/{guide_id}?version=2")
+    assert v2_view["content"] == new
+    assert v2_view["source_event_id"] == first_lost["source_event_id"] != first_source
     asset = probe.member(f"/v1/assets/{guide_id}")
-    assert asset["content"] == new and asset["version"] == 2 and asset["knowledge_base_id"] == probe.library
+    assert asset["content"] == newer and asset["version"] == 3 and asset["knowledge_base_id"] == probe.library
 
     pdf.write_bytes(b"%PDF-1.4 invalid fixture")
     failure = invoke(*input_args, expected=1)
@@ -175,14 +184,11 @@ def exercise(host, proxy, root, admin):
 
     pdf.write_bytes(original_pdf)
     guide.write_text(old, encoding="utf-8", newline="\n")
-    extra.unlink()
     rolled = invoke(*input_args)
-    assert (rolled["a-guide.txt"]["asset_id"], rolled["a-guide.txt"]["version"]) == (guide_id, 3)
+    assert (rolled["a-guide.txt"]["asset_id"], rolled["a-guide.txt"]["version"]) == (guide_id, 4)
     assert rolled["b-manual.pdf"]["state"] == "unchanged"
-    assert rolled["c-new.md"]["state"] == "absent"
     assert probe.member(f"/v1/assets/{guide_id}")["content"] == old
     assert probe.member(f"/v1/assets/{guide_id}?version=2")["content"] == new
-    assert probe.member("/v1/assets/" + lost["c-new.md"]["asset_id"])["version"] == 1
 
     # A same-workspace member cannot adopt another binding. The other workspace
     # cannot use this library at all.
@@ -191,7 +197,7 @@ def exercise(host, proxy, root, admin):
     assert "HTTP 404" in denied
     other_credential = invoke(proxy, directory, manifest, probe.space, probe.library, probe.reader, expected=1)
     assert "logical Key" in other_credential and len(proxy.post_paths) == before
-    print("PASS: same logical Key rotation, lost receipt replay, and directory/state binding")
+    print("PASS: reconcile the original receipt before publishing changed bytes, including Key rotation")
 
     opt_in = root / "optional-review"
     opt_in.mkdir()
@@ -238,7 +244,104 @@ def exercise(host, proxy, root, admin):
     recovered = invoke(*review_args)["controlled.md"]
     assert (recovered["asset_id"], recovered["version"]) == (published["asset_id"], 2)
     assert "value 75" in probe.member("/v1/assets/" + published["asset_id"])["content"]
+
+    broken = review_dir / "broken.pdf"
+    broken.write_bytes(b"%PDF-1.4 invalid preparation fixture")
+    failed_draft = invoke(*review_args, expected=2)["broken.pdf"]["draft_id"]
+    preparation = probe.submit(failed_draft)
+    failure = probe.job(preparation, state="failed")
+    assert failure["error_code"] == "INVALID_ARGUMENT"
+    visible = invoke(*review_args, expected=1)["broken.pdf"]
+    assert visible["state"] == "review_prepare_failed"
+    assert visible["job_id"] == preparation["job_id"] and visible["error_code"] == failure["error_code"]
+    assert visible["draft_id"] == failed_draft and "Cancel" in visible["error"]
+    broken.write_bytes(text_pdf(["Corrected review preparation fixture"]))
+    writes = len(proxy.post_paths)
+    held = invoke(*review_args, expected=1)["broken.pdf"]
+    assert held["state"] == "review_prepare_failed" and held["job_id"] == preparation["job_id"]
+    assert len(proxy.post_paths) == writes
+    probe.member(f"/v1/knowledge-reviews/{failed_draft}/action", {"expected_revision": 1, "action": "cancel"})
+    amended = invoke(*review_args, expected=2)["broken.pdf"]
+    assert amended["draft_id"] == failed_draft and "error_code" not in amended
+    assert probe.read(failed_draft)["current_revision"] == 2
+    assert probe.job(probe.submit(failed_draft, 2))["outcome"] == "review_ready"
+    assert len(probe.member(f"/v1/assets?kind=knowledge&knowledge_base_id={probe.sibling}")["items"]) == 1
+    print("PASS: terminal preparation reports the failed job and permits explicit cancel and correction")
     return input_args, probe.owner, guide_id, old
+
+
+def exercise_policy_switch(host, proxy, root, admin):
+    probe = ReviewFixture(host, admin)
+    folder = root / "policy-switch"
+    folder.mkdir()
+    pending = folder / "b-admitted.txt"
+    pending.write_text("Previously admitted before the policy switch.", encoding="utf-8")
+    manifest = root / "policy-switch.json"
+    args = (proxy, folder, manifest, probe.space, probe.library, probe.owner)
+    proxy.lose_receipt = True
+    assert invoke(*args, expected=1)[pending.name]["state"] == "error"
+    accepted = proxy.lost
+    assert probe.job(accepted)["result"]["version"] == 1
+    assert json.loads(manifest.read_text())["files"][pending.name]["pending"]["upload_id"]
+    pending.rename(root / pending.name)
+
+    candidate = folder / "a-switch.txt"
+    candidate.write_text("Needs review after the policy switch.", encoding="utf-8")
+
+    def require_review():
+        policy = probe.request(admin, probe.policy, {"required": True, "expected_version": 1}, method="PUT")
+        assert policy["required"]
+
+    proxy.before_write = require_review
+    before = len(proxy.post_paths)
+    observed = invoke(*args, expected=2)
+    assert observed[pending.name]["state"] == "published" and observed[pending.name]["version"] == 1
+    assert observed[pending.name]["asset_id"] == accepted["asset_id"]
+    assert observed[pending.name]["source_event_id"] == accepted["source_event_id"]
+    assert proxy.post_paths[before:].count("/v1/knowledge") == 2
+    assert proxy.post_paths[before:].count("/v1/knowledge-reviews") == 1
+    draft = observed[candidate.name]["draft_id"]
+    assert observed[candidate.name]["state"] == "awaiting_review"
+    assert probe.read(draft)["state"] == "draft"
+    assets = f"/v1/assets?kind=knowledge&knowledge_base_id={probe.library}"
+    assert len(probe.member(assets)["items"]) == 1
+    assert invoke(*args, expected=2)[pending.name]["state"] == "absent"
+    probe.job(probe.submit(draft))
+    probe.decide(probe.read(draft))
+    assert len(probe.member(assets)["items"]) == 1
+    probe.job(probe.publish(draft))
+    assert invoke(*args)[candidate.name]["version"] == 1
+    assert len(probe.member(assets)["items"]) == 2
+
+    # A concurrent publication wins before the queued client write reaches
+    # Origence. Its real CAS conflict must stay a conflict even under review.
+    cas_dir = root / "version-conflict"
+    cas_dir.mkdir()
+    conflict = cas_dir / "guide.txt"
+    conflict.write_text("Original CAS baseline.", encoding="utf-8")
+    cas_args = (proxy, cas_dir, root / "version-conflict.json", probe.space, probe.sibling, probe.owner)
+    old = invoke(*cas_args)[conflict.name]
+    conflict.write_text("Local concurrent update.", encoding="utf-8")
+
+    def competing_write():
+        job = probe.member("/v1/knowledge", {"title": conflict.name, "format": "text",
+            "content": "A different publication won the CAS.", "knowledge_base_id": probe.sibling,
+            "asset_id": old["asset_id"], "expected_version": 1})
+        assert probe.job(job)["result"]["version"] == 2
+        policy = f"{ADMIN}/{probe.space}/knowledge-bases/{probe.sibling}/review-policy"
+        probe.request(admin, policy, {"required": True, "expected_version": 1}, method="PUT")
+
+    proxy.before_write = competing_write
+    before = len(proxy.post_paths)
+    for _ in range(2):
+        rejected = invoke(*cas_args, expected=1)[conflict.name]
+        assert rejected["state"] == "error" and "HTTP 409" in rejected["error"]
+        assert "draft_id" not in rejected and rejected["asset_id"] == old["asset_id"]
+    assert proxy.post_paths[before:].count("/v1/knowledge") == 2
+    assert "/v1/knowledge-reviews" not in proxy.post_paths[before:]
+    current = probe.member("/v1/assets/" + old["asset_id"])
+    assert current["version"] == 2 and current["content"] == "A different publication won the CAS."
+    print("PASS: removed-file receipt, explicit policy conversion, and real CAS rejection")
 
 
 def stage_synthetic_issues(directory, pages):
@@ -311,12 +414,13 @@ def main():
             proxy.upstream = host.base
             admin = (data / "deployment-admin.key").read_text().strip()
             original, token, guide, old = exercise(host, proxy, root, admin)
+            exercise_policy_switch(host, proxy, root, admin)
             exercise_saas(host, proxy, root, admin)
             host.check_stderr()
         with Host(str(Path(args.binary).resolve()), env, token, [token], serve) as host:
             proxy.upstream = host.base
             assert host.request("/v1/assets/" + guide)["content"] == old
-            assert {row["state"] for row in invoke(*original).values()} == {"absent", "unchanged"}
+            assert {row["state"] for row in invoke(*original).values()} == {"unchanged"}
             host.check_stderr()
     print("PASS: real directory CLI, idempotent replay, parser failure, review, scope, rollback and reopen")
 
