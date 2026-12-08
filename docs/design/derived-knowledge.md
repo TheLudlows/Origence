@@ -32,9 +32,7 @@ Adapters must be registered on the Service before the router and worker clone it
 
 ## Explicit Wiki topic navigation
 
-An isolated host can register `WikiCompiler` with `Service::with_derived_compiler`
-and opt a test library into recipe `wiki-claims:v1`. Registration, enabling a
-library, and publishing new original text are separate actions. Existing Search,
+Both host modes register `wiki-claims:v1` and `declared-one-hop-v1`. Each library starts with both policies disabled. A deployment administrator can enable either recipe independently with the scoped policy request above. Only subsequent original publications enroll. Graph evidence also requires an explicit `one_hop_graph: true` request. Existing Search,
 Resolve, Bundle and their defaults remain unchanged.
 
 For an authenticated member, `POST /v1/knowledge-bases/{library}/wiki/topic` accepts
@@ -49,7 +47,7 @@ for coverage and when no authoritative Wiki result is available.
 One trigger batch may inspect two candidate topics in the current named library,
 check no more than two further source publications, and issue one follow-up
 model call. Only current publications enrolled in that policy revision can
-contribute. Unrelated or historical sources cannot join the batch. Withdrawal
+contribute. Out-of-library or pre-epoch sources cannot join; a keyword candidate is not proof of relevance. Withdrawal
 uses the shared dependency index to plan its affected source shards and exact
 authority checks to suppress unsupported claims immediately, independent of
 worker progress. The current bounded implementation does not guarantee discovery

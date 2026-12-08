@@ -112,7 +112,15 @@ impl Service {
             models,
             derived_compilers: Default::default(),
             worker_running: Arc::new(AtomicBool::new(false)),
-        };
+        }
+        .with_derived_compiler(
+            crate::derived::DerivedKind::Wiki,
+            Arc::new(crate::wiki_derived::WikiCompiler),
+        )
+        .with_derived_compiler(
+            crate::derived::DerivedKind::Graph,
+            Arc::new(crate::graph::witness::DeclaredOneHop),
+        );
         // Empty fresh stores legitimately have no native tables. Once a live
         // publication committed, a missing required surface is a storage failure,
         // never an empty corpus or permission to recreate authoritative data.

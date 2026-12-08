@@ -32,9 +32,7 @@
 
 ## 显式查询 Wiki 主题
 
-隔离宿主可用 `Service::with_derived_compiler` 登记 `WikiCompiler`，然后对
-测试库显式选用配方 `wiki-claims:v1`。登记编译器、启用某个库、发布新原文
-是三个步骤。原有 Search、Resolve、Bundle 及其默认行为不变。
+两种部署均注册 `wiki-claims:v1` 和 `declared-one-hop-v1`。每个知识库的两项策略默认关闭。部署管理员可按上文的策略请求分别启用，随后发布的原文才进入相应队列。读取图谱证据还需在请求中显式传入 `one_hop_graph: true`。原有 Search、Resolve、Bundle 及其默认行为不变。
 
 成员鉴权后可调用 `POST /v1/knowledge-bases/{library}/wiki/topic`，
 例如 `{"topic":"ticket","limit":8,"applicability_labels":{"region":["cn"]}}`。
@@ -44,6 +42,6 @@
 `no_verified_claims` 不表示原文不存在。仍可检索已授权原文。
 
 一次触发最多探查同库两个候选主题，复核并取用不超过两份其他来源，再发起
-一次补充编译。只有同一策略代中已登记的现行发布可参与。撤回依靠共用反向依赖
+一次补充编译。仅限同库、当前策略代中已登记的现行发布。关键词命中仅产生候选，相关性仍需证据。撤回依靠共用反向依赖
 重排涉及的来源分片，而逐条终检即时过滤不再可用的结论，不等 Worker。
 当前有界发现不保证覆盖全部主题；重编的单位是受影响的来源分片，不是单个结论。
