@@ -508,15 +508,15 @@ impl Service {
             v["source_turn"] = json!({"session_id":session, "turn_id":turn, "sequence":sequence, "source_event_id":archive_source});
         }
         if v["kind"] == "knowledge" {
-            let environments = verify
-                .published_knowledge_environments(
+            let labels = verify
+                .published_knowledge_labels(
                     id,
                     decode(v["version"].clone())?,
                     decode(v["source_event_id"].clone())?,
                 )
                 .await?;
-            if !environments.is_empty() {
-                v["applicable_environments"] = json!(environments);
+            if !labels.is_empty() {
+                v["applicability_labels"] = json!(labels);
             }
         }
         if v["kind"] == "knowledge"

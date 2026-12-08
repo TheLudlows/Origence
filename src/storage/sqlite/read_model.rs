@@ -155,7 +155,7 @@ pub(super) async fn current_chunks_measured(
         };
         chunks.push(CurrentChunk {
             hit: SearchHit {
-                applicable_environments: Vec::new(),
+                applicability_labels: Default::default(),
                 identity: None,
                 chunk_id: row.try_get("id").map_err(sqlite_err)?,
                 asset_id: asset,
@@ -223,7 +223,7 @@ impl RawCurrentRows {
                 .map_err(sqlite_err)?,
         };
         Ok(SearchHit {
-            applicable_environments: Vec::new(),
+            applicability_labels: Default::default(),
             identity: None,
             chunk_id: row.try_get("id").map_err(sqlite_err)?,
             asset_id: row.try_get("asset_id").map_err(sqlite_err)?,

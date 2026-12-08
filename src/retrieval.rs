@@ -94,9 +94,9 @@ impl Service {
         input: SearchInput,
     ) -> Result<SearchPreparation> {
         if let Some(identity) = &input.memory_identity {
-            if input.knowledge_base_id.is_some() || input.environment.is_some() {
+            if input.knowledge_base_id.is_some() || !input.applicability_labels.is_empty() {
                 return Err(AppError::Invalid(
-                    "knowledge base or environment cannot be combined with a memory identity"
+                    "knowledge base or applicability_labels cannot be combined with a memory identity"
                         .into(),
                 ));
             }
@@ -194,7 +194,7 @@ impl Service {
                             input.knowledge_base_id,
                         )
                         .await?;
-                    tx.restrict_knowledge_environment(&mut ids, input.environment)
+                    tx.restrict_knowledge_labels(&mut ids, &input.applicability_labels)
                         .await?;
                     let sources = tx.native_candidate_sources(&ids).await?;
                     vector_eligible.push((generation, ids, sources));
@@ -206,7 +206,7 @@ impl Service {
                     let mut ids = tx
                         .full_text_candidates(generation, asset_filter, input.knowledge_base_id)
                         .await?;
-                    tx.restrict_knowledge_environment(&mut ids, input.environment)
+                    tx.restrict_knowledge_labels(&mut ids, &input.applicability_labels)
                         .await?;
                     let sources = tx.native_candidate_sources(&ids).await?;
                     lexical_eligible.push((generation, ids, sources));
@@ -322,7 +322,7 @@ impl Service {
         let graph_enabled = effective == "hybrid"
             && input.memory_identity.is_none()
             && input.knowledge_base_id.is_none()
-            && input.environment.is_none()
+            && input.applicability_labels.is_empty()
             && input.components.graph;
         let graph = if graph_enabled {
             Some(Box::pin(self.find_graph_candidates(a, &terms)).await?)
@@ -422,7 +422,7 @@ impl Service {
             verify.verify_content_hits(&hits).await?;
         }
         verify
-            .verify_knowledge_environments(&mut hits, input.environment)
+            .verify_knowledge_labels(&mut hits, &input.applicability_labels)
             .await?;
         if let Some(id) = input.knowledge_base_id {
             verify
@@ -500,7 +500,7 @@ impl Service {
             .search(
                 a,
                 SearchInput {
-                    environment: input.environment,
+                    applicability_labels: input.applicability_labels,
                     knowledge_base_id: input.knowledge_base_id,
                     components: input.components,
                     memory_identity: input.memory_identity,
@@ -766,8 +766,8 @@ pub fn render(hits: &[SearchHit], budget: usize) -> (String, Vec<Value>) {
         }
         rendered.push_str(&block);
         let mut source = json!({"citation":marker,"asset_id":hit.asset_id,"version":hit.version,"chunk_id":hit.chunk_id,"source_event_id":hit.source_event_id,"locator":hit.locator,"kind":hit.kind,"scope":"workspace","identity":hit.identity,"normalization_status":hit.normalization_status()});
-        if !hit.applicable_environments.is_empty() {
-            source["applicable_environments"] = json!(hit.applicable_environments);
+        if !hit.applicability_labels.is_empty() {
+            source["applicability_labels"] = json!(hit.applicability_labels);
         }
         sources.push(source);
     }
@@ -779,7 +779,7 @@ mod tests {
     #[test]
     fn budget_includes_citations_and_utf8() {
         let hit = SearchHit {
-            applicable_environments: Vec::new(),
+            applicability_labels: Default::default(),
             content_hash: String::new(),
             asset_id: Uuid::new_v4(),
             version: 1,

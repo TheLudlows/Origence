@@ -16,7 +16,7 @@ fn id(value: &Value, field: &str) -> Uuid {
 }
 fn query() -> SearchInput {
     SearchInput {
-        environment: None,
+        applicability_labels: Default::default(),
         knowledge_base_id: None,
         query: "Atlas".into(),
         limit: 100,
@@ -299,7 +299,7 @@ async fn knowledge_bases_scope_upload_catalog_and_recall_before_ranking() {
             .search(
                 &foreign,
                 SearchInput {
-                    environment: None,
+                    applicability_labels: Default::default(),
                     knowledge_base_id: Some(target_id),
                     ..query()
                 }
@@ -562,7 +562,7 @@ async fn workspaces_isolate_summary_graph_and_repeated_queries() {
                             .search(
                                 auth,
                                 SearchInput {
-                                    environment: None,
+                                    applicability_labels: Default::default(),
                                     query: "Atlas".into(),
                                     mode: mode.into(),
                                     components: components.clone(),
@@ -596,7 +596,7 @@ async fn workspaces_isolate_summary_graph_and_repeated_queries() {
                             .resolve(
                                 auth,
                                 ResolveInput {
-                                    environment: None,
+                                    applicability_labels: Default::default(),
                                     knowledge_base_id: None,
                                     query: "Atlas".into(),
                                     mode: mode.into(),
@@ -625,7 +625,7 @@ async fn workspaces_isolate_summary_graph_and_repeated_queries() {
                     .search(
                         auth,
                         SearchInput {
-                            environment: None,
+                            applicability_labels: Default::default(),
                             query: "summaryneedle".into(),
                             mode: "hybrid".into(),
                             components: RetrievalComponents {
@@ -664,7 +664,7 @@ async fn workspaces_isolate_summary_graph_and_repeated_queries() {
                     .search(
                         auth,
                         SearchInput {
-                            environment: None,
+                            applicability_labels: Default::default(),
                             mode: mode.into(),
                             ..query()
                         }

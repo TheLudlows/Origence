@@ -8,7 +8,7 @@ use origence::{
     models::Models,
     service::Service,
     storage::{JobQueue, Scope},
-    types::{AuthContext, KnowledgeEnvironment, KnowledgeInput},
+    types::{ApplicabilityLabels, AuthContext, KnowledgeInput},
     worker,
 };
 use serde_json::Value;
@@ -21,7 +21,7 @@ struct Room {
     admin: String,
     space: Uuid,
     library: Uuid,
-    environments: Option<Vec<KnowledgeEnvironment>>,
+    labels: Option<ApplicabilityLabels>,
 }
 
 fn id(row: &Value, key: &str) -> Uuid {
@@ -60,7 +60,7 @@ impl Room {
             admin,
             space: scope.workspace_id,
             library,
-            environments: None,
+            labels: None,
         }
     }
     async fn policy(&self, s: &Service, version: i64, required: bool) {
@@ -93,7 +93,7 @@ impl Room {
                     asset_id: asset,
                     expected_version: version,
                     document: ReviewDocument {
-                        applicable_environments: self.environments.clone(),
+                        applicability_labels: self.labels.clone(),
                         title: "Operations handbook".into(),
                         format: "text".into(),
                         content: Some(text.into()),
@@ -175,11 +175,14 @@ async fn open(path: &Path) -> Service {
     not(feature = "embedded-anyseek"),
     ignore = "requires the isolated real AnySeek fixture"
 )]
-async fn tagged_review_update_requires_an_explicit_environment_selection() {
+async fn tagged_review_update_requires_an_explicit_applicability_choice() {
     let dir = tempfile::tempdir().unwrap();
     let service = open(dir.path()).await;
     let mut room = Room::create(&service).await;
-    room.environments = Some(vec![KnowledgeEnvironment::Production]);
+    room.labels = Some(
+        serde_json::from_value(serde_json::json!({"environment":["production"],"region":["cn"]}))
+            .unwrap(),
+    );
     let first = room
         .approve(&service, None, None, "scopechoice first")
         .await;
@@ -191,7 +194,7 @@ async fn tagged_review_update_requires_an_explicit_environment_selection() {
         format: "text".into(),
         content: Some("scopechoice incoming edit".into()),
         attachment_id: None,
-        applicable_environments: None,
+        applicability_labels: None,
     };
     let result = service
         .create_knowledge_review(
@@ -206,7 +209,7 @@ async fn tagged_review_update_requires_an_explicit_environment_selection() {
         )
         .await;
     assert!(matches!(result, Err(AppError::Invalid(message))
-        if message.contains("document.applicable_environments")));
+        if message.contains("document.applicability_labels")));
 
     let keep = room
         .approve(&service, Some(asset), Some(1), "scopechoice keeps scope")
@@ -223,7 +226,7 @@ async fn tagged_review_update_requires_an_explicit_environment_selection() {
         )
         .await;
     assert!(matches!(result, Err(AppError::Invalid(message))
-        if message.contains("document.applicable_environments")));
+        if message.contains("document.applicability_labels")));
     assert_eq!(
         service.get(&room.auth, asset, None).await.unwrap()["version"],
         1
@@ -233,7 +236,7 @@ async fn tagged_review_update_requires_an_explicit_environment_selection() {
 
     let search = |environment: Option<&str>| {
         serde_json::from_value(serde_json::json!({
-            "query": "scopechoice", "knowledge_base_id": room.library, "environment": environment,
+            "query": "scopechoice", "knowledge_base_id": room.library, "applicability_labels": environment.map_or_else(|| serde_json::json!({}), |value| serde_json::json!({"environment": [value],"region":["cn"]})),
         }))
         .unwrap()
     };
@@ -244,13 +247,13 @@ async fn tagged_review_update_requires_an_explicit_environment_selection() {
             .unwrap()["hits"][0]["version"],
         2
     );
-    room.environments = Some(vec![]);
+    room.labels = Some(ApplicabilityLabels::default());
     let clear = room
         .approve(&service, Some(asset), Some(2), "scopechoice removes scope")
         .await;
     assert_eq!(
-        service.get(&room.auth, asset, None).await.unwrap()["applicable_environments"],
-        serde_json::json!(["production"])
+        service.get(&room.auth, asset, None).await.unwrap()["applicability_labels"],
+        serde_json::json!({"environment":["production"],"region":["cn"]})
     );
     room.publish(&service, clear, "scope-v3").await;
     assert!(worker::process_next(&service).await.unwrap());
@@ -266,8 +269,8 @@ async fn tagged_review_update_requires_an_explicit_environment_selection() {
         3
     );
     assert_eq!(
-        service.get(&room.auth, asset, Some(2)).await.unwrap()["applicable_environments"],
-        serde_json::json!(["production"])
+        service.get(&room.auth, asset, Some(2)).await.unwrap()["applicability_labels"],
+        serde_json::json!({"environment":["production"],"region":["cn"]})
     );
     service.engine.shutdown().await.unwrap();
 }
@@ -628,7 +631,10 @@ async fn review_recovers_same_job_after_embedded_index_shutdown() {
     let service = open(dir.path()).await;
     let mut room = Room::create(&service).await;
     room.policy(&service, 1, true).await;
-    room.environments = Some(vec![KnowledgeEnvironment::Production]);
+    room.labels = Some(
+        serde_json::from_value(serde_json::json!({"environment":["production"],"region":["cn"]}))
+            .unwrap(),
+    );
     let draft = room
         .approve(
             &service,
@@ -640,7 +646,10 @@ async fn review_recovers_same_job_after_embedded_index_shutdown() {
     let first = room.publish(&service, draft, "v1").await;
     let asset = id(&first, "asset_id");
     assert!(worker::process_next(&service).await.unwrap());
-    room.environments = Some(vec![KnowledgeEnvironment::Staging]);
+    room.labels = Some(
+        serde_json::from_value(serde_json::json!({"environment":["staging"],"region":["cn"]}))
+            .unwrap(),
+    );
     let draft = room
         .approve(
             &service,
@@ -671,7 +680,7 @@ async fn review_recovers_same_job_after_embedded_index_shutdown() {
     assert!(service.get(&room.auth, asset, Some(2)).await.is_err());
     let scoped = |environment: &str| {
         serde_json::from_value(serde_json::json!({
-        "query": "embeddedfaultreview", "knowledge_base_id": room.library, "environment": environment,
+        "query": "embeddedfaultreview", "knowledge_base_id": room.library, "applicability_labels": {"environment": [environment],"region":["cn"]},
     })).unwrap()
     };
     assert_eq!(

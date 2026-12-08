@@ -3,7 +3,7 @@ use super::{read_model, *};
 use crate::knowledge_review::{
     PreparedReview, Review, ReviewDocument, ReviewFile, ReviewPolicy, Revision,
 };
-use crate::types::{KnowledgeEnvironment, SearchHit};
+use crate::types::{ApplicabilityLabels, SearchHit};
 use std::collections::HashSet;
 
 type ReviewedVersion = (Uuid, i32, Uuid);
@@ -82,12 +82,12 @@ impl SqliteTx {
                 .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(asset).bind(version)
                 .fetch_one(&mut *self.tx).await.map_err(sqlite_err)?;
                 if !self
-                    .published_knowledge_environments(asset, version, source)
+                    .published_knowledge_labels(asset, version, source)
                     .await?
                     .is_empty()
                 {
                     return Err(StorageError::Conflict(
-                        "changing environment-scoped knowledge requires review; use /v1/knowledge-reviews".into(),
+                        "changing knowledge with applicability labels requires review; use /v1/knowledge-reviews".into(),
                     ));
                 }
             }
@@ -97,24 +97,24 @@ impl SqliteTx {
 
     /// The chosen source and version must already be authorized by the caller.
     /// A restore can reuse a source, but never the original publication version.
-    pub(crate) async fn published_knowledge_environments(
+    pub(crate) async fn published_knowledge_labels(
         &mut self,
         asset: Uuid,
         version: i32,
         source: Uuid,
-    ) -> StorageResult<Vec<KnowledgeEnvironment>> {
+    ) -> StorageResult<ApplicabilityLabels> {
         let key = (asset, version, source);
         Ok(self
-            .published_environments([key])
+            .published_labels([key])
             .await?
             .remove(&key)
             .unwrap_or_default())
     }
 
-    async fn published_environments(
+    async fn published_labels(
         &mut self,
         versions: impl IntoIterator<Item = ReviewedVersion>,
-    ) -> StorageResult<HashMap<ReviewedVersion, Vec<KnowledgeEnvironment>>> {
+    ) -> StorageResult<HashMap<ReviewedVersion, ApplicabilityLabels>> {
         let versions: HashSet<_> = versions.into_iter().collect();
         let sources: Vec<_> = versions.iter().map(|&(_, _, source)| source).collect();
         let rows = read_model::rows_by_ids(
@@ -150,10 +150,10 @@ impl SqliteTx {
         }
         let mut approved = HashMap::new();
         for batch in reviews.chunks(read_model::READ_KEYS) {
-            // Bind exact revisions and read just their environment projection.
+            // Bind exact revisions and read just their applicability labels.
             let pairs = vec!["(draft=? AND revision=?)"; batch.len()].join(" OR ");
             let sql = format!(
-                "SELECT draft, json_extract(input,'$.applicable_environments') AS environments
+                "SELECT draft, json_extract(input,'$.applicability_labels') AS labels
                  FROM oc_knowledge_review_revisions
                  WHERE tenant_id=? AND workspace_id=? AND decision='approved' AND ({pairs})"
             );
@@ -173,65 +173,64 @@ impl SqliteTx {
                 let key = keys.remove(&draft).ok_or_else(|| {
                     StorageError::Unavailable("inconsistent published knowledge review".into())
                 })?;
-                let environments: Option<String> =
-                    row.try_get("environments").map_err(sqlite_err)?;
-                let environments = environments
+                let labels: Option<String> = row.try_get("labels").map_err(sqlite_err)?;
+                let labels = labels
                     .map(|value| serde_json::from_str(&value).map_err(review_json))
                     .transpose()?
                     .unwrap_or_default();
-                approved.insert(key, environments);
+                approved.insert(key, labels);
             }
         }
         Ok(approved)
     }
 
-    pub(crate) async fn restrict_knowledge_environment(
+    pub(crate) async fn restrict_knowledge_labels(
         &mut self,
         ids: &mut Vec<Uuid>,
-        environment: Option<KnowledgeEnvironment>,
+        filter: &ApplicabilityLabels,
     ) -> StorageResult<()> {
-        let Some(environment) = environment else {
+        if filter.is_empty() {
             return Ok(());
-        };
+        }
         let hits = self.visible_hits(ids).await?;
         let mut keys = Vec::new();
         for id in ids.iter() {
             let hit = hits.get(id).ok_or_else(|| {
-                StorageError::Unavailable("inconsistent environment candidate".into())
+                StorageError::Unavailable("inconsistent scoped knowledge candidate".into())
             })?;
             if hit.kind == "knowledge" {
                 keys.push(reviewed_version(hit));
             }
         }
-        let approved = self.published_environments(keys).await?;
+        let approved = self.published_labels(keys).await?;
         ids.retain(|id| {
             let hit = &hits[id];
             hit.kind == "knowledge"
                 && approved
                     .get(&reviewed_version(hit))
-                    .is_some_and(|environments| environments.contains(&environment))
+                    .is_some_and(|labels| labels.matches_filter(filter))
         });
         Ok(())
     }
 
-    pub(crate) async fn verify_knowledge_environments<'a>(
+    pub(crate) async fn verify_knowledge_labels<'a>(
         &mut self,
         hits: impl IntoIterator<Item = &'a mut SearchHit>,
-        environment: Option<KnowledgeEnvironment>,
+        filter: &ApplicabilityLabels,
     ) -> StorageResult<()> {
-        let Some(environment) = environment else {
+        if filter.is_empty() {
             return Ok(());
-        };
+        }
         let hits: Vec<_> = hits.into_iter().collect();
         let approved = self
-            .published_environments(hits.iter().map(|hit| reviewed_version(hit)))
+            .published_labels(hits.iter().map(|hit| reviewed_version(hit)))
             .await?;
         for hit in hits {
             let applicable = approved
                 .get(&reviewed_version(hit))
-                .filter(|applicable| hit.kind == "knowledge" && applicable.contains(&environment))
-                .ok_or_else(|| StorageError::Conflict("knowledge environment changed".into()))?;
-            hit.applicable_environments.clone_from(applicable);
+                .filter(|applicable| hit.kind == "knowledge" && applicable.matches_filter(filter))
+                .ok_or_else(|| StorageError::Conflict("knowledge applicability changed".into()))?;
+            hit.applicability_labels.clone_from(applicable);
         }
         Ok(())
     }

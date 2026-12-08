@@ -11,6 +11,7 @@ use crate::{
     learning::ExperiencePublication,
     memory_identity::MemoryIdentity,
     memory_timeline::{ConclusionState, Evidence as MemoryFactEvidence, MemoryPeriod},
+    types::ApplicabilityLabels,
 };
 
 pub const CONTEXT_POLICY: &str = "evidence-bundle:utf8-whole-blocks:round-robin:v1";
@@ -83,9 +84,9 @@ pub(crate) fn conditions_match(conditions: &[String], context: &[String]) -> boo
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EvidenceInput {
-    /// Restrict delivery to knowledge approved for this environment.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub environment: Option<crate::types::KnowledgeEnvironment>,
+    /// Match any requested value within each dimension and require all requested dimensions.
+    #[serde(default, skip_serializing_if = "ApplicabilityLabels::is_empty")]
+    pub applicability_labels: ApplicabilityLabels,
     pub query: String,
     #[serde(default = "default_mode")]
     pub mode: String,
@@ -157,14 +158,16 @@ impl EvidenceInput {
         if self.knowledge_base_id.is_some() && !seen.contains(&EvidenceRoute::Knowledge) {
             return Err("knowledge_base_id requires the knowledge route");
         }
-        if self.environment.is_some()
+        if !self.applicability_labels.is_empty()
             && (!seen.contains(&EvidenceRoute::Knowledge)
                 || self.memory_identity.is_some()
                 || self.session_id.is_some()
                 || self.exclude_session_id.is_some()
                 || self.as_of_ms.is_some())
         {
-            return Err("environment requires knowledge without memory or session filters");
+            return Err(
+                "applicability_labels requires knowledge without memory or session filters",
+            );
         }
         Ok(())
     }
@@ -239,8 +242,8 @@ pub struct LearningEvidence {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct EvidenceItem {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub applicable_environments: Vec<crate::types::KnowledgeEnvironment>,
+    #[serde(default, skip_serializing_if = "ApplicabilityLabels::is_empty")]
+    pub applicability_labels: ApplicabilityLabels,
     pub evidence_id: String,
     pub route: EvidenceRoute,
     pub retrieval_routes: Vec<String>,
@@ -505,7 +508,7 @@ mod tests {
 
     fn item(id: u128, value: &str) -> EvidenceItem {
         EvidenceItem {
-            applicable_environments: Vec::new(),
+            applicability_labels: Default::default(),
             evidence_id: format!("chunk:{}", Uuid::from_u128(id)),
             route: EvidenceRoute::Memory,
             retrieval_routes: vec!["keyword".into()],

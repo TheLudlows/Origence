@@ -108,9 +108,8 @@ impl Service {
         &self,
         auth: &AuthContext,
         key: &str,
-        mut input: NewKnowledgeReview,
+        input: NewKnowledgeReview,
     ) -> Result<Value> {
-        normalize_environments(&mut input.document)?;
         let (mut tx, cached) = self
             .command(
                 auth,
@@ -132,7 +131,7 @@ impl Service {
             (Some(asset), Some(version)) if (1..i32::MAX).contains(&version) => {
                 tx.require_content_owner("asset", asset).await?;
                 let view = current_baseline(&mut tx, library, asset, version).await?;
-                require_environment_selection(&mut tx, &view, &input.document).await?;
+                require_applicability_selection(&mut tx, &view, &input.document).await?;
                 Some(view.content_hash)
             }
             _ => {
@@ -170,9 +169,8 @@ impl Service {
         auth: &AuthContext,
         key: &str,
         id: Uuid,
-        mut input: EditKnowledgeReview,
+        input: EditKnowledgeReview,
     ) -> Result<Value> {
-        normalize_environments(&mut input.document)?;
         let (mut tx, cached) = self
             .command(
                 auth,
@@ -262,7 +260,7 @@ impl Service {
             json!({"draft_id":draft.id,"knowledge_base_id":draft.knowledge_base_id,"author_logical_key":draft.author,
             "asset_id":draft.asset_id,"base_version":draft.base_version,"base_hash":draft.base_hash,
             "revision":requested,"current_revision":draft.revision,"state":draft.state,"can_edit":can_edit,
-            "document":{"title":entry.document.title,"format":entry.document.format,"has_attachment":entry.document.attachment_id.is_some(),"applicable_environments":entry.document.applicable_environments},
+            "document":{"title":entry.document.title,"format":entry.document.format,"has_attachment":entry.document.attachment_id.is_some(),"applicability_labels":entry.document.applicability_labels},
             "parser":parser,"original_sha256":entry.input_digest,"content_sha256":content_sha256,
             "approval_digest":entry.digest,"decision":entry.decision,"reason":entry.reason,
             "prepare_job_id":entry.prepare_job,"publish_job_id":draft.publish_job,
@@ -613,23 +611,19 @@ async fn current_baseline(
     review_source(tx, asset, Some(version)).await
 }
 
-async fn require_environment_selection(
+async fn require_applicability_selection(
     tx: &mut SqliteTx,
     baseline: &ReviewSource,
     document: &ReviewDocument,
 ) -> Result<()> {
-    if document.applicable_environments.is_none()
+    if document.applicability_labels.is_none()
         && !tx
-            .published_knowledge_environments(
-                baseline.asset,
-                baseline.version,
-                baseline.source_event_id,
-            )
+            .published_knowledge_labels(baseline.asset, baseline.version, baseline.source_event_id)
             .await?
             .is_empty()
     {
         return Err(AppError::Invalid(
-            "set document.applicable_environments to keep or change the current scope; use [] to remove it".into(),
+            "set document.applicability_labels to keep or change the current scope; use {} to remove all labels".into(),
         ));
     }
     Ok(())
@@ -653,7 +647,7 @@ pub(crate) async fn check_baseline(
     if Some(source.content_hash.as_str()) != draft.base_hash.as_deref() {
         return Err(changed());
     }
-    require_environment_selection(tx, &source, document).await?;
+    require_applicability_selection(tx, &source, document).await?;
     Ok(Some(source))
 }
 
@@ -670,24 +664,13 @@ pub(crate) async fn evidence_is_live(tx: &mut SqliteTx, sources: &[ReviewSource]
     Ok(true)
 }
 
-fn normalize_environments(document: &mut ReviewDocument) -> Result<()> {
-    let Some(environments) = &mut document.applicable_environments else {
-        return Ok(());
-    };
-    environments.sort_unstable();
-    if environments.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err(AppError::Invalid("duplicate applicable environment".into()));
-    }
-    Ok(())
-}
-
 pub(crate) fn seal(draft: &Review, entry: &Revision, plan: &PreparedReview) -> String {
     let mut sealed = json!({"draft":draft.id,"library":draft.knowledge_base_id,"author":draft.author,"asset":draft.asset_id,
         "base_version":draft.base_version,"base_hash":draft.base_hash,"revision":draft.revision,"policy":entry.policy_version,
         "title":entry.document.title,"format":entry.document.format,"attachment":entry.document.attachment_id,
         "original":entry.input_digest,"plan":plan});
-    if let Some(environments) = &entry.document.applicable_environments {
-        sealed["applicable_environments"] = json!(environments);
+    if let Some(labels) = &entry.document.applicability_labels {
+        sealed["applicability_labels"] = json!(labels);
     }
     hash(sealed.to_string())
 }

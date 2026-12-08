@@ -251,38 +251,42 @@ def exercise(host, admin, temp):
     return f
 
 
-def exercise_environments(host, admin):
+def exercise_applicability(host, admin):
     f = ReviewFixture(host, admin)
     query = "scopedoperationpolicy"
     v1 = {"title": "Synthetic environment rule", "format": "text",
-          "content": query + " uses the early limit.", "applicable_environments": ["staging", "production"]}
-    v2 = {**v1, "content": query + " uses the later limit.", "applicable_environments": ["test"]}
-    rejected = {**v1, "applicable_environments": ["staging", "staging"]}
-    f.member("/v1/knowledge-reviews", {"knowledge_base_id": f.library, "document": rejected}, status=422)
+          "content": query + " uses the early limit.", "applicability_labels": {"environment": ["staging", "production"], "region": ["cn"]}}
+    v2 = {**v1, "content": query + " uses the later limit.", "applicability_labels": {"environment": ["test"], "region": ["cn"]}}
+    rejected = {**v1, "applicability_labels": {"environment": ["staging", "staging"], "region": ["cn"]}}
+    assert b"duplicate applicability label value" in f.member(
+        "/v1/knowledge-reviews", {"knowledge_base_id": f.library, "document": rejected}, status=422, raw=True
+    )
     assert f.member("/v1/knowledge", {**v1, "knowledge_base_id": f.library}, status=422, raw=True)
     direct = f.member("/v1/knowledge", {"title": "Unmarked decoy", "format": "text",
                         "content": query + " is unmarked.", "knowledge_base_id": f.library})
     assert f.job(direct)["outcome"] == "published"
 
-    def evidence(environment, expected_asset=None, expected_version=None, environments=None):
-        request = {"query": query, "knowledge_base_id": f.library, "environment": environment}
+    def evidence(labels, expected_asset=None, expected_version=None, approved=None):
+        if isinstance(labels, str):
+            labels = {"environment": [labels], "region": ["cn"]}
+        request = {"query": query, "knowledge_base_id": f.library, "applicability_labels": labels}
         for path, field in [("search", "hits"), ("resolve", "sources"), ("context", "items")]:
             response = f.request(f.reader, "/v1/" + path, request)
             hits = response[field]
             if not expected_asset:
-                assert hits == [], (path, environment, hits)
+                assert hits == [], (path, labels, hits)
                 continue
-            assert len(hits) == 1, (path, environment, hits)
+            assert len(hits) == 1, (path, labels, hits)
             item = hits[0]
             ref = item["provenance"] if path == "context" else item
             assert ref["asset_id"] == expected_asset
             assert ref.get("asset_version", ref.get("version")) == expected_version
-            assert item["applicable_environments"] == environments
+            assert item["applicability_labels"] == approved
             if path != "resolve" and "ORIGENCE_TEST_ANYSEEK_URL" in os.environ:
                 assert any(entry["mode"] == "lexical" and entry["http_status"] == 200
                            for entry in response["retrieval"]["requests"])
             if path == "context":
-                assert item["applicability"] == "approved_environment_match"
+                assert item["applicability"] == "approved_applicability_match"
                 assert [route["route"] for route in response["routes"]] == ["knowledge"]
 
     def approve(document, asset=None, version=None):
@@ -293,7 +297,7 @@ def exercise_environments(host, admin):
         return draft, ready["approval_digest"]
 
     initial = f.draft(v1)["draft_id"]
-    assert f.read(initial)["document"]["applicable_environments"] == ["production", "staging"]
+    assert f.read(initial)["document"]["applicability_labels"] == {"environment": ["production", "staging"], "region": ["cn"]}
     evidence("production")
     f.job(f.submit(initial))
     assert f.decide(f.read(initial))["state"] == "approved"
@@ -301,28 +305,44 @@ def exercise_environments(host, admin):
     first = f.publish(initial)
     assert f.job(first)["result"]["version"] == 1
     asset = first["asset_id"]
-    evidence("production", asset, 1, ["production", "staging"])
-    evidence("staging", asset, 1, ["production", "staging"])
+    evidence("production", asset, 1, {"environment": ["production", "staging"], "region": ["cn"]})
+    evidence("staging", asset, 1, {"environment": ["production", "staging"], "region": ["cn"]})
     evidence("test")
+    approved = {"environment": ["production", "staging"], "region": ["cn"]}
+    evidence({"environment": ["missing", "production"], "region": ["cn", "us"]}, asset, 1, approved)
+    evidence({"region": ["cn"]}, asset, 1, approved)
+    evidence({"environment": ["production"], "region": ["us"]})
+    evidence({"environment": ["production"], "jurisdiction": ["cn"]})
     assert {x["asset_id"] for x in f.request(f.reader, "/v1/search",
              {"query": query, "knowledge_base_id": f.library})["hits"]} == {asset, direct["asset_id"]}
+    unscoped = {"query": query, "knowledge_base_id": f.library}
+    assert f.request(f.reader, "/v1/search", unscoped)["hits"] == f.request(
+        f.reader, "/v1/search", {**unscoped, "applicability_labels": {}})["hits"]
+    for labels in ({"region": []}, {"region": ["*"]}, {"Region": ["cn"]}):
+        assert b"applicability_labels needs" in f.request(
+            f.reader, "/v1/search", {**unscoped, "applicability_labels": labels}, status=422, raw=True
+        )
+    request = {"query": query, "applicability_labels": approved}
+    assert f.request(f.owner, "/v1/search", request)["hits"][0]["asset_id"] == asset
+    assert f.request(f.reader, "/v1/search", request)["hits"][0]["asset_id"] == asset
+    assert f.request(f.foreign, "/v1/search", request)["hits"] == []
     f.request(f.foreign, "/v1/context", {"query": query, "knowledge_base_id": f.library,
-              "environment": "production"}, status=404)
+              "applicability_labels": {"environment": ["production"], "region": ["cn"]}}, status=404)
     f.member("/v1/knowledge", {"asset_id": asset, "expected_version": 1, "title": "Direct replacement",
              "format": "text", "content": query}, status=409)
     f.member("/v1/assets/" + asset + "/restore", {"target_version": 1, "expected_version": 1,
              "reason": "Scope must be reviewed"}, status=409)
-    omitted = {field: value for field, value in v2.items() if field != "applicable_environments"}
-    for document in (omitted, {**omitted, "applicable_environments": None}):
+    omitted = {field: value for field, value in v2.items() if field != "applicability_labels"}
+    for document in (omitted, {**omitted, "applicability_labels": None}):
         error = f.draft(document, asset, 1, status=422)
-        assert "document.applicable_environments" in error["error"]["message"]
-    evidence("production", asset, 1, ["production", "staging"])
+        assert "document.applicability_labels" in error["error"]["message"]
+    evidence("production", asset, 1, {"environment": ["production", "staging"], "region": ["cn"]})
 
-    second, digest1 = approve({**v2, "applicable_environments": ["staging"]}, asset, 1)
-    competitor, _ = approve({**v2, "applicable_environments": ["production"]}, asset, 1)
+    second, digest1 = approve({**v2, "applicability_labels": {"environment": ["staging"], "region": ["cn"]}}, asset, 1)
+    competitor, _ = approve({**v2, "applicability_labels": {"environment": ["production"], "region": ["cn"]}}, asset, 1)
     error = f.member(f"/v1/knowledge-reviews/{second}", {"expected_revision": 1, "document": omitted},
                      method="PUT", status=422)
-    assert "document.applicable_environments" in error["error"]["message"]
+    assert "document.applicability_labels" in error["error"]["message"]
     assert f.read(second)["approval_digest"] == digest1
     f.member(f"/v1/knowledge-reviews/{second}", {"expected_revision": 1, "document": v2}, method="PUT")
     f.job(f.submit(second, 2))
@@ -330,48 +350,52 @@ def exercise_environments(host, admin):
     assert updated["approval_digest"] != digest1 and updated["revision"] == 2
     f.decide({"draft_id": second, "revision": 1, "approval_digest": digest1}, status=409)
     assert f.decide(updated)["state"] == "approved"
-    evidence("production", asset, 1, ["production", "staging"])
+    evidence("production", asset, 1, {"environment": ["production", "staging"], "region": ["cn"]})
     evidence("test")
     assert f.job(f.publish(second, 2))["result"]["version"] == 2
     f.publish(competitor, status=409)
     evidence("production")
-    evidence("test", asset, 2, ["test"])
+    evidence("test", asset, 2, {"environment": ["test"], "region": ["cn"]})
     from mcp_smoke import Mcp
     client = Mcp(host.base, f.reader, host.forbidden)
     client.initialize("2025-11-25", "2025-11-25")
-    selected = {"query": query, "knowledge_base_id": f.library, "environment": "test"}
+    selected = {"query": query, "knowledge_base_id": f.library, "applicability_labels": {"environment": ["test"], "region": ["cn"]}}
     for name, field in (("context_search", "hits"), ("context_resolve", "sources"), ("context_bundle", "items")):
         items = client.tool(name, selected)[field]
-        assert len(items) == 1 and items[0]["applicable_environments"] == ["test"]
-        assert client.tool(name, {**selected, "environment": "production"})[field] == []
-    assert f.request(f.reader, f"/v1/assets/{asset}?version=1")["applicable_environments"] == ["production", "staging"]
+        assert len(items) == 1 and items[0]["applicability_labels"] == {"environment": ["test"], "region": ["cn"]}
+        filters = {"environment": ["staging", "test"], "region": ["cn", "us"]}
+        scoped = client.tool(name, {**selected, "applicability_labels": filters})[field]
+        assert scoped == items
+        assert client.tool(name, {**selected, "applicability_labels": {"environment": ["test"], "region": ["us"]}})[field] == []
+        assert client.tool(name, {**selected, "applicability_labels": {"environment": ["production"], "region": ["cn"]}})[field] == []
+    assert f.request(f.reader, f"/v1/assets/{asset}?version=1")["applicability_labels"] == {"environment": ["production", "staging"], "region": ["cn"]}
     f.member("/v1/events/" + f.read(second)["published_source_event_id"], {}, method="DELETE")
     evidence("test")
     evidence("production")
-    assert f.request(f.reader, f"/v1/assets/{asset}?version=1")["applicable_environments"] == ["production", "staging"]
+    assert f.request(f.reader, f"/v1/assets/{asset}?version=1")["applicability_labels"] == {"environment": ["production", "staging"], "region": ["cn"]}
     f.request(f.reader, f"/v1/assets/{asset}?version=2", status=404)
     restored_target, _ = approve(v1)
     restored_receipt = f.publish(restored_target)
     restored_asset = restored_receipt["asset_id"]
     f.job(restored_receipt)
-    unmarked, _ = approve({**v2, "applicable_environments": []}, restored_asset, 1)
+    unmarked, _ = approve({**v2, "applicability_labels": {}}, restored_asset, 1)
     f.job(f.publish(unmarked))
     restored = f.member("/v1/assets/" + restored_asset + "/restore", {
-        "target_version": 1, "expected_version": 2, "reason": "Historical wording without environment approval",
+        "target_version": 1, "expected_version": 2, "reason": "Historical wording without carrying approval labels",
     })
     assert f.job(restored)["result"]["version"] == 3
     evidence("production")
-    assert not f.request(f.reader, f"/v1/assets/{restored_asset}?version=3").get("applicable_environments")
-    assert f.request(f.reader, f"/v1/assets/{restored_asset}?version=1")["applicable_environments"] == ["production", "staging"]
+    assert not f.request(f.reader, f"/v1/assets/{restored_asset}?version=3").get("applicability_labels")
+    assert f.request(f.reader, f"/v1/assets/{restored_asset}?version=1")["applicability_labels"] == {"environment": ["production", "staging"], "region": ["cn"]}
     restart_draft, _ = approve(v2)
     persist = f.publish(restart_draft)
     f.job(persist)
-    evidence("test", persist["asset_id"], 1, ["test"])
-    print("PASS: exact environment revision, concurrent baseline, withdrawn and restored evidence", flush=True)
+    evidence("test", persist["asset_id"], 1, {"environment": ["test"], "region": ["cn"]})
+    print("PASS: multidimensional applicability, exact revision, concurrent baseline, withdrawn and restored evidence", flush=True)
     return f.reader, f.library, query, persist["asset_id"]
 
 
-def exercise_environment_ranking(binary):
+def exercise_applicability_ranking(binary):
     from mcp_smoke import Host, Mcp, fixture_directory, isolated_env
     from private_archive_smoke import Peer, peer
 
@@ -392,7 +416,7 @@ def exercise_environment_ranking(binary):
             query = "envrankingneedle"
             def publish(environment, content):
                 draft = fixture.draft({"title": environment, "format": "text", "content": content,
-                                       "applicable_environments": [environment]})["draft_id"]
+                                       "applicability_labels": {"environment": [environment], "region": ["cn"]}})["draft_id"]
                 fixture.job(fixture.submit(draft))
                 assert fixture.decide(fixture.read(draft))["state"] == "approved"
                 receipt = fixture.publish(draft)
@@ -401,6 +425,13 @@ def exercise_environment_ranking(binary):
 
             target = publish("production", f"{query} lower similarity reviewed rule.")
             staging = publish("staging", query)
+            # An approved record may match the environment but miss the region.
+            region_only_match = {"environment": ["production"], "region": ["us"]}
+            other = fixture.draft({"title": "US rule", "format": "text", "content": query,
+                                   "applicability_labels": region_only_match})["draft_id"]
+            fixture.job(fixture.submit(other))
+            fixture.decide(fixture.read(other))
+            assert fixture.job(fixture.publish(other))["result"]["version"] == 1
             # There must be more higher-scoring ineligible candidates than
             # the native top-100, as well as a different reviewed environment.
             for n in range(100):
@@ -422,7 +453,7 @@ def exercise_environment_ranking(binary):
                     ("context_bundle", {"routes": [{"route": "knowledge", "limit": 1}]}, "items"),
                 ):
                     for environment, asset in (("production", target), ("staging", staging), ("test", None)):
-                        result = client.tool(name, {**query_args, **extra, "environment": environment})
+                        result = client.tool(name, {**query_args, **extra, "applicability_labels": {"environment": [environment], "region": ["cn"]}})
                         assert result["effective_mode"] == mode
                         rows = result[field]
                         if asset is None:
@@ -432,12 +463,12 @@ def exercise_environment_ranking(binary):
                         proof = item.get("provenance", item)
                         assert proof["asset_id"] == asset
                         assert proof.get("asset_version", proof.get("version")) == 1
-                        assert item["applicable_environments"] == [environment]
+                        assert item["applicability_labels"] == {"environment": [environment], "region": ["cn"]}
                 assert fixture.request(fixture.reader, "/v1/search", {
-                    **query_args, "environment": "production", "limit": 1,
+                    **query_args, "applicability_labels": {"environment": ["production"], "region": ["cn"]}, "limit": 1,
                 })["hits"][0]["asset_id"] == target
             host.check_stderr()
-    print("PASS: vector/hybrid environment scope precedes native top-100 and route top-1", flush=True)
+    print("PASS: vector/hybrid applicability filtering precedes native top-100 and route top-1", flush=True)
 
 
 def main():
@@ -460,19 +491,19 @@ def main():
                     cwd=Path(__file__).resolve().parents[1], input=json.dumps(payload), text=True, check=True, timeout=120)
             else:
                 exercise(host,admin,root)
-                restart = exercise_environments(host,admin)
+                restart = exercise_applicability(host,admin)
             host.check_stderr()
         if restart:
             reader, library, query, asset = restart
             with Host(args.binary, env, reader, [reader], serve_args) as reopened:
                 hits = reopened.request("/v1/search", {
-                    "query": query, "knowledge_base_id": library, "environment": "test",
+                    "query": query, "knowledge_base_id": library, "applicability_labels": {"environment": ["test"], "region": ["cn"]},
                 })["hits"]
-                assert [(hit["asset_id"], hit["applicable_environments"]) for hit in hits] == [(asset, ["test"])]
+                assert [(hit["asset_id"], hit["applicability_labels"]) for hit in hits] == [(asset, {"environment": ["test"], "region": ["cn"]})]
                 reopened.check_stderr()
             print("PASS: scope evidence after reopening the same database", flush=True)
     if not args.browser:
-        exercise_environment_ranking(args.binary)
+        exercise_applicability_ranking(args.binary)
     print("PASS: real Chromium author/administrator/reader lifecycle" if args.browser else "PASS: real HTTP, MCP, client CLI and review lifecycle",flush=True)
 
 

@@ -15,7 +15,7 @@ import {
 import type { Asset, Receipt } from "./types.js";
 import { knowledgeStage, trackJob, type knowledgeImports } from "./jobs.js";
 import type { KnowledgeBase } from "./knowledge-bases.js";
-import { documentDigest, environmentPicker, knowledgeReviewPage, uploadReviewAttachment, type ReviewPolicy, type ReviewReceipt } from "./knowledge-review.js";
+import { describeApplicability, documentDigest, environmentPicker, hasApplicabilityLabels, knowledgeReviewPage, uploadReviewAttachment, type ReviewPolicy, type ReviewReceipt } from "./knowledge-review.js";
 
 let dialogCount = 0;
 
@@ -87,10 +87,10 @@ export function editor(
     ? select([["", "未分库"], ...knowledgeBases.choices.map(({ knowledge_base_id, name }): [string, string] => [knowledge_base_id, name])], knowledgeBases.selected)
     : undefined;
   const review = input("", "", "checkbox");
-  const publishedEnvironments = asset?.applicable_environments ?? [];
-  const selectEnvironment = publishedEnvironments.length > 0;
-  const environments = environmentPicker(restoreFrom ? [] : publishedEnvironments, selectEnvironment);
-  review.checked = !!restoreFrom || selectEnvironment;
+  const publishedLabels = asset?.applicability_labels ?? {};
+  const selectLabels = hasApplicabilityLabels(publishedLabels);
+  const environments = environmentPicker(restoreFrom ? {} : publishedLabels, selectLabels);
+  review.checked = !!restoreFrom || selectLabels;
   review.disabled = review.checked;
   const updateReview = () => {
     environments.group.hidden = !review.checked;
@@ -153,7 +153,7 @@ export function editor(
   } else {
     if (library) fields.push(field("目标知识库", library));
     if (restoreFrom) fields.push(el("p", "muted",
-      `已带入 v${restoreFrom.version} 的标题和正文，以当前 v${asset?.version} 为基线。请重新确认整份文档的适用环境。`));
+      `已带入 v${restoreFrom.version} 的标题和正文，以当前 v${asset?.version} 为基线。现行版适用标签 ${describeApplicability(publishedLabels)}。请重新选择适用范围。此表单只为恢复稿填写环境，其它维度可通过评审 API 明确填写。`));
     fields.push(
       field("文档标题", name),
       field("格式", format),
@@ -234,8 +234,8 @@ export function editor(
           if (forReview && !book) throw new Error("评审稿需要命名知识库。");
           const chosen = environments.value();
           const clear = environments.confirmsEmpty();
-          if (forReview && selectEnvironment && !chosen.length && !clear)
-            throw new Error("请选择适用环境，或确认此修订不标注任何适用环境。");
+          if (forReview && selectLabels && !hasApplicabilityLabels(chosen) && !clear)
+            throw new Error("请选择适用环境，或确认此修订不标注任何适用标签。");
           let attachment: { file: File; key: string } | undefined;
           if (selected) {
             if (selected.size > 10 * 1024 * 1024) throw new Error("文件不能超过 10 MiB");
@@ -246,7 +246,7 @@ export function editor(
           }
           if (forReview) {
             const document: Record<string, unknown> = { title, format: documentFormat };
-            if (chosen.length || clear) document.applicable_environments = chosen;
+            if (hasApplicabilityLabels(chosen) || clear) document.applicability_labels = chosen;
             if (attachment) {
               document.attachment_id = (await uploadReviewAttachment(base, attachment.file, documentFormat, ctx.signal, attachment.key)).attachment_id;
             } else document.content = text;

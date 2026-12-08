@@ -23,7 +23,7 @@ import {
   table,
   type ViewContext,
 } from "./components.js";
-import type { Asset, KnowledgeEnvironment, Page, Receipt } from "./types.js";
+import type { Asset, ConsoleEnvironment, Page, Receipt } from "./types.js";
 import { sourcePreview, sourcePreviewTarget, textDelta } from "./source.js";
 
 import { editor, capture } from "./asset-editor.js";
@@ -31,7 +31,7 @@ import { knowledgeImports, trackJob } from "./jobs.js";
 import { publicationStatus, type GlobalKnowledge } from "./global-knowledge.js";
 import { knowledgeBaseControls } from "./knowledge-bases.js";
 import { promotionDrafting } from "./memory-promotion.js";
-import { environmentLabels } from "./knowledge-review.js";
+import { describeApplicability, environmentLabels, hasApplicabilityLabels } from "./knowledge-review.js";
 
 
 export async function assetsPage(
@@ -70,7 +70,7 @@ export async function assetsPage(
       currentSearch = searchRequest;
       const searchQuery = query.value;
       const library = bases?.selected();
-      const selectedEnvironment = environment?.value as KnowledgeEnvironment | "" | undefined;
+      const selectedEnvironment = environment?.value as ConsoleEnvironment | "" | undefined;
       hits.replaceChildren(el("p", "muted", "正在检索…"));
       try {
         const result = await api.post<{
@@ -80,7 +80,7 @@ export async function assetsPage(
         }>(
           "/v1/search",
           { query: searchQuery, mode: mode.value, limit: 50, knowledge_base_id: library || undefined,
-            environment: selectedEnvironment || undefined },
+            applicability_labels: selectedEnvironment ? { environment: [selectedEnvironment] } : undefined },
           AbortSignal.any([ctx.signal, searchRequest.signal]),
         );
         if (ctx.signal.aborted || searchRequest.signal.aborted) return;
@@ -106,8 +106,8 @@ export async function assetsPage(
           hits.append(
             panel(
               item.kind === "memory" ? memoryTitle(item) : item.title || short(item.asset_id),
-              item.applicable_environments?.length
-                ? el("p", "muted", "整份文档适用环境 " + item.applicable_environments.map(scope => environmentLabels[scope]).join("、"))
+              hasApplicabilityLabels(item.applicability_labels)
+                ? el("p", "muted", "整份文档适用标签 " + describeApplicability(item.applicability_labels))
                 : null,
               code(item.content),
               code(item.locator),
@@ -426,7 +426,7 @@ export async function assetDetail(
     ? await api.get<Asset>(path, ctx.signal).catch(() => undefined)
     : asset;
   if (ctx.signal.aborted) return;
-  const restoreNeedsReview = asset.kind === "knowledge" && !!published?.applicable_environments?.length;
+  const restoreNeedsReview = asset.kind === "knowledge" && hasApplicabilityLabels(published?.applicability_labels);
   const evidence = asset.normalization_status === "unnormalized";
   const kindLabel = evidence ? "记忆证据" : asset.kind === "memory" ? "记忆" : "知识";
   const error = el("div");
@@ -520,7 +520,7 @@ export async function assetDetail(
     try {
       const current = await api.get<Asset>(path, ctx.signal);
       if (ctx.signal.aborted) return;
-      if (current.kind === "knowledge" && current.applicable_environments?.length) {
+      if (current.kind === "knowledge" && hasApplicabilityLabels(current.applicability_labels)) {
         editor("knowledge", ctx, current, base, undefined, asset);
         return;
       }
@@ -586,6 +586,9 @@ export async function assetDetail(
     evidence ? "证据信息" : "版本与身份",
     el("div", "actions", versionStatus, !evidence && badge(`v${asset.version}`)),
     asset.identity ? code(asset.identity) : null,
+    hasApplicabilityLabels(asset.applicability_labels)
+      ? el("p", "muted", "整份文档适用标签 " + describeApplicability(asset.applicability_labels))
+      : null,
     el("p", "mono muted", `SHA256 ${asset.content_hash}`),
     history,
   );

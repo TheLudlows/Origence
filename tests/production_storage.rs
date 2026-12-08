@@ -162,7 +162,7 @@ fn batch(id: &str, texts: &[&str]) -> MessageBatch {
 
 fn query(text: &str, mode: &str, summaries: bool) -> SearchInput {
     SearchInput {
-        environment: None,
+        applicability_labels: Default::default(),
         knowledge_base_id: None,
         query: text.into(),
         mode: mode.into(),

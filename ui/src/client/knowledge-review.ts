@@ -3,7 +3,7 @@ import { button, el, field, form, heading, input, message, panel, select, submit
 import { trackJob } from "./jobs.js";
 import { readKnowledgeBases } from "./knowledge-bases.js";
 import { downloadSource } from "./source.js";
-import type { KnowledgeEnvironment } from "./types.js";
+import type { ApplicabilityLabels, ConsoleEnvironment } from "./types.js";
 
 export type ReviewPolicy = { required: boolean; version: number };
 export type ReviewReceipt = { draft_id: string; revision: number; job_id?: string };
@@ -12,7 +12,7 @@ type Quote = { quote: string; page?: number; line?: number; quote_truncated?: bo
 type Source = { asset: string; version: number; source_event_id: string };
 type Draft = ReviewReceipt & {
   state: string; can_edit: boolean; current_revision: number; base_version: number | null; knowledge_base_id: string;
-  document: { title: string; format: string; applicable_environments?: KnowledgeEnvironment[] | null }; parser: string | null; original_sha256: string; content_sha256?: string;
+  document: { title: string; format: string; applicability_labels?: ApplicabilityLabels | null }; parser: string | null; original_sha256: string; content_sha256?: string;
   approval_digest: string | null; reason: string | null; prepare_job_id?: string; publish_job_id?: string;
   published_asset_id?: string; parts: Part[]; next_after: number | null; evidence_stale: boolean;
   evidence?: {
@@ -23,20 +23,37 @@ type Draft = ReviewReceipt & {
 
 const stages: Record<string, string> = { draft: "草稿", preparing: "准备差异", submitted: "待审核", approved: "已批准", rejected: "已拒绝", queued: "发布作业已受理", cancelled: "已取消", published: "已发布" };
 
-export const environmentLabels = { production: "正式", staging: "预发", test: "测试" } satisfies Record<KnowledgeEnvironment, string>;
+export const environmentLabels = { production: "正式", staging: "预发", test: "测试" } satisfies Record<ConsoleEnvironment, string>;
 
-export function environmentPicker(selected: KnowledgeEnvironment[] = [], confirmEmpty = false) {
-  const choices = (Object.keys(environmentLabels) as KnowledgeEnvironment[]).map(environment => {
+export function hasApplicabilityLabels(labels?: ApplicabilityLabels | null): boolean {
+  return Object.keys(labels ?? {}).length > 0;
+}
+
+export function describeApplicability(labels?: ApplicabilityLabels | null): string {
+  return Object.entries(labels ?? {}).map(([dimension, values]) => dimension === "environment"
+    ? "环境：" + values.map(value => Object.hasOwn(environmentLabels, value)
+      ? environmentLabels[value as ConsoleEnvironment] : value).join("、")
+    : `${dimension}：${values.join("、")}`).join("；");
+}
+
+export function environmentPicker(selected: ApplicabilityLabels = {}, confirmEmpty = false) {
+  const { environment: existingEnvironments = [], ...otherLabels } = selected;
+  const otherEnvironments = existingEnvironments.filter(value => !Object.hasOwn(environmentLabels, value));
+  const untouched = otherEnvironments.length ? { ...otherLabels, environment: otherEnvironments } : otherLabels;
+  const choices = (Object.keys(environmentLabels) as ConsoleEnvironment[]).map(environment => {
     const control = input("", "", "checkbox");
-    control.checked = selected.includes(environment);
+    control.checked = existingEnvironments.includes(environment);
     return { environment, control };
   });
-  const value = () => choices.filter(({ control }) => control.checked).map(({ environment }) => environment);
+  const value = (): ApplicabilityLabels => {
+    const environment = [...otherEnvironments, ...choices.filter(({ control }) => control.checked).map(({ environment }) => environment)];
+    return environment.length ? { ...otherLabels, environment } : otherLabels;
+  };
   const clear = input("", "", "checkbox");
-  const confirmation = confirmEmpty ? field("确认此修订不标注任何适用环境", clear) : null;
+  const confirmation = confirmEmpty ? field("确认此修订不标注任何适用标签", clear) : null;
   if (confirmation) {
     const refresh = () => {
-      confirmation.hidden = value().length > 0;
+      confirmation.hidden = hasApplicabilityLabels(value());
       if (confirmation.hidden) clear.checked = false;
     };
     for (const { control } of choices) control.addEventListener("change", refresh);
@@ -46,6 +63,7 @@ export function environmentPicker(selected: KnowledgeEnvironment[] = [], confirm
     el("legend", "", "整份文档适用环境"),
     ...choices.map(({ environment, control }) => field(environmentLabels[environment], control)),
     confirmation,
+    hasApplicabilityLabels(untouched) ? el("p", "muted", "一并保留的适用标签 " + describeApplicability(untouched)) : null,
     el("p", "muted", "可多选。仅标注适用于所选环境的整份文档；不同条款适用范围不一致时请拆分文档。"));
   return { group, value, confirmsEmpty: () => clear.checked };
 }
@@ -118,11 +136,11 @@ export async function knowledgeReviewPage(root: HTMLElement, id: string, ctx: Vi
     more.hidden = next === null;
     const job = el("div");
     const evidence = renderEvidence(draft, ctx);
-    const recordedEnvironments = draft.document.applicable_environments;
-    const selectedEnvironments = recordedEnvironments ?? [];
+    const recordedLabels = draft.document.applicability_labels;
+    const tagged = hasApplicabilityLabels(recordedLabels);
     view.replaceChildren(panel(draft.document.title, details,
-      el("p", "muted", "整份文档适用环境 " + (selectedEnvironments.map(scope => environmentLabels[scope]).join("、") || "未标注")),
-      draft.base_version && recordedEnvironments?.length === 0
+      el("p", "muted", "整份文档适用标签 " + (describeApplicability(recordedLabels) || "未标注")),
+      draft.base_version && recordedLabels && !tagged
         ? el("p", "muted", "此修订明确选择不标注任何适用环境。")
         : null,
       el("p", "muted", `知识库 ${draft.knowledge_base_id}`),
@@ -136,18 +154,18 @@ export async function knowledgeReviewPage(root: HTMLElement, id: string, ctx: Vi
       const content = el("textarea");
       const file = input("", "", "file");
       file.accept = ".txt,.md,.markdown,.pdf";
-      const environments = environmentPicker(selectedEnvironments, draft.base_version !== null);
+      const environments = environmentPicker(recordedLabels ?? {}, draft.base_version !== null);
       view.append(panel("新建修订", form(() => run(async () => {
         const selected = file.files?.[0];
         const chosen = environments.value();
         const clear = environments.confirmsEmpty();
-        if (!chosen.length && !clear && selectedEnvironments.length)
-          throw new Error("请选择适用环境，或确认此修订不标注任何适用环境。");
+        if (!hasApplicabilityLabels(chosen) && !clear && tagged)
+          throw new Error("请选择适用环境，或确认此修订不标注任何适用标签。");
         const document: {
-          title: string; format: string; applicable_environments?: KnowledgeEnvironment[]; content?: string; attachment_id?: string;
+          title: string; format: string; applicability_labels?: ApplicabilityLabels; content?: string; attachment_id?: string;
         } = { title: title.value, format: format.value };
-        if (chosen.length || clear || recordedEnvironments?.length === 0)
-          document.applicable_environments = chosen;
+        if (hasApplicabilityLabels(chosen) || clear || (recordedLabels && !tagged))
+          document.applicability_labels = chosen;
         if (selected) {
           if (selected.size > 10 * 1024 * 1024) throw new Error("文件不能超过 10 MiB");
           const digest = await documentDigest(selected);
@@ -164,14 +182,14 @@ export async function knowledgeReviewPage(root: HTMLElement, id: string, ctx: Vi
       const confirmsScope = input("", "", "checkbox");
       const decide = (approve: boolean) => run(async () => {
         if (!reason.value.trim()) throw new Error("请输入评审理由");
-        if (approve && selectedEnvironments.length && !confirmsScope.checked) {
-          throw new Error("请确认所选环境适用于整份文档");
+        if (approve && tagged && !confirmsScope.checked) {
+          throw new Error("请确认所选标签适用于整份文档");
         }
         const body = { expected_revision: draft.revision, digest: draft.approval_digest, reason: reason.value, approve };
         await api.post(`${path}/decision`, body, signal, keyFor(body));
       });
       view.append(panel("评审决定", field("理由", reason),
-        selectedEnvironments.length ? field("确认所选环境适用于整份文档", confirmsScope) : null,
+        tagged ? field("确认所选标签适用于整份文档", confirmsScope) : null,
         el("div", "actions", button("批准此修订", () => decide(true), "primary"), button("拒绝此修订", () => decide(false)))));
     }
     const jobId = draft.state === "preparing" ? draft.prepare_job_id : draft.state === "queued" ? draft.publish_job_id : null;

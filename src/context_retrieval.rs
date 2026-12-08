@@ -46,7 +46,7 @@ pub(crate) enum ContextLimit {
 
 /// One query embedding and one explicit fallback decision for all routes.
 pub(crate) struct ContextQuery {
-    pub environment: Option<crate::types::KnowledgeEnvironment>,
+    pub applicability_labels: crate::types::ApplicabilityLabels,
     pub terms: String,
     pub requested_mode: String,
     pub effective_mode: String,
@@ -118,7 +118,7 @@ impl SqliteTx {
         fresh.hit.content = candidate.hit.content;
         // The caller revalidated these tags in this same snapshot against
         // the asset, version, and source proved by verify_content_hits.
-        fresh.hit.applicable_environments = candidate.hit.applicable_environments;
+        fresh.hit.applicability_labels = candidate.hit.applicability_labels;
         fresh.retrieval_routes = candidate.retrieval_routes;
         Ok(fresh)
     }
@@ -156,7 +156,7 @@ impl Service {
         // Reject revoked/unauthorized callers before external model IO.
         self.read(auth, Permission::Read).await?.rollback().await?;
         let mut prepared = ContextQuery {
-            environment: None,
+            applicability_labels: Default::default(),
             terms: parsing::lexical(query),
             requested_mode: mode.into(),
             effective_mode: mode.into(),
@@ -230,7 +230,7 @@ impl Service {
                         knowledge_base_id,
                     )
                     .await?;
-                tx.restrict_knowledge_environment(&mut ids, query.environment)
+                tx.restrict_knowledge_labels(&mut ids, &query.applicability_labels)
                     .await?;
                 let sources = tx.native_candidate_sources(&ids).await?;
                 eligible.push((generation, ids, sources));
@@ -242,7 +242,7 @@ impl Service {
                 let mut ids = tx
                     .context_full_text_candidates(generation, route, identity, knowledge_base_id)
                     .await?;
-                tx.restrict_knowledge_environment(&mut ids, query.environment)
+                tx.restrict_knowledge_labels(&mut ids, &query.applicability_labels)
                     .await?;
                 let sources = tx.native_candidate_sources(&ids).await?;
                 full_text_eligible.push((generation, ids, sources));
@@ -475,7 +475,7 @@ mod tests {
 
     fn hit(id: u128, content: &str) -> SearchHit {
         SearchHit {
-            applicable_environments: Vec::new(),
+            applicability_labels: Default::default(),
             content_hash: String::new(),
             asset_id: Uuid::from_u128(id + 100),
             version: 1,
