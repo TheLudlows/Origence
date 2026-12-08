@@ -8,7 +8,7 @@ use origence::{
     models::Models,
     service::Service,
     storage::{JobQueue, Scope},
-    types::{AuthContext, KnowledgeInput},
+    types::{AuthContext, KnowledgeEnvironment, KnowledgeInput},
     worker,
 };
 use serde_json::Value;
@@ -21,6 +21,7 @@ struct Room {
     admin: String,
     space: Uuid,
     library: Uuid,
+    environments: Vec<KnowledgeEnvironment>,
 }
 
 fn id(row: &Value, key: &str) -> Uuid {
@@ -59,6 +60,7 @@ impl Room {
             admin,
             space: scope.workspace_id,
             library,
+            environments: Vec::new(),
         }
     }
     async fn policy(&self, s: &Service, version: i64, required: bool) {
@@ -91,6 +93,7 @@ impl Room {
                     asset_id: asset,
                     expected_version: version,
                     document: ReviewDocument {
+                        applicable_environments: self.environments.clone(),
                         title: "Operations handbook".into(),
                         format: "text".into(),
                         content: Some(text.into()),
@@ -523,6 +526,7 @@ async fn review_recovers_same_job_after_embedded_index_shutdown() {
     let service = open(dir.path()).await;
     let mut room = Room::create(&service).await;
     room.policy(&service, 1, true).await;
+    room.environments = vec![KnowledgeEnvironment::Production];
     let draft = room
         .approve(
             &service,
@@ -534,6 +538,7 @@ async fn review_recovers_same_job_after_embedded_index_shutdown() {
     let first = room.publish(&service, draft, "v1").await;
     let asset = id(&first, "asset_id");
     assert!(worker::process_next(&service).await.unwrap());
+    room.environments = vec![KnowledgeEnvironment::Staging];
     let draft = room
         .approve(
             &service,
@@ -562,6 +567,22 @@ async fn review_recovers_same_job_after_embedded_index_shutdown() {
         1
     );
     assert!(service.get(&room.auth, asset, Some(2)).await.is_err());
+    let scoped = |environment: &str| {
+        serde_json::from_value(serde_json::json!({
+        "query": "embeddedfaultreview", "knowledge_base_id": room.library, "environment": environment,
+    })).unwrap()
+    };
+    assert_eq!(
+        service
+            .search(&room.auth, scoped("production"))
+            .await
+            .unwrap()["hits"][0]["version"],
+        1
+    );
+    assert_eq!(
+        service.search(&room.auth, scoped("staging")).await.unwrap()["hits"],
+        serde_json::json!([])
+    );
     if state["state"] == "failed" {
         service
             .job_action(&room.auth, "retry-v2", job, "retry")
@@ -576,6 +597,17 @@ async fn review_recovers_same_job_after_embedded_index_shutdown() {
         2
     );
     assert_eq!(room.publish(&service, draft, "repeat-v2").await, receipt);
+    assert_eq!(
+        service
+            .search(&room.auth, scoped("production"))
+            .await
+            .unwrap()["hits"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        service.search(&room.auth, scoped("staging")).await.unwrap()["hits"][0]["version"],
+        2
+    );
     assert!(service.get(&room.auth, asset, Some(3)).await.is_err());
     service.engine.shutdown().await.unwrap();
 }

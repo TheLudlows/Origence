@@ -3,6 +3,7 @@ import { button, el, field, form, heading, input, message, panel, select, submit
 import { trackJob } from "./jobs.js";
 import { readKnowledgeBases } from "./knowledge-bases.js";
 import { downloadSource } from "./source.js";
+import type { KnowledgeEnvironment } from "./types.js";
 
 export type ReviewPolicy = { required: boolean; version: number };
 export type ReviewReceipt = { draft_id: string; revision: number; job_id?: string };
@@ -11,7 +12,7 @@ type Quote = { quote: string; page?: number; line?: number; quote_truncated?: bo
 type Source = { asset: string; version: number; source_event_id: string };
 type Draft = ReviewReceipt & {
   state: string; can_edit: boolean; current_revision: number; base_version: number | null; knowledge_base_id: string;
-  document: { title: string; format: string }; parser: string | null; original_sha256: string; content_sha256?: string;
+  document: { title: string; format: string; applicable_environments?: KnowledgeEnvironment[] }; parser: string | null; original_sha256: string; content_sha256?: string;
   approval_digest: string | null; reason: string | null; prepare_job_id?: string; publish_job_id?: string;
   published_asset_id?: string; parts: Part[]; next_after: number | null; evidence_stale: boolean;
   evidence?: {
@@ -21,6 +22,21 @@ type Draft = ReviewReceipt & {
 };
 
 const stages: Record<string, string> = { draft: "草稿", preparing: "准备差异", submitted: "待审核", approved: "已批准", rejected: "已拒绝", queued: "发布作业已受理", cancelled: "已取消", published: "已发布" };
+
+export const environmentLabels = { production: "正式", staging: "预发", test: "测试" } satisfies Record<KnowledgeEnvironment, string>;
+
+export function environmentPicker(selected: KnowledgeEnvironment[] = []) {
+  const choices = (Object.keys(environmentLabels) as KnowledgeEnvironment[]).map(environment => {
+    const control = input("", "", "checkbox");
+    control.checked = selected.includes(environment);
+    return { environment, control };
+  });
+  const group = el("fieldset", "",
+    el("legend", "", "整份文档适用环境"),
+    ...choices.map(({ environment, control }) => field(environmentLabels[environment], control)),
+    el("p", "muted", "可多选。仅标注适用于所选环境的整份文档；不同条款适用范围不一致时请拆分文档。"));
+  return { group, value: () => choices.filter(({ control }) => control.checked).map(({ environment }) => environment) };
+}
 
 export async function documentDigest(file: File) {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer())),
@@ -90,7 +106,9 @@ export async function knowledgeReviewPage(root: HTMLElement, id: string, ctx: Vi
     more.hidden = next === null;
     const job = el("div");
     const evidence = renderEvidence(draft, ctx);
+    const selectedEnvironments = draft.document.applicable_environments ?? [];
     view.replaceChildren(panel(draft.document.title, details,
+      el("p", "muted", "整份文档适用环境 " + (selectedEnvironments.map(scope => environmentLabels[scope]).join("、") || "未标注")),
       el("p", "muted", `知识库 ${draft.knowledge_base_id}`),
       el("p", "mono", `原件 SHA-256 ${draft.original_sha256}`),
       draft.parser ? el("p", "muted", `${draft.parser} · 正文 SHA-256 ${draft.content_sha256}`) : null,
@@ -102,9 +120,12 @@ export async function knowledgeReviewPage(root: HTMLElement, id: string, ctx: Vi
       const content = el("textarea");
       const file = input("", "", "file");
       file.accept = ".txt,.md,.markdown,.pdf";
+      const environments = environmentPicker(selectedEnvironments);
       view.append(panel("新建修订", form(() => run(async () => {
         const selected = file.files?.[0];
-        const document: { title: string; format: string; content?: string; attachment_id?: string } = { title: title.value, format: format.value };
+        const document = { title: title.value, format: format.value, applicable_environments: environments.value() } as {
+          title: string; format: string; applicable_environments: KnowledgeEnvironment[]; content?: string; attachment_id?: string;
+        };
         if (selected) {
           if (selected.size > 10 * 1024 * 1024) throw new Error("文件不能超过 10 MiB");
           const digest = await documentDigest(selected);
@@ -113,17 +134,22 @@ export async function knowledgeReviewPage(root: HTMLElement, id: string, ctx: Vi
         } else document.content = content.value;
         const body = { expected_revision: draft.revision, document };
         await api.request(path, { method: "PUT", data: body, signal, key: keyFor(body) });
-      }), field("文档标题", title), field("格式", format), field("替换正文", content), field("替换原文件", file), submit("保存新修订"))));
+      }), field("文档标题", title), field("格式", format), field("替换正文", content), field("替换原文件", file), environments.group, submit("保存新修订"))));
     }
     if (reviewer && draft.state === "submitted" && draft.approval_digest) {
       const reason = el("textarea");
       reason.required = true;
+      const confirmsScope = input("", "", "checkbox");
       const decide = (approve: boolean) => run(async () => {
         if (!reason.value.trim()) throw new Error("请输入评审理由");
+        if (approve && selectedEnvironments.length && !confirmsScope.checked) {
+          throw new Error("请确认所选环境适用于整份文档");
+        }
         const body = { expected_revision: draft.revision, digest: draft.approval_digest, reason: reason.value, approve };
         await api.post(`${path}/decision`, body, signal, keyFor(body));
       });
       view.append(panel("评审决定", field("理由", reason),
+        selectedEnvironments.length ? field("确认所选环境适用于整份文档", confirmsScope) : null,
         el("div", "actions", button("批准此修订", () => decide(true), "primary"), button("拒绝此修订", () => decide(false)))));
     }
     const jobId = draft.state === "preparing" ? draft.prepare_job_id : draft.state === "queued" ? draft.publish_job_id : null;

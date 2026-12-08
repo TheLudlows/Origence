@@ -23,7 +23,7 @@ import {
   table,
   type ViewContext,
 } from "./components.js";
-import type { Asset, Page, Receipt } from "./types.js";
+import type { Asset, KnowledgeEnvironment, Page, Receipt } from "./types.js";
 import { sourcePreview, sourcePreviewTarget, textDelta } from "./source.js";
 
 import { editor, capture } from "./asset-editor.js";
@@ -31,6 +31,7 @@ import { knowledgeImports, trackJob } from "./jobs.js";
 import { publicationStatus, type GlobalKnowledge } from "./global-knowledge.js";
 import { knowledgeBaseControls } from "./knowledge-bases.js";
 import { promotionDrafting } from "./memory-promotion.js";
+import { environmentLabels } from "./knowledge-review.js";
 
 
 export async function assetsPage(
@@ -50,6 +51,9 @@ export async function assetsPage(
     ["hybrid", "混合"],
     ["vector", "向量"],
   ]);
+  const environment = kind === "knowledge"
+    ? labelControl(select([["", "未指定环境"], ...Object.entries(environmentLabels)]), "适用环境")
+    : undefined;
   const hits = el("div");
   let currentSearch: AbortController | undefined;
   let catalogRead: AbortController | undefined;
@@ -66,6 +70,7 @@ export async function assetsPage(
       currentSearch = searchRequest;
       const searchQuery = query.value;
       const library = bases?.selected();
+      const selectedEnvironment = environment?.value as KnowledgeEnvironment | "" | undefined;
       hits.replaceChildren(el("p", "muted", "正在检索…"));
       try {
         const result = await api.post<{
@@ -74,7 +79,8 @@ export async function assetsPage(
           effective_mode?: string;
         }>(
           "/v1/search",
-          { query: searchQuery, mode: mode.value, limit: 50, knowledge_base_id: library || undefined },
+          { query: searchQuery, mode: mode.value, limit: 50, knowledge_base_id: library || undefined,
+            environment: selectedEnvironment || undefined },
           AbortSignal.any([ctx.signal, searchRequest.signal]),
         );
         if (ctx.signal.aborted || searchRequest.signal.aborted) return;
@@ -83,7 +89,7 @@ export async function assetsPage(
           el(
             "p",
             "muted",
-            `“${searchQuery}” · ${library ? "当前知识库" : `记忆与知识的前 50 项命中，仅显示${kindLabel}`} · 实际模式 ${result.effective_mode ?? mode.value}`,
+            `“${searchQuery}” · ${library ? "当前知识库" : selectedEnvironment ? "当前工作空间知识" : `记忆与知识的前 50 项命中，仅显示${kindLabel}`}${selectedEnvironment ? ` · 适用环境 ${environmentLabels[selectedEnvironment]}` : ""} · 实际模式 ${result.effective_mode ?? mode.value}`,
           ),
         );
         for (const warning of result.warnings ?? [])
@@ -100,6 +106,9 @@ export async function assetsPage(
           hits.append(
             panel(
               item.kind === "memory" ? memoryTitle(item) : item.title || short(item.asset_id),
+              item.applicable_environments?.length
+                ? el("p", "muted", "整份文档适用环境 " + item.applicable_environments.map(scope => environmentLabels[scope]).join("、"))
+                : null,
               code(item.content),
               code(item.locator),
               button(
@@ -120,7 +129,8 @@ export async function assetsPage(
         if (!ctx.signal.aborted && !searchRequest.signal.aborted) message(hits, e);
       }
     },
-    el("div", "form-grid", field("查询", query), field("检索方式", mode)),
+    el("div", "form-grid", field("查询", query), field("检索方式", mode),
+      ...(environment ? [field("适用环境", environment)] : [])),
     submit("检索预览"),
   );
   const subjectKind = select([

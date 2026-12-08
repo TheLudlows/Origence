@@ -52,6 +52,12 @@ EvidenceBundle `retrieval` may include `context_query_embedding`. It captures on
 
 Diagnostics belong to the current response. For a dated memory view, use `POST /v1/context` or MCP `context_bundle`.
 
+## Knowledge document environments
+
+Authors can set `document.applicable_environments` during knowledge review to one or more of `production`, `staging`, and `test`. Split manuals whose sections have different applicability into separate documents. Reviewers see the environments, and approval binds the set to the exact revision. Explicit publication activates the set for that version and source. Changing or removing it takes a new review and publication. Direct writes cannot supply a trusted set or update a currently annotated document. Fixed historical reads retain their existing authorization and source checks. Existing unannotated documents remain unannotated.
+
+Search, Resolve, and EvidenceBundle accept the optional `environment` selector. This delivers evidence only from current published knowledge with a valid source and an approved matching environment. Bundle uses only its knowledge route with this selector. Use explicit knowledge routing or the default route list. Results expose `applicable_environments`, and Bundle marks matching items as `approved_environment_match`. Confirm an unknown environment before requesting environment-specific evidence. Omitting the selector preserves ordinary retrieval, including existing workspace and knowledge-base filters.
+
 ## Unified AnySeek retrieval
 
 A workspace's full-text, vector, and one-hop graph candidates use one AnySeek collection. The adapter encodes Origence's pretokenized text as fixed SHA-256 terms and preserves AND semantics. Origence generates vectors, and the directory binding fixes the model profile and dimension. AnySeek stores published chunk text and summaries. SQLite holds permissions, published versions, sources, and content hashes. Blob preserves original files. Origence verifies text, permissions, versions, and sources before return.

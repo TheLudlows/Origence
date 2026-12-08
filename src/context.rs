@@ -34,6 +34,11 @@ impl Service {
         input
             .validate()
             .map_err(|reason| AppError::Invalid(reason.into()))?;
+        if input.environment.is_some() {
+            input
+                .routes
+                .retain(|route| route.route == EvidenceRoute::Knowledge);
+        }
         input.routes.sort_by_key(|r| r.route);
         let sessions = input
             .routes
@@ -50,9 +55,10 @@ impl Service {
             .require_knowledge_base(input.knowledge_base_id)
             .await?;
         preflight.rollback().await?;
-        let query = self
+        let mut query = self
             .prepare_context_query(auth, &input.query, &input.mode, input.allow_partial)
             .await?;
+        query.environment = input.environment;
         let mut bundle = EvidenceBundle {
             retrieval: Default::default(),
             tenant_id: auth.tenant_id, workspace_id: auth.workspace_id,
@@ -193,8 +199,10 @@ impl Service {
             {
                 continue;
             }
-            let fresh = tx
+            let mut fresh = tx
                 .refresh_context_candidate(candidate, input.memory_identity.as_ref())
+                .await?;
+            tx.verify_knowledge_environment(&mut fresh.hit, input.environment)
                 .await?;
             let item = asset_item(fresh, &input, &query.effective_mode)?;
             if let Some(accounting) = accounting {
@@ -260,7 +268,9 @@ fn asset_item(
         .as_ref()
         .map(|l| l.conditions.clone())
         .unwrap_or_default();
-    let applicability = if learning.is_none() {
+    let applicability = if !hit.applicable_environments.is_empty() {
+        "approved_environment_match"
+    } else if learning.is_none() {
         "not_applicable"
     } else if conditions_match(&conditions, &input.applicability_context) {
         "caller_context_exact_match"
@@ -274,6 +284,7 @@ fn asset_item(
         .and_then(|v| v.as_str())
         .map(str::to_owned);
     Ok(EvidenceItem {
+        applicable_environments: hit.applicable_environments,
         evidence_id: format!("chunk:{}", hit.chunk_id),
         route: evidence_route(candidate.route),
         retrieval_routes: candidate.retrieval_routes,
@@ -310,6 +321,7 @@ fn asset_item(
 
 fn session_item(turn: ContextSessionTurn, mode: &str) -> EvidenceItem {
     EvidenceItem {
+        applicable_environments: Vec::new(),
         evidence_id: format!("turn:{}:{}", turn.session_id, turn.turn_id),
         route: EvidenceRoute::Session,
         score_kind: match mode {
@@ -362,6 +374,7 @@ fn long_term_item(view: MemoryView, as_of_ms: i64, origin: &str, score: f64) -> 
         ),
     };
     EvidenceItem {
+        applicable_environments: Vec::new(),
         evidence_id: format!("long_term_memory:{}:v{}", view.memory_id, view.version),
         route: EvidenceRoute::Memory,
         retrieval_routes: vec![origin.into()],

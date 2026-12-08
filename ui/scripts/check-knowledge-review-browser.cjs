@@ -70,10 +70,19 @@ async function run() {
       else await a.getByLabel(/上传文件/).setInputFiles({
         name: "review.md", mimeType: "text/markdown", buffer: Buffer.from(content),
       });
-      await named(a, existing ? "提交新版本" : "提交发布").click();
-      await a.getByText("该知识库要求评审。请再次确认创建评审稿。", { exact: false }).waitFor();
+      if (existing) {
+        assert.ok(await a.getByLabel("正式", { exact: true }).isChecked());
+        await a.getByLabel("正式", { exact: true }).uncheck();
+        await a.getByLabel("预发", { exact: true }).check();
+      } else {
+        await named(a, "提交发布").click();
+        await a.getByText("该知识库要求评审。请再次确认创建评审稿。", { exact: false }).waitFor();
+        await a.getByLabel("正式", { exact: true }).check();
+      }
       const [response] = await Promise.all([a.waitForResponse(r => isWrite(r, "/knowledge-reviews")), named(a, "创建知识评审稿").click()]);
       assert.equal(response.status(), 200);
+      assert.deepEqual(response.request().postDataJSON().document.applicable_environments,
+        [existing ? "staging" : "production"]);
       const { draft_id } = await response.json();
       await a.getByText("已创建评审稿", { exact: true }).waitFor();
       await a.getByText("稿件发布后才会进入已发布知识。", { exact: true }).waitFor();
@@ -90,7 +99,9 @@ async function run() {
         assert.ok(await admin.getByText(/limit is 100 units/).count());
         assert.ok(await admin.getByText(/limit is 80 units/).count());
       }
+      await admin.getByText("整份文档适用环境 " + (checkDifference ? "预发" : "正式"), { exact: true }).waitFor();
       await admin.getByLabel("理由", { exact: true }).fill("已核对指定修订与原件");
+      await admin.getByLabel("确认所选环境适用于整份文档").check();
       const [response] = await Promise.all([admin.waitForResponse(r => isWrite(r, `${id}/decision`)), named(admin, "批准此修订").click()]);
       assert.equal(response.status(), 200);
       assert.equal(response.request().postDataJSON().expected_revision, 1);
@@ -103,10 +114,11 @@ async function run() {
       await a.getByText(/^已发布 · 修订 1/).waitFor();
       return (await response.json()).asset_id;
     }
-    async function search() {
+    async function search(environment = "") {
       await b.goto(`${origin}/#knowledge`);
       await b.getByRole("combobox", { name: /知识库/ }).selectOption(fixture.library);
       await b.getByLabel("查询", { exact: true }).fill(tag);
+      await b.getByLabel("适用环境", { exact: true }).selectOption(environment);
       await named(b, "检索预览").click();
     }
     const first = await propose(100);
@@ -119,7 +131,9 @@ async function run() {
     await search();
     await named(b, "查看命中版本 v1").waitFor();
     assert.equal(await publish(second), asset);
-    await search();
+    await search("production");
+    await b.getByRole("heading", { name: "本次没有匹配结果" }).waitFor();
+    await search("staging");
     await named(b, "查看命中版本 v2").click();
     await b.waitForURL(url => url.hash === `#asset/${asset}?version=2`);
     await b.getByText(/limit is 80 units/).first().waitFor();

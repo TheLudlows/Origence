@@ -19,6 +19,7 @@ export interface ConsoleSessionResponse {
   setupRequired?: true;
   session: ConsoleSession | null;
 }
+export type KnowledgeEnvironment = "production" | "staging" | "test";
 export interface Asset {
   asset_id: string;
   owner_logical_key_id?: string | null;
@@ -27,6 +28,7 @@ export interface Asset {
   title: string;
   version: number;
   content?: string;
+  applicable_environments?: KnowledgeEnvironment[];
   identity: Identity | null;
   normalization_status: string;
   semantic_status?: string;

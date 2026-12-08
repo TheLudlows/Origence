@@ -3,6 +3,7 @@ use super::*;
 use crate::knowledge_review::{
     PreparedReview, Review, ReviewDocument, ReviewFile, ReviewPolicy, Revision,
 };
+use crate::types::{KnowledgeEnvironment, SearchHit};
 
 impl SqliteTx {
     pub(crate) async fn review_author(&mut self) -> StorageResult<Uuid> {
@@ -52,6 +53,7 @@ impl SqliteTx {
     pub(crate) async fn require_ordinary_knowledge_write(
         &mut self,
         library: Option<Uuid>,
+        asset: Option<Uuid>,
     ) -> StorageResult<()> {
         if let Some(library) = library
             && self.knowledge_review_policy(library).await?.required
@@ -60,6 +62,120 @@ impl SqliteTx {
                 "knowledge review required; use /v1/knowledge-reviews".into(),
             ));
         }
+        if let Some(asset) = asset {
+            let current: Option<i32> = sqlite_db::query_scalar(
+                "SELECT current_version FROM oc_assets WHERE tenant_id=? AND workspace_id=? AND id=? AND current_version IS NOT NULL",
+            )
+            .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(asset)
+            .fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?;
+            if let Some(version) = current {
+                let source: Uuid = sqlite_db::query_scalar(
+                    "SELECT source_event_id FROM oc_versions WHERE tenant_id=? AND workspace_id=? AND asset_id=? AND version=?",
+                )
+                .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(asset).bind(version)
+                .fetch_one(&mut *self.tx).await.map_err(sqlite_err)?;
+                if !self
+                    .published_knowledge_environments(asset, version, source)
+                    .await?
+                    .is_empty()
+                {
+                    return Err(StorageError::Conflict(
+                        "changing environment-scoped knowledge requires review; use /v1/knowledge-reviews".into(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The chosen source and version must already be authorized by the caller.
+    /// A restore can reuse a source, but never the original publication version.
+    pub(crate) async fn published_knowledge_environments(
+        &mut self,
+        asset: Uuid,
+        version: i32,
+        source: Uuid,
+    ) -> StorageResult<Vec<KnowledgeEnvironment>> {
+        let reviewed: Option<(Uuid, i64)> = sqlite_db::query_as(
+            "SELECT id,revision FROM oc_knowledge_reviews
+             WHERE tenant_id=? AND workspace_id=? AND publish_source=? AND publish_asset=?
+               AND state='published' AND COALESCE(base_version,0)=?",
+        )
+        .bind(self.scope.tenant_id)
+        .bind(self.scope.workspace_id)
+        .bind(source)
+        .bind(asset)
+        .bind(version.saturating_sub(1))
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(sqlite_err)?;
+        let Some((id, revision)) = reviewed else {
+            return Ok(Vec::new());
+        };
+        let tagged: Option<String> = sqlite_db::query_scalar(
+            "SELECT json_extract(input,'$.applicable_environments') FROM oc_knowledge_review_revisions
+             WHERE tenant_id=? AND workspace_id=? AND draft=? AND revision=? AND decision='approved'",
+        )
+        .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(id).bind(revision)
+        .fetch_one(&mut *self.tx).await.map_err(sqlite_err)?;
+        tagged
+            .map(|value| serde_json::from_str(&value).map_err(review_json))
+            .transpose()
+            .map(Option::unwrap_or_default)
+    }
+
+    pub(crate) async fn restrict_knowledge_environment(
+        &mut self,
+        ids: &mut Vec<Uuid>,
+        environment: Option<KnowledgeEnvironment>,
+    ) -> StorageResult<()> {
+        let Some(environment) = environment else {
+            return Ok(());
+        };
+        let hits = self.visible_hits(ids).await?;
+        let mut matches = HashMap::new();
+        let mut eligible = Vec::new();
+        for id in ids.iter().copied() {
+            let hit = hits.get(&id).ok_or_else(|| {
+                StorageError::Unavailable("inconsistent environment candidate".into())
+            })?;
+            if hit.kind != "knowledge" {
+                continue;
+            }
+            let key = (hit.asset_id, hit.version, hit.source_event_id);
+            let permitted = match matches.entry(key) {
+                std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+                std::collections::hash_map::Entry::Vacant(entry) => *entry.insert(
+                    self.published_knowledge_environments(key.0, key.1, key.2)
+                        .await?
+                        .contains(&environment),
+                ),
+            };
+            if permitted {
+                eligible.push(id);
+            }
+        }
+        *ids = eligible;
+        Ok(())
+    }
+
+    pub(crate) async fn verify_knowledge_environment(
+        &mut self,
+        hit: &mut SearchHit,
+        environment: Option<KnowledgeEnvironment>,
+    ) -> StorageResult<()> {
+        let Some(environment) = environment else {
+            return Ok(());
+        };
+        let applicable = self
+            .published_knowledge_environments(hit.asset_id, hit.version, hit.source_event_id)
+            .await?;
+        if hit.kind != "knowledge" || !applicable.contains(&environment) {
+            return Err(StorageError::Conflict(
+                "knowledge environment changed".into(),
+            ));
+        }
+        hit.applicable_environments = applicable;
         Ok(())
     }
 

@@ -187,8 +187,11 @@ pub(crate) async fn guard_publication(
         return Ok(());
     }
     if metadata["kind"] == "knowledge" && !promotion {
-        tx.require_ordinary_knowledge_write(decode(metadata["knowledge_base_id"].clone())?)
-            .await?;
+        tx.require_ordinary_knowledge_write(
+            decode(metadata["knowledge_base_id"].clone())?,
+            Some(asset),
+        )
+        .await?;
     }
     Ok(())
 }

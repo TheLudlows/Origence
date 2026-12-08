@@ -574,6 +574,12 @@ Learning 是独立 knowledge，不是 memory identity。每个 chunk 的 locator
 
 此闭环的确定性夹具只能证明工程流程；真实模型核验准确率、事实质量与 Agent 收益仍待独立验收。统一上下文见下节 EvidenceBundle；真实 Agent 对照仍需单独验收。
 
+## 知识文档适用环境
+
+整份文档的适用环境由作者在评审稿 `document.applicable_environments` 中选填，支持 `production`（正式）、`staging`（预发）、`test`（测试）中的一个或多个。适用范围不一致的手册应先拆成独立文档。审核人可查看范围，批准摘要绑定该修订的范围，显式发布后才绑定到当前知识版本与来源。修改或移除范围需要新的评审及发布。普通直写不能给文档添加可信的范围，也不能直接更新当前已标注文档。历史精确回读仍遵守已有授权与来源状态。未标注文档保持未标注。
+
+Search、Resolve 和 EvidenceBundle 可传可选的 `environment`。指定后只从已发布、来源有效且经审核明确适用的当前知识版本取证。Bundle 只使用知识分路，请求中须包含知识分路，可沿用默认分路配置。适用集合随命中或引用返回为 `applicable_environments`，Bundle 条目标记 `approved_environment_match`。有效环境未知时先确认环境，再做指定环境的取证。省略 `environment` 沿用普通检索语义，工作空间和知识库筛选继续有效。
+
 ## EvidenceBundle：统一上下文
 
 `POST /v1/context` 是只读请求，无幂等键；对应 MCP `context_bundle`，与

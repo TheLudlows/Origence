@@ -3,6 +3,13 @@
 本页收录 2026-12-01 起的验证。各节所列提交为对应的验证基线。
 较早的结果见[历史验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md)。当前能力与后续工作见 [STATUS](STATUS.md)。
 
+## 2026-12-08 · 知识文档适用环境（#237）
+
+- Linux Rust 1.98.0 的锁定开发构建。两种模式用同一 Origence 二进制，分别启用嵌入式 AnySeek 和固定版本的独立 HTTP 进程。构建独立服务使用 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` 的 `cargo build --locked --offline --no-default-features --bin anyseek_server`。
+- `python3 tools/knowledge_review_smoke.py --binary "$ORIGENCE_BIN"` 与 `python3 tools/anyseek_smoke.py --anyseek-binary "$ANYSEEK_BIN" --run python3 tools/knowledge_review_smoke.py --binary "$ORIGENCE_BIN"` 均通过。合成用例覆盖标注授权、批准未发布、范围切换、竞争稿失败、历史回读、撤回、普通直写拒绝、恢复不继承旧范围及同库重开。独立模式断言 AnySeek 的词法查询经过真实 HTTP。
+- 两种模式在相同冒烟命令追加 `--browser` 均通过。真实 Chromium 覆盖作者标注、审核人确认、显式发布、切换适用范围和读者检索；控制台 `npm test` 为 30 项通过。嵌入式 `tools/mcp_smoke.py --local --binary "$ORIGENCE_BIN"` 校验兼容与枚举 schema。
+- `cargo test --locked --offline --test local knowledge_review:: -j 2` 为 2 项通过。真实嵌入式索引关闭后失败的范围更新保留 v1 条件，重启重试成功后才对 v2 生效。`cargo fmt --all -- --check` 和 `cargo clippy --locked --offline --all-targets -j 2 -- -D warnings` 通过。未运行 Windows 或外部模型对照。
+
 ## 2026-12-07 · 知识文档上传进度
 
 基线 `be9faf51f823db0b8a807f617963b121312cde9f`。在 Linux 使用 Rust 1.98.0、Node.js 24.22.1、Chromium 和隔离合成工作区。

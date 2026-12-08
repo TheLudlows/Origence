@@ -116,9 +116,22 @@ impl RetrievalComponents {
     }
 }
 
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum KnowledgeEnvironment {
+    Production,
+    Staging,
+    Test,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SearchInput {
+    /// Restrict all evidence to knowledge approved for this environment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<KnowledgeEnvironment>,
     #[serde(default, skip_serializing_if = "RetrievalComponents::is_default")]
     pub components: RetrievalComponents,
     #[serde(default)]
@@ -144,6 +157,8 @@ fn keyword_mode() -> String {
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ResolveInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<KnowledgeEnvironment>,
     #[serde(default, skip_serializing_if = "RetrievalComponents::is_default")]
     pub components: RetrievalComponents,
     #[serde(default)]
@@ -165,6 +180,8 @@ fn default_budget() -> usize {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchHit {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub applicable_environments: Vec<KnowledgeEnvironment>,
     /// Transaction-local proof of immutable remote content; never sent to clients.
     #[serde(skip)]
     pub content_hash: String,

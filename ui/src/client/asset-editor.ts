@@ -15,7 +15,7 @@ import {
 import type { Asset, Receipt } from "./types.js";
 import { knowledgeStage, trackJob, type knowledgeImports } from "./jobs.js";
 import type { KnowledgeBase } from "./knowledge-bases.js";
-import { documentDigest, knowledgeReviewPage, uploadReviewAttachment, type ReviewPolicy, type ReviewReceipt } from "./knowledge-review.js";
+import { documentDigest, environmentPicker, knowledgeReviewPage, uploadReviewAttachment, type ReviewPolicy, type ReviewReceipt } from "./knowledge-review.js";
 
 let dialogCount = 0;
 
@@ -85,7 +85,16 @@ export function editor(
     ? select([["", "未分库"], ...knowledgeBases.choices.map(({ knowledge_base_id, name }): [string, string] => [knowledge_base_id, name])], knowledgeBases.selected)
     : undefined;
   const review = input("", "", "checkbox");
-  review.addEventListener("change", () => { save.textContent = review.checked ? "创建知识评审稿" : asset ? "提交新版本" : "提交发布"; });
+  const publishedEnvironments = asset?.applicable_environments ?? [];
+  const environments = environmentPicker(publishedEnvironments);
+  review.checked = publishedEnvironments.length > 0;
+  review.disabled = review.checked;
+  const updateReview = () => {
+    environments.group.hidden = !review.checked;
+    save.textContent = review.checked ? "创建知识评审稿" : asset ? "提交新版本" : "提交发布";
+  };
+  review.addEventListener("change", updateReview);
+  updateReview();
   file.accept = ".txt,.md,.markdown,.pdf";
   const identity = asset?.identity;
   const subject = select(
@@ -145,6 +154,7 @@ export function editor(
       field("格式", format),
       field("上传文件（选填，替代正文）", file),
       field("先创建知识评审稿", review),
+      environments.group,
     );
     file.addEventListener("change", () => {
       content.required = !file.files?.length;
@@ -226,7 +236,9 @@ export function editor(
             failureLabel = "未能确认文件上传";
           }
           if (forReview) {
-            const document: Record<string, unknown> = { title, format: documentFormat };
+            const document: Record<string, unknown> = {
+              title, format: documentFormat, applicable_environments: environments.value(),
+            };
             if (attachment) {
               document.attachment_id = (await uploadReviewAttachment(base, attachment.file, documentFormat, ctx.signal, attachment.key)).attachment_id;
             } else document.content = text;

@@ -170,6 +170,7 @@ fn batch(id: &str) -> MessageBatch {
 }
 fn query(mode: &str) -> SearchInput {
     SearchInput {
+        environment: None,
         knowledge_base_id: None,
         query: "Atlas".into(),
         limit: 100,

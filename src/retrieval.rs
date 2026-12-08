@@ -94,9 +94,10 @@ impl Service {
         input: SearchInput,
     ) -> Result<SearchPreparation> {
         if let Some(identity) = &input.memory_identity {
-            if input.knowledge_base_id.is_some() {
+            if input.knowledge_base_id.is_some() || input.environment.is_some() {
                 return Err(AppError::Invalid(
-                    "knowledge base and memory identity filters are mutually exclusive".into(),
+                    "knowledge base or environment cannot be combined with a memory identity"
+                        .into(),
                 ));
             }
             identity
@@ -184,7 +185,7 @@ impl Service {
             if let Some(vector) = &embedding {
                 let eligibility_started = std::time::Instant::now();
                 for generation in tx.vector_generations(profile, vector.len()).await? {
-                    let ids = tx
+                    let mut ids = tx
                         .vector_candidates(
                             profile,
                             vector.len(),
@@ -193,6 +194,8 @@ impl Service {
                             input.knowledge_base_id,
                         )
                         .await?;
+                    tx.restrict_knowledge_environment(&mut ids, input.environment)
+                        .await?;
                     let sources = tx.native_candidate_sources(&ids).await?;
                     vector_eligible.push((generation, ids, sources));
                 }
@@ -200,8 +203,10 @@ impl Service {
             }
             if lexical_enabled {
                 for generation in tx.full_text_generations().await? {
-                    let ids = tx
+                    let mut ids = tx
                         .full_text_candidates(generation, asset_filter, input.knowledge_base_id)
+                        .await?;
+                    tx.restrict_knowledge_environment(&mut ids, input.environment)
                         .await?;
                     let sources = tx.native_candidate_sources(&ids).await?;
                     lexical_eligible.push((generation, ids, sources));
@@ -317,6 +322,7 @@ impl Service {
         let graph_enabled = effective == "hybrid"
             && input.memory_identity.is_none()
             && input.knowledge_base_id.is_none()
+            && input.environment.is_none()
             && input.components.graph;
         let graph = if graph_enabled {
             Some(Box::pin(self.find_graph_candidates(a, &terms)).await?)
@@ -415,6 +421,11 @@ impl Service {
             verify.verify_native_candidates(&ranked_native).await?;
             verify.verify_content_hits(&hits).await?;
         }
+        for hit in &mut hits {
+            verify
+                .verify_knowledge_environment(hit, input.environment)
+                .await?;
+        }
         if let Some(id) = input.knowledge_base_id {
             verify
                 .verify_knowledge_base_assets(
@@ -491,6 +502,7 @@ impl Service {
             .search(
                 a,
                 SearchInput {
+                    environment: input.environment,
                     knowledge_base_id: input.knowledge_base_id,
                     components: input.components,
                     memory_identity: input.memory_identity,
@@ -755,7 +767,11 @@ pub fn render(hits: &[SearchHit], budget: usize) -> (String, Vec<Value>) {
             continue;
         }
         rendered.push_str(&block);
-        sources.push(json!({"citation":marker,"asset_id":hit.asset_id,"version":hit.version,"chunk_id":hit.chunk_id,"source_event_id":hit.source_event_id,"locator":hit.locator,"kind":hit.kind,"scope":"workspace","identity":hit.identity,"normalization_status":hit.normalization_status()}));
+        let mut source = json!({"citation":marker,"asset_id":hit.asset_id,"version":hit.version,"chunk_id":hit.chunk_id,"source_event_id":hit.source_event_id,"locator":hit.locator,"kind":hit.kind,"scope":"workspace","identity":hit.identity,"normalization_status":hit.normalization_status()});
+        if !hit.applicable_environments.is_empty() {
+            source["applicable_environments"] = json!(hit.applicable_environments);
+        }
+        sources.push(source);
     }
     (rendered, sources)
 }
@@ -765,6 +781,7 @@ mod tests {
     #[test]
     fn budget_includes_citations_and_utf8() {
         let hit = SearchHit {
+            applicable_environments: Vec::new(),
             content_hash: String::new(),
             asset_id: Uuid::new_v4(),
             version: 1,

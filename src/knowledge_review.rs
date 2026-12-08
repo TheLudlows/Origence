@@ -10,6 +10,8 @@ use uuid::Uuid;
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReviewDocument {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub applicable_environments: Vec<crate::types::KnowledgeEnvironment>,
     pub title: String,
     pub format: String,
     pub content: Option<String>,

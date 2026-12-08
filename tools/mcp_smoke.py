@@ -39,19 +39,19 @@ TOOL_FIELDS = {
     "context_search": {
         "query": "string", "mode": "string", "limit": "integer",
         "allow_partial": "boolean", "components": "object",
-        "memory_identity": "object", "knowledge_base_id": "string",
+        "memory_identity": "object", "knowledge_base_id": "string", "environment": "string",
     },
     "context_resolve": {
         "query": "string", "mode": "string", "budget_tokens": "integer",
         "allow_partial": "boolean", "components": "object",
-        "memory_identity": "object", "knowledge_base_id": "string",
+        "memory_identity": "object", "knowledge_base_id": "string", "environment": "string",
     },
     "context_bundle": {
         "query": "string", "mode": "string", "allow_partial": "boolean",
         "budget": "integer", "routes": "array", "memory_identity": "object",
         "as_of_ms": "integer",
         "applicability_context": "array", "session_id": "string",
-        "exclude_session_id": "string", "knowledge_base_id": "string",
+        "exclude_session_id": "string", "knowledge_base_id": "string", "environment": "string",
     },
     "context_get": {"asset_id": "string", "version": "integer", "scope": "string"},
     "context_memory_retain": {
@@ -458,6 +458,9 @@ def check_tools(mcp):
             continue
         require(nullable(root, properties["memory_identity"]), "memory identity no longer accepts null")
         require(nullable(root, properties["knowledge_base_id"]), "knowledge base filter no longer accepts null")
+        require(nullable(root, properties["environment"]), "environment filter must be optional")
+        require(set(dereference(root, properties["environment"]).get("enum", [])) == {"production", "staging", "test"},
+                "knowledge environment choices changed")
         require(properties["mode"].get("default") == "keyword", "retrieval default mode changed")
         require(properties["allow_partial"].get("default") is False, "partial retrieval default changed")
         memory_identity_schema(root, properties["memory_identity"])

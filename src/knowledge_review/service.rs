@@ -108,8 +108,9 @@ impl Service {
         &self,
         auth: &AuthContext,
         key: &str,
-        input: NewKnowledgeReview,
+        mut input: NewKnowledgeReview,
     ) -> Result<Value> {
+        normalize_environments(&mut input.document)?;
         let (mut tx, cached) = self
             .command(
                 auth,
@@ -168,8 +169,9 @@ impl Service {
         auth: &AuthContext,
         key: &str,
         id: Uuid,
-        input: EditKnowledgeReview,
+        mut input: EditKnowledgeReview,
     ) -> Result<Value> {
+        normalize_environments(&mut input.document)?;
         let (mut tx, cached) = self
             .command(
                 auth,
@@ -259,7 +261,7 @@ impl Service {
             json!({"draft_id":draft.id,"knowledge_base_id":draft.knowledge_base_id,"author_logical_key":draft.author,
             "asset_id":draft.asset_id,"base_version":draft.base_version,"base_hash":draft.base_hash,
             "revision":requested,"current_revision":draft.revision,"state":draft.state,"can_edit":can_edit,
-            "document":{"title":entry.document.title,"format":entry.document.format,"has_attachment":entry.document.attachment_id.is_some()},
+            "document":{"title":entry.document.title,"format":entry.document.format,"has_attachment":entry.document.attachment_id.is_some(),"applicable_environments":entry.document.applicable_environments},
             "parser":parser,"original_sha256":entry.input_digest,"content_sha256":content_sha256,
             "approval_digest":entry.digest,"decision":entry.decision,"reason":entry.reason,
             "prepare_job_id":entry.prepare_job,"publish_job_id":draft.publish_job,
@@ -643,11 +645,27 @@ pub(crate) async fn evidence_is_live(tx: &mut SqliteTx, sources: &[ReviewSource]
     Ok(true)
 }
 
+fn normalize_environments(document: &mut ReviewDocument) -> Result<()> {
+    document.applicable_environments.sort_unstable();
+    if document
+        .applicable_environments
+        .windows(2)
+        .any(|pair| pair[0] == pair[1])
+    {
+        return Err(AppError::Invalid("duplicate applicable environment".into()));
+    }
+    Ok(())
+}
+
 pub(crate) fn seal(draft: &Review, entry: &Revision, plan: &PreparedReview) -> String {
-    hash(json!({"draft":draft.id,"library":draft.knowledge_base_id,"author":draft.author,"asset":draft.asset_id,
+    let mut sealed = json!({"draft":draft.id,"library":draft.knowledge_base_id,"author":draft.author,"asset":draft.asset_id,
         "base_version":draft.base_version,"base_hash":draft.base_hash,"revision":draft.revision,"policy":entry.policy_version,
         "title":entry.document.title,"format":entry.document.format,"attachment":entry.document.attachment_id,
-        "original":entry.input_digest,"plan":plan}).to_string())
+        "original":entry.input_digest,"plan":plan});
+    if !entry.document.applicable_environments.is_empty() {
+        sealed["applicable_environments"] = json!(entry.document.applicable_environments);
+    }
+    hash(sealed.to_string())
 }
 
 pub(crate) async fn check_review_snapshot(
