@@ -687,7 +687,8 @@ impl Service {
                 {
                     return Err(AppError::Conflict("knowledge review policy changed".into()));
                 }
-                crate::knowledge_review::service::check_baseline(&mut tx, &draft).await?;
+                crate::knowledge_review::service::check_baseline(&mut tx, &draft, &entry.document)
+                    .await?;
             }
         }
         if row["operation"] == "ingest" || row["operation"] == "restore" {

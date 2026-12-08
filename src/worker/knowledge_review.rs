@@ -159,7 +159,7 @@ async fn require_preparing(
     {
         return Err(changed());
     }
-    check_baseline(tx, draft).await
+    check_baseline(tx, draft, &entry.document).await
 }
 
 pub(crate) async fn guard_publication(

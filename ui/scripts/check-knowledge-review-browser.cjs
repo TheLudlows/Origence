@@ -153,7 +153,12 @@ async function run() {
     for (const environment of ["正式", "预发", "测试"]) {
       assert.equal(await restore.getByLabel(environment, { exact: true }).isChecked(), false);
     }
+    const noScope = restore.getByLabel("确认此修订不标注任何适用环境", { exact: true });
+    assert.equal(await noScope.isChecked(), false);
+    await restore.getByRole("button", { name: "创建知识评审稿", exact: true }).click();
+    await restore.getByText("请选择适用环境，或确认此修订不标注任何适用环境。", { exact: true }).waitFor();
     await restore.getByLabel("测试", { exact: true }).check();
+    assert.equal(await noScope.isVisible(), false);
     const [restored] = await Promise.all([
       a.waitForResponse(r => isWrite(r, "/knowledge-reviews")),
       named(a, "创建知识评审稿").click(),

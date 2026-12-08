@@ -2,8 +2,8 @@
 use origence::{
     error::AppError,
     knowledge_review::{
-        KnowledgeReviewAction, KnowledgeReviewDecision, KnowledgeReviewPolicyUpdate,
-        NewKnowledgeReview, ReviewAction, ReviewDocument,
+        EditKnowledgeReview, KnowledgeReviewAction, KnowledgeReviewDecision,
+        KnowledgeReviewPolicyUpdate, NewKnowledgeReview, ReviewAction, ReviewDocument,
     },
     models::Models,
     service::Service,
@@ -21,7 +21,7 @@ struct Room {
     admin: String,
     space: Uuid,
     library: Uuid,
-    environments: Vec<KnowledgeEnvironment>,
+    environments: Option<Vec<KnowledgeEnvironment>>,
 }
 
 fn id(row: &Value, key: &str) -> Uuid {
@@ -60,7 +60,7 @@ impl Room {
             admin,
             space: scope.workspace_id,
             library,
-            environments: Vec::new(),
+            environments: None,
         }
     }
     async fn policy(&self, s: &Service, version: i64, required: bool) {
@@ -168,6 +168,108 @@ async fn open(path: &Path) -> Service {
     Service::open_with_anyseek(path, Models::disabled(), crate::config())
         .await
         .unwrap()
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "embedded-anyseek"),
+    ignore = "requires the isolated real AnySeek fixture"
+)]
+async fn tagged_review_update_requires_an_explicit_environment_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let service = open(dir.path()).await;
+    let mut room = Room::create(&service).await;
+    room.environments = Some(vec![KnowledgeEnvironment::Production]);
+    let first = room
+        .approve(&service, None, None, "scopechoice first")
+        .await;
+    let asset = id(&room.publish(&service, first, "scope-v1").await, "asset_id");
+    assert!(worker::process_next(&service).await.unwrap());
+
+    let omitted = ReviewDocument {
+        title: "Operations handbook".into(),
+        format: "text".into(),
+        content: Some("scopechoice incoming edit".into()),
+        attachment_id: None,
+        applicable_environments: None,
+    };
+    let result = service
+        .create_knowledge_review(
+            &room.auth,
+            "scope-new-omitted",
+            NewKnowledgeReview {
+                knowledge_base_id: room.library,
+                asset_id: Some(asset),
+                expected_version: Some(1),
+                document: omitted.clone(),
+            },
+        )
+        .await;
+    assert!(matches!(result, Err(AppError::Invalid(message))
+        if message.contains("document.applicable_environments")));
+
+    let keep = room
+        .approve(&service, Some(asset), Some(1), "scopechoice keeps scope")
+        .await;
+    let result = service
+        .edit_knowledge_review(
+            &room.auth,
+            "scope-revision-omitted",
+            keep,
+            EditKnowledgeReview {
+                expected_revision: 1,
+                document: omitted,
+            },
+        )
+        .await;
+    assert!(matches!(result, Err(AppError::Invalid(message))
+        if message.contains("document.applicable_environments")));
+    assert_eq!(
+        service.get(&room.auth, asset, None).await.unwrap()["version"],
+        1
+    );
+    room.publish(&service, keep, "scope-v2").await;
+    assert!(worker::process_next(&service).await.unwrap());
+
+    let search = |environment: Option<&str>| {
+        serde_json::from_value(serde_json::json!({
+            "query": "scopechoice", "knowledge_base_id": room.library, "environment": environment,
+        }))
+        .unwrap()
+    };
+    assert_eq!(
+        service
+            .search(&room.auth, search(Some("production")))
+            .await
+            .unwrap()["hits"][0]["version"],
+        2
+    );
+    room.environments = Some(vec![]);
+    let clear = room
+        .approve(&service, Some(asset), Some(2), "scopechoice removes scope")
+        .await;
+    assert_eq!(
+        service.get(&room.auth, asset, None).await.unwrap()["applicable_environments"],
+        serde_json::json!(["production"])
+    );
+    room.publish(&service, clear, "scope-v3").await;
+    assert!(worker::process_next(&service).await.unwrap());
+    assert_eq!(
+        service
+            .search(&room.auth, search(Some("production")))
+            .await
+            .unwrap()["hits"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        service.search(&room.auth, search(None)).await.unwrap()["hits"][0]["version"],
+        3
+    );
+    assert_eq!(
+        service.get(&room.auth, asset, Some(2)).await.unwrap()["applicable_environments"],
+        serde_json::json!(["production"])
+    );
+    service.engine.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -526,7 +628,7 @@ async fn review_recovers_same_job_after_embedded_index_shutdown() {
     let service = open(dir.path()).await;
     let mut room = Room::create(&service).await;
     room.policy(&service, 1, true).await;
-    room.environments = vec![KnowledgeEnvironment::Production];
+    room.environments = Some(vec![KnowledgeEnvironment::Production]);
     let draft = room
         .approve(
             &service,
@@ -538,7 +640,7 @@ async fn review_recovers_same_job_after_embedded_index_shutdown() {
     let first = room.publish(&service, draft, "v1").await;
     let asset = id(&first, "asset_id");
     assert!(worker::process_next(&service).await.unwrap());
-    room.environments = vec![KnowledgeEnvironment::Staging];
+    room.environments = Some(vec![KnowledgeEnvironment::Staging]);
     let draft = room
         .approve(
             &service,

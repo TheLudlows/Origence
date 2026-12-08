@@ -88,8 +88,9 @@ export function editor(
     : undefined;
   const review = input("", "", "checkbox");
   const publishedEnvironments = asset?.applicable_environments ?? [];
-  const environments = environmentPicker(restoreFrom ? [] : publishedEnvironments);
-  review.checked = !!restoreFrom || publishedEnvironments.length > 0;
+  const selectEnvironment = publishedEnvironments.length > 0;
+  const environments = environmentPicker(restoreFrom ? [] : publishedEnvironments, selectEnvironment);
+  review.checked = !!restoreFrom || selectEnvironment;
   review.disabled = review.checked;
   const updateReview = () => {
     environments.group.hidden = !review.checked;
@@ -231,6 +232,10 @@ export function editor(
             }
           }
           if (forReview && !book) throw new Error("评审稿需要命名知识库。");
+          const chosen = environments.value();
+          const clear = environments.confirmsEmpty();
+          if (forReview && selectEnvironment && !chosen.length && !clear)
+            throw new Error("请选择适用环境，或确认此修订不标注任何适用环境。");
           let attachment: { file: File; key: string } | undefined;
           if (selected) {
             if (selected.size > 10 * 1024 * 1024) throw new Error("文件不能超过 10 MiB");
@@ -240,9 +245,8 @@ export function editor(
             failureLabel = "未能确认文件上传";
           }
           if (forReview) {
-            const document: Record<string, unknown> = {
-              title, format: documentFormat, applicable_environments: environments.value(),
-            };
+            const document: Record<string, unknown> = { title, format: documentFormat };
+            if (chosen.length || clear) document.applicable_environments = chosen;
             if (attachment) {
               document.attachment_id = (await uploadReviewAttachment(base, attachment.file, documentFormat, ctx.signal, attachment.key)).attachment_id;
             } else document.content = text;

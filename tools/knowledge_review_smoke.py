@@ -86,9 +86,9 @@ class ReviewFixture:
         upload=self.member(f"/v1/knowledge-review-files?name=handbook.{format}&format={format}",raw)
         return {"title":title,"format":format,"attachment_id":upload["attachment_id"]},raw
 
-    def draft(self, document, asset=None, expected=None, library=None, key=None):
+    def draft(self, document, asset=None, expected=None, library=None, key=None, status=200):
         return self.member("/v1/knowledge-reviews", {"knowledge_base_id":library or self.library,
-            "asset_id":asset,"expected_version":expected,"document":document},key=key)
+            "asset_id":asset,"expected_version":expected,"document":document},key=key,status=status)
 
     def submit(self, id, revision=1, key=None):
         return self.member(f"/v1/knowledge-reviews/{id}/action", {"expected_revision":revision,"action":"submit"},key=key)
@@ -312,9 +312,18 @@ def exercise_environments(host, admin):
              "format": "text", "content": query}, status=409)
     f.member("/v1/assets/" + asset + "/restore", {"target_version": 1, "expected_version": 1,
              "reason": "Scope must be reviewed"}, status=409)
+    omitted = {field: value for field, value in v2.items() if field != "applicable_environments"}
+    for document in (omitted, {**omitted, "applicable_environments": None}):
+        error = f.draft(document, asset, 1, status=422)
+        assert "document.applicable_environments" in error["error"]["message"]
+    evidence("production", asset, 1, ["production", "staging"])
 
     second, digest1 = approve({**v2, "applicable_environments": ["staging"]}, asset, 1)
     competitor, _ = approve({**v2, "applicable_environments": ["production"]}, asset, 1)
+    error = f.member(f"/v1/knowledge-reviews/{second}", {"expected_revision": 1, "document": omitted},
+                     method="PUT", status=422)
+    assert "document.applicable_environments" in error["error"]["message"]
+    assert f.read(second)["approval_digest"] == digest1
     f.member(f"/v1/knowledge-reviews/{second}", {"expected_revision": 1, "document": v2}, method="PUT")
     f.job(f.submit(second, 2))
     updated = f.read(second)

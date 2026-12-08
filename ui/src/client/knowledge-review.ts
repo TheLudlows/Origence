@@ -12,7 +12,7 @@ type Quote = { quote: string; page?: number; line?: number; quote_truncated?: bo
 type Source = { asset: string; version: number; source_event_id: string };
 type Draft = ReviewReceipt & {
   state: string; can_edit: boolean; current_revision: number; base_version: number | null; knowledge_base_id: string;
-  document: { title: string; format: string; applicable_environments?: KnowledgeEnvironment[] }; parser: string | null; original_sha256: string; content_sha256?: string;
+  document: { title: string; format: string; applicable_environments?: KnowledgeEnvironment[] | null }; parser: string | null; original_sha256: string; content_sha256?: string;
   approval_digest: string | null; reason: string | null; prepare_job_id?: string; publish_job_id?: string;
   published_asset_id?: string; parts: Part[]; next_after: number | null; evidence_stale: boolean;
   evidence?: {
@@ -25,17 +25,29 @@ const stages: Record<string, string> = { draft: "草稿", preparing: "准备差�
 
 export const environmentLabels = { production: "正式", staging: "预发", test: "测试" } satisfies Record<KnowledgeEnvironment, string>;
 
-export function environmentPicker(selected: KnowledgeEnvironment[] = []) {
+export function environmentPicker(selected: KnowledgeEnvironment[] = [], confirmEmpty = false) {
   const choices = (Object.keys(environmentLabels) as KnowledgeEnvironment[]).map(environment => {
     const control = input("", "", "checkbox");
     control.checked = selected.includes(environment);
     return { environment, control };
   });
+  const value = () => choices.filter(({ control }) => control.checked).map(({ environment }) => environment);
+  const clear = input("", "", "checkbox");
+  const confirmation = confirmEmpty ? field("确认此修订不标注任何适用环境", clear) : null;
+  if (confirmation) {
+    const refresh = () => {
+      confirmation.hidden = value().length > 0;
+      if (confirmation.hidden) clear.checked = false;
+    };
+    for (const { control } of choices) control.addEventListener("change", refresh);
+    refresh();
+  }
   const group = el("fieldset", "",
     el("legend", "", "整份文档适用环境"),
     ...choices.map(({ environment, control }) => field(environmentLabels[environment], control)),
+    confirmation,
     el("p", "muted", "可多选。仅标注适用于所选环境的整份文档；不同条款适用范围不一致时请拆分文档。"));
-  return { group, value: () => choices.filter(({ control }) => control.checked).map(({ environment }) => environment) };
+  return { group, value, confirmsEmpty: () => clear.checked };
 }
 
 export async function documentDigest(file: File) {
@@ -106,9 +118,13 @@ export async function knowledgeReviewPage(root: HTMLElement, id: string, ctx: Vi
     more.hidden = next === null;
     const job = el("div");
     const evidence = renderEvidence(draft, ctx);
-    const selectedEnvironments = draft.document.applicable_environments ?? [];
+    const recordedEnvironments = draft.document.applicable_environments;
+    const selectedEnvironments = recordedEnvironments ?? [];
     view.replaceChildren(panel(draft.document.title, details,
       el("p", "muted", "整份文档适用环境 " + (selectedEnvironments.map(scope => environmentLabels[scope]).join("、") || "未标注")),
+      draft.base_version && recordedEnvironments?.length === 0
+        ? el("p", "muted", "此修订明确选择不标注任何适用环境。")
+        : null,
       el("p", "muted", `知识库 ${draft.knowledge_base_id}`),
       el("p", "mono", `原件 SHA-256 ${draft.original_sha256}`),
       draft.parser ? el("p", "muted", `${draft.parser} · 正文 SHA-256 ${draft.content_sha256}`) : null,
@@ -120,12 +136,18 @@ export async function knowledgeReviewPage(root: HTMLElement, id: string, ctx: Vi
       const content = el("textarea");
       const file = input("", "", "file");
       file.accept = ".txt,.md,.markdown,.pdf";
-      const environments = environmentPicker(selectedEnvironments);
+      const environments = environmentPicker(selectedEnvironments, draft.base_version !== null);
       view.append(panel("新建修订", form(() => run(async () => {
         const selected = file.files?.[0];
-        const document = { title: title.value, format: format.value, applicable_environments: environments.value() } as {
-          title: string; format: string; applicable_environments: KnowledgeEnvironment[]; content?: string; attachment_id?: string;
-        };
+        const chosen = environments.value();
+        const clear = environments.confirmsEmpty();
+        if (!chosen.length && !clear && selectedEnvironments.length)
+          throw new Error("请选择适用环境，或确认此修订不标注任何适用环境。");
+        const document: {
+          title: string; format: string; applicable_environments?: KnowledgeEnvironment[]; content?: string; attachment_id?: string;
+        } = { title: title.value, format: format.value };
+        if (chosen.length || clear || recordedEnvironments?.length === 0)
+          document.applicable_environments = chosen;
         if (selected) {
           if (selected.size > 10 * 1024 * 1024) throw new Error("文件不能超过 10 MiB");
           const digest = await documentDigest(selected);

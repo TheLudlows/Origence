@@ -132,6 +132,7 @@ impl Service {
             (Some(asset), Some(version)) if (1..i32::MAX).contains(&version) => {
                 tx.require_content_owner("asset", asset).await?;
                 let view = current_baseline(&mut tx, library, asset, version).await?;
+                require_environment_selection(&mut tx, &view, &input.document).await?;
                 Some(view.content_hash)
             }
             _ => {
@@ -189,7 +190,7 @@ impl Service {
         if draft.revision != input.expected_revision || draft.publish_job.is_some() {
             return Err(changed());
         }
-        check_baseline(&mut tx, &draft).await?;
+        check_baseline(&mut tx, &draft, &input.document).await?;
         let original_digest = inspect_document(&mut tx, draft.author, &input.document).await?;
         let revision = draft.revision.checked_add(1).ok_or_else(changed)?;
         tx.write_review_revision(id, revision, &input.document, &original_digest)
@@ -380,7 +381,7 @@ impl Service {
                 if draft.state != "draft" {
                     return Err(changed());
                 }
-                check_baseline(&mut tx, &draft).await?;
+                check_baseline(&mut tx, &draft, &entry.document).await?;
                 let policy = tx.knowledge_review_policy(draft.knowledge_base_id).await?;
                 let job = Self::enqueue(
                     &mut tx,
@@ -612,9 +613,32 @@ async fn current_baseline(
     review_source(tx, asset, Some(version)).await
 }
 
+async fn require_environment_selection(
+    tx: &mut SqliteTx,
+    baseline: &ReviewSource,
+    document: &ReviewDocument,
+) -> Result<()> {
+    if document.applicable_environments.is_none()
+        && !tx
+            .published_knowledge_environments(
+                baseline.asset,
+                baseline.version,
+                baseline.source_event_id,
+            )
+            .await?
+            .is_empty()
+    {
+        return Err(AppError::Invalid(
+            "set document.applicable_environments to keep or change the current scope; use [] to remove it".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) async fn check_baseline(
     tx: &mut SqliteTx,
     draft: &Review,
+    document: &ReviewDocument,
 ) -> Result<Option<ReviewSource>> {
     let Some(asset) = draft.asset_id else {
         return Ok(None);
@@ -629,6 +653,7 @@ pub(crate) async fn check_baseline(
     if Some(source.content_hash.as_str()) != draft.base_hash.as_deref() {
         return Err(changed());
     }
+    require_environment_selection(tx, &source, document).await?;
     Ok(Some(source))
 }
 
@@ -646,12 +671,11 @@ pub(crate) async fn evidence_is_live(tx: &mut SqliteTx, sources: &[ReviewSource]
 }
 
 fn normalize_environments(document: &mut ReviewDocument) -> Result<()> {
-    document.applicable_environments.sort_unstable();
-    if document
-        .applicable_environments
-        .windows(2)
-        .any(|pair| pair[0] == pair[1])
-    {
+    let Some(environments) = &mut document.applicable_environments else {
+        return Ok(());
+    };
+    environments.sort_unstable();
+    if environments.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err(AppError::Invalid("duplicate applicable environment".into()));
     }
     Ok(())
@@ -662,8 +686,8 @@ pub(crate) fn seal(draft: &Review, entry: &Revision, plan: &PreparedReview) -> S
         "base_version":draft.base_version,"base_hash":draft.base_hash,"revision":draft.revision,"policy":entry.policy_version,
         "title":entry.document.title,"format":entry.document.format,"attachment":entry.document.attachment_id,
         "original":entry.input_digest,"plan":plan});
-    if !entry.document.applicable_environments.is_empty() {
-        sealed["applicable_environments"] = json!(entry.document.applicable_environments);
+    if let Some(environments) = &entry.document.applicable_environments {
+        sealed["applicable_environments"] = json!(environments);
     }
     hash(sealed.to_string())
 }
@@ -686,7 +710,7 @@ pub(crate) async fn check_review_snapshot(
     {
         return Err(changed());
     }
-    check_baseline(tx, draft).await?;
+    check_baseline(tx, draft, &entry.document).await?;
     if !evidence_is_live(tx, &plan.evidence_sources).await? {
         return Err(changed());
     }
