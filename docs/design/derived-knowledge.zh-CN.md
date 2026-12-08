@@ -16,7 +16,7 @@
 
 ## 操作与预算
 
-部署管理员使用 `PUT /admin/deployment/workspaces/{workspace}/knowledge-bases/{library}/derived/wiki`，附 Idempotency-Key，示例请求体为 `{"expected_revision":0,"enabled":true,"recipe":"fixture-v1"}`。图谱使用独立类型和修订。回退时以现行修订提交 enabled 为 false。重新开启产生新策略代。已注册编译器需匹配精确配方。使用 `GET /v1/knowledge-bases/{library}/derived/{kind}` 读策略，附 `?asset_id=...` 读获授权资产分片的状态和作业。状态包括 disabled、idle、pending、building、ready、failed、degraded、superseded。ready 仅指清单已封存；每次读仍复核来源。原文保有独立作业和回执。
+部署管理员使用 `PUT /admin/deployment/workspaces/{workspace}/knowledge-bases/{library}/derived/wiki`，附 Idempotency-Key，示例请求体为 `{"expected_revision":0,"enabled":true,"recipe":"wiki-claims:v1"}`。图谱使用独立类型和修订。回退时以现行修订提交 enabled 为 false。重新开启产生新策略代。已注册编译器需匹配精确配方。使用 `GET /v1/knowledge-bases/{library}/derived/{kind}` 读策略，附 `?asset_id=...` 读获授权资产分片的状态和作业。状态包括 disabled、idle、pending、building、ready、failed、degraded、superseded。ready 仅指清单已封存；每次读仍复核来源。原文保有独立作业和回执。
 
 每代最多 32 条陈述或边、128 个来源引用，每条最多 8 个查找键、4 个替代组，每组最多 8 个必要引用。单条引文不超过 8192 个 UTF-8 字节，清单 JSON 上限 128 KiB。现有单 Worker 领任务时优先处理普通作业；已开始编译的协作式超时为 20 秒，无法硬中断操作系统中的阻塞任务。由适配器复用已有的有界解析和模型调用，核算调用量。新代可以替代尚未完成的旧代，可根据其作业回执核对。历史清单压缩、企业成本上限、真实模型质量和生产灰度均待单独验收。
 
