@@ -1,0 +1,283 @@
+"""Exercise the directory sync CLI against a disposable real Origence host."""
+import argparse
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+from threading import Thread
+from urllib.error import HTTPError
+from urllib.request import ProxyHandler, Request, build_opener
+
+from knowledge_review_smoke import ADMIN, ReviewFixture, text_pdf
+from mcp_smoke import Host, fixture_directory, isolated_env
+
+SCRIPT = Path(__file__).with_name("directory_sync.py")
+
+
+@contextmanager
+def replay_proxy():
+    class Handler(BaseHTTPRequestHandler):
+        def handle_request(self):
+            sample = self.server
+            headers = {k: v for k, v in self.headers.items() if k.lower() in
+                       {"authorization", "x-origence-workspace", "content-type", "idempotency-key"}}
+            body = self.rfile.read(int(self.headers["Content-Length"])) if "Content-Length" in self.headers else None
+            try:
+                response = sample.opener.open(Request(sample.upstream + self.path, body, headers,
+                                                      method=self.command), timeout=10)
+            except HTTPError as error:
+                response = error
+            with response:
+                data = response.read()
+                status = response.status
+            if self.command == "POST":
+                sample.post_paths.append(self.path)
+            if sample.lose_receipt and self.command == "POST" and self.path == "/v1/knowledge" and status == 200:
+                sample.lose_receipt = False
+                sample.lost = json.loads(data)
+                self.close_connection = True
+                self.connection.shutdown(socket.SHUT_RDWR)
+                return
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        do_GET = do_POST = do_PUT = handle_request
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        server.opener = build_opener(ProxyHandler({}))
+        server.lose_receipt = False
+        server.lost = None
+        server.post_paths = []
+        server.url = f"http://127.0.0.1:{server.server_port}"
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+
+def invoke(proxy, folder, state, workspace, library, owner, expected=0, args=()):
+    run = subprocess.run([sys.executable, str(SCRIPT), "--directory", str(folder), "--state", str(state),
+                          "--workspace", workspace, "--library", library, "--server", proxy.url, *args],
+                         env=dict(os.environ, OC_WORKSPACE_KEY=owner), capture_output=True, text=True, timeout=40)
+    assert run.returncode == expected and owner not in run.stdout + run.stderr, (
+        run.returncode, run.stdout, run.stderr)
+    if not run.stdout:
+        return run.stderr
+    return {row["path"]: row for row in json.loads(run.stdout)}
+
+
+def exercise(host, proxy, root, admin):
+    probe = ReviewFixture(host, admin)
+    directory, manifest = root / "directory", root / "binding.json"
+    directory.mkdir()
+    guide = directory / "a-guide.txt"
+    old = "directionsyncpolicy original limit 100\n"
+    new = "directionsyncpolicy updated limit 80\n"
+    guide.write_text(old, encoding="utf-8")
+    pdf = directory / "b-manual.pdf"
+    original_pdf = text_pdf(["directories portable policy 100"])
+    pdf.write_bytes(original_pdf)
+    if os.name != "nt":
+        outside = root / "outside"
+        outside.mkdir()
+        (outside / "untested-scope.txt").write_text("must stay outside the binding", encoding="utf-8")
+        (directory / "external.txt").symlink_to(outside / "untested-scope.txt")
+        (directory / "external-folder").symlink_to(outside, target_is_directory=True)
+    input_args = (proxy, directory, manifest, probe.space, probe.library, probe.owner)
+    first = invoke(*input_args)
+    assert set(first) == {"a-guide.txt", "b-manual.pdf"}
+    assert {line["state"] for line in first.values()} == {"published"}
+    guide_id = first["a-guide.txt"]["asset_id"]
+    first_source = first["a-guide.txt"]["source_event_id"]
+    pdf_id = first["b-manual.pdf"]["asset_id"]
+    posts = len(proxy.post_paths)
+    assert {line["state"] for line in invoke(*input_args).values()} == {"unchanged"}
+    assert len(proxy.post_paths) == posts
+
+    # Accepted write with the response discarded by this local loopback peer.
+    guide.write_text(new, encoding="utf-8")
+    extra = directory / "c-new.md"
+    extra.write_text("# Added\ncontentsyncmarkdown\n", encoding="utf-8")
+    proxy.lose_receipt = True
+    lost = invoke(*input_args, expected=1)
+    assert lost["a-guide.txt"]["state"] == "error" and lost["c-new.md"]["state"] == "published"
+    assert probe.job(proxy.lost)["result"]["version"] == 2
+    replayed = invoke(*input_args)
+    assert replayed["a-guide.txt"]["asset_id"] == guide_id
+    assert replayed["a-guide.txt"]["source_id"] == first["a-guide.txt"]["source_id"]
+    assert replayed["a-guide.txt"]["version"] == 2
+    assert replayed["a-guide.txt"]["source_event_id"] == proxy.lost["source_event_id"] != first_source
+    assert probe.member(f"/v1/assets/{guide_id}?version=1")["content"] == old
+    assert probe.member(f"/v1/assets/{guide_id}")["content"] == new
+
+    pdf.write_bytes(b"%PDF-1.4 invalid fixture")
+    failure = invoke(*input_args, expected=1)
+    assert failure["b-manual.pdf"]["state"] == "failed"
+    assert failure["b-manual.pdf"]["error_code"] == "INVALID_ARGUMENT"
+    assert probe.member(f"/v1/assets/{pdf_id}")["version"] == 1
+    assert probe.member("/v1/events/" + first["b-manual.pdf"]["source_event_id"])["kind"] == "knowledge"
+    unchanged_failure = invoke(*input_args, expected=1)
+    assert unchanged_failure["b-manual.pdf"]["job_id"] == failure["b-manual.pdf"]["job_id"]
+
+    pdf.write_bytes(original_pdf)
+    guide.write_text(old, encoding="utf-8")
+    extra.unlink()
+    rolled = invoke(*input_args)
+    assert (rolled["a-guide.txt"]["asset_id"], rolled["a-guide.txt"]["version"]) == (guide_id, 3)
+    assert rolled["b-manual.pdf"]["state"] == "unchanged"
+    assert rolled["c-new.md"]["state"] == "absent"
+    assert probe.member(f"/v1/assets/{guide_id}")["content"] == old
+    assert probe.member(f"/v1/assets/{guide_id}?version=2")["content"] == new
+    assert probe.member("/v1/assets/" + lost["c-new.md"]["asset_id"])["version"] == 1
+
+    # A same-workspace member cannot adopt another binding. The other workspace
+    # cannot use this library at all.
+    before = len(proxy.post_paths)
+    denied = invoke(proxy, directory, root / "foreign.json", probe.other, probe.library, probe.foreign, expected=1)
+    assert "HTTP 404" in denied
+    other_credential = invoke(proxy, directory, manifest, probe.space, probe.library, probe.reader, expected=1)
+    assert "another source" in other_credential and len(proxy.post_paths) == before
+
+    opt_in = root / "optional-review"
+    opt_in.mkdir()
+    (opt_in / "optional.txt").write_text("An optional review lives in an ordinary library.", encoding="utf-8")
+    optional = invoke(proxy, opt_in, root / "optional.json", probe.space, probe.library,
+                      probe.owner, expected=2, args=("--review",))["optional.txt"]
+    assert optional["state"] == "awaiting_review" and probe.read(optional["draft_id"])["state"] == "draft"
+
+    policy = f"{ADMIN}/{probe.space}/knowledge-bases/{probe.sibling}/review-policy"
+    probe.request(admin, policy, {"required": True, "expected_version": 1}, method="PUT")
+    review_dir = root / "review-input"
+    review_dir.mkdir()
+    review_file = review_dir / "controlled.md"
+    review_file.write_text("# Manual\ncontrolledsync scoped value 100\n", encoding="utf-8")
+    review_args = (proxy, review_dir, root / "review-binding.json", probe.space, probe.sibling, probe.owner)
+    receipt = invoke(*review_args, expected=2)["controlled.md"]
+    assert receipt["state"] == "awaiting_review"
+    draft = receipt["draft_id"]
+    assert probe.read(draft)["state"] == "draft"
+    assert not probe.member(f"/v1/assets?kind=knowledge&knowledge_base_id={probe.sibling}")["items"]
+    assert invoke(*review_args, expected=2)["controlled.md"]["draft_id"] == draft
+    probe.job(probe.submit(draft))
+    probe.decide(probe.read(draft))
+    assert invoke(*review_args, expected=2)["controlled.md"]["state"] == "awaiting_review"
+    assert not probe.member(f"/v1/assets?kind=knowledge&knowledge_base_id={probe.sibling}")["items"]
+    probe.job(probe.publish(draft))
+    published = invoke(*review_args)["controlled.md"]
+    assert published["state"] == "published" and published["version"] == 1
+    assert published["source_id"] == receipt["source_id"]
+    review_file.write_text("# Manual\ncontrolledsync scoped value 80\n", encoding="utf-8")
+    v2 = invoke(*review_args, expected=2)["controlled.md"]
+    assert probe.read(v2["draft_id"])["base_version"] == 1
+    probe.job(probe.submit(v2["draft_id"]))
+    probe.decide(probe.read(v2["draft_id"]), approve=False)
+    assert invoke(*review_args, expected=1)["controlled.md"]["state"] == "review_rejected"
+    assert probe.member("/v1/assets/" + published["asset_id"])["version"] == 1
+    review_file.write_text("# Manual\ncontrolledsync scoped value 75\n", encoding="utf-8")
+    edited = invoke(*review_args, expected=2)["controlled.md"]
+    assert edited["draft_id"] == v2["draft_id"]
+    assert probe.read(edited["draft_id"])["revision"] == 2
+    probe.job(probe.submit(edited["draft_id"], 2))
+    probe.decide(probe.read(edited["draft_id"]))
+    probe.job(probe.publish(edited["draft_id"], 2))
+    recovered = invoke(*review_args)["controlled.md"]
+    assert (recovered["asset_id"], recovered["version"]) == (published["asset_id"], 2)
+    assert "value 75" in probe.member("/v1/assets/" + published["asset_id"])["content"]
+    return input_args, probe.owner, guide_id, old
+
+
+def stage_synthetic_issues(directory, pages):
+    """Fixture only. Model a complete authorized snapshot before staging files."""
+    cursor, consecutive_retry = "first", False
+    documents = {}
+    for expected_cursor, status, next_cursor, issues in pages:
+        assert cursor == expected_cursor
+        if status == 429 and not consecutive_retry:
+            consecutive_retry = True
+            continue
+        if status != 200:
+            return False
+        consecutive_retry = False
+        for issue in issues:
+            if "pull_request" not in issue:
+                documents[f"repo-42-issue-{issue['id']}.md"] = issue["title"] + "\n" + issue["body"]
+        cursor = next_cursor
+        if cursor is None:
+            for name, body in documents.items():
+                (directory / name).write_text(body, encoding="utf-8")
+            return True
+    assert cursor is not None
+    return False
+
+
+def exercise_saas(host, proxy, root, admin):
+    fixture = ReviewFixture(host, admin)
+    staging = root / "synthetic-issues"
+    staging.mkdir()
+    inputs = (proxy, staging, root / "synthetic-issues.json", fixture.space, fixture.library, fixture.owner)
+    a = {"id": 1001, "title": "Original incident title", "body": "Synthetic operations context."}
+    b = {"id": 1002, "title": "Second page incident", "body": "Synthetic second page."}
+    pr = {"id": 1003, "title": "Pull request", "body": "Not within this source contract", "pull_request": {}}
+    assert stage_synthetic_issues(staging, [("first", 200, "opaque-next", [a]),
+        ("opaque-next", 429, None, []), ("opaque-next", 200, None, [b, pr])])
+    first = invoke(*inputs)
+    assert set(first) == {"repo-42-issue-1001.md", "repo-42-issue-1002.md"}
+
+    changed = {**a, "title": "Renamed without touching the SaaS identity"}
+    assert stage_synthetic_issues(staging, [("first", 200, None, [changed, b])])
+    second = invoke(*inputs)
+    before = first["repo-42-issue-1001.md"]
+    after = second["repo-42-issue-1001.md"]
+    assert (before["asset_id"], before["source_id"], before["version"]) == (after["asset_id"], after["source_id"], 1)
+    assert after["version"] == 2 and second["repo-42-issue-1002.md"]["state"] == "unchanged"
+    target = "/v1/assets/" + after["asset_id"]
+    posts = len(proxy.post_paths)
+    assert not stage_synthetic_issues(staging, [("first", 200, "next", [{**a, "body": "Incomplete page"}]),
+                                               ("next", 403, None, [])])
+    assert (staging / "repo-42-issue-1001.md").read_text() == changed["title"] + "\n" + changed["body"]
+    asset = fixture.member(target)
+    assert asset["version"] == 2 and len(proxy.post_paths) == posts
+    fixture.request(fixture.foreign, target, status=404)
+    fixture.member("/v1/events/" + after["source_event_id"], {}, method="DELETE")
+    fixture.member(target, status=404)
+    print("PASS: synthetic SaaS paging, retry and revocation with real downstream publication")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", required=True)
+    args = parser.parse_args()
+    with fixture_directory("origence-directory-sync-") as root, replay_proxy() as proxy:
+        data = root / "data"
+        data.mkdir()
+        env = isolated_env(str(data))
+        serve = () if "OC_ANYSEEK_URL" in env else ("--local",)
+        with Host(str(Path(args.binary).resolve()), env, "", [], serve) as host:
+            proxy.upstream = host.base
+            admin = (data / "deployment-admin.key").read_text().strip()
+            original, token, guide, old = exercise(host, proxy, root, admin)
+            exercise_saas(host, proxy, root, admin)
+            host.check_stderr()
+        with Host(str(Path(args.binary).resolve()), env, token, [token], serve) as host:
+            proxy.upstream = host.base
+            assert host.request("/v1/assets/" + guide)["content"] == old
+            assert {row["state"] for row in invoke(*original).values()} == {"absent", "unchanged"}
+            host.check_stderr()
+    print("PASS: real directory CLI, idempotent replay, parser failure, review, scope, rollback and reopen")
+
+
+if __name__ == "__main__":
+    main()

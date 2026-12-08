@@ -158,6 +158,22 @@ Mutations require `Idempotency-Key`. The preparation job returns `review_ready`.
 
 Preparation freezes parsed text and source locators. The comparison uses lines for text and Markdown and pages for PDFs. The same-base check selects up to eight published candidates in asset order and checks at most 2,000 lines per document. It reports up to twelve exact-overlap or possible-conflict hints and identifies incomplete coverage. Numeric comparisons require matching explicit scope and effective date, declared with `Scope:` and `Effective:` (or `范围：` and `生效：`). Reviewers can page through the full parsed text and download the original. The Worker publishes the approved text and checks policy, membership, baseline, and approval again after indexing. The new version receives its own source and remains independent of comparison references once published.
 
+### Manual directory sync
+
+Run `tools/directory_sync.py` from the repository and select a directory, workspace, and named knowledge base. Supply an authorized write-capable workspace Key as `OC_WORKSPACE_KEY`.
+
+```bash
+python3 tools/directory_sync.py --server "$ORIGENCE_URL" \
+  --workspace "$WORKSPACE_ID" --library "$KNOWLEDGE_BASE_ID" \
+  --directory ./manuals --state ./manuals-sync.json
+```
+
+The client verifies the workspace and target base before scanning regular Text, Markdown, and PDF files. It skips symlinks, tracks at most 1,000 files and limits uploads to 10 MiB per file. Use HTTPS for remote servers and HTTP for loopback. Keep the state file outside the selected directory. It binds the source to the server, workspace, base, credential, and directory path. The directory source ID stays stable for a relative path within that binding, and each publication keeps its own server source event. Renames appear as a new path and a missing path. Missing files leave published content available.
+
+Identical bytes produce no new publication. Updates keep the asset ID and check the expected version. To reconcile an uncertain receipt, rerun with the same state file. Restore the exact original bytes first if the local file changed before receipt confirmation. Failed publishing preserves the previous version. Roll back by restoring the earlier file bytes and synchronizing them as a new version under the current authorization, version, and review rules. An external version change or withdrawal causes a conflict.
+
+Review-required bases create author drafts. Pass `--review` to create drafts in an optional-review base. Submit, approve, and explicitly publish through the existing workflow, then synchronize again to reconcile the publication. Correcting a file with a rejected draft creates a revision of that draft. Exit code `0` means complete, `2` means waiting for a job or review, and `1` indicates a failure or conflict.
+
 ### Memory promotion
 
 A member can explicitly select saved versions of memory they own for a private knowledge draft. The target is a named knowledge base in the same workspace. The server verifies the version, SHA-256 digest, live source, and ownership of each selection. The configured drafting model receives only the selected memory text.
