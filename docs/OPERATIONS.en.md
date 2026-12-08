@@ -173,26 +173,25 @@ The owner and publication ledger in `context.db` remain the evidence authority. 
 
 SQLite is compiled into the program, so a separate SQLite service or client library is unnecessary. Writable connections use WAL, `synchronous=FULL`, and foreign-key enforcement. Graceful shutdown waits for the connection thread to finish SQL, roll back, and close the database. Request cancellation may not immediately stop in-flight SQL. A cancelled lease cannot continue subsequent business operations. An already issued COMMIT may complete without acknowledgment. Reuse the original command's idempotency key when retrying to confirm the result. See [storage contract](contracts/storage.en.md#sqlite-and-minimal-metadata) for metadata reduction, format, and read-only WAL checks.
 
-1. Stop the host gracefully. Confirm the process has exited and no offline client holds the data directory.
-2. Copy the **entire** `OC_DATA_DIR` to the backup location, including SQLite and its WAL, the AnySeek binding, blobs, and related files. Record the binary version and non-sensitive model configuration. Include `anyseek/` in embedded mode. For standalone deployments, save a separate same-version backup of the corresponding collections under AnySeek's procedures.
-3. Restore to a separate directory. Run the same-version offline check before starting. Verify readiness, sample get/search, and job state.
+1. Stop the host gracefully. Confirm the process has exited and no offline client holds the data directory. Keep every writer out of SQLite, Blob storage, and AnySeek throughout the backup window.
+2. Copy the **entire** `OC_DATA_DIR`, including SQLite and its WAL, the AnySeek binding, blobs and related files. Record the backup identifiers, file checksums, binary versions and non-sensitive model configuration for that quiescent window. Include `anyseek/` in embedded mode. In standalone mode, save a same-window service archive under AnySeek's procedures and record its backup ID with the Origence directory.
+3. Restore the recorded set to fresh directories. Verify the backup identifiers, file integrity and original binding, then run the same-version offline check. After startup check readiness and sample pinned versions, source locators, original files, permissions, withdrawals and job state.
 
-No online cross-database snapshot protocol is available. Treat SQLite, Blob storage, and AnySeek as a matched set. Backups retain the original bytes from logically deleted sources.
+`/health/ready` reports current dependency readiness. Use the quiescent window and backup records to verify that SQLite, AnySeek and attachments came from the same cut. No online cross-database snapshot protocol is available. Backups retain the original bytes from logically deleted sources.
 
 ### Same-version drill
 
-The [#251 deployment exercise](https://github.com/TheLudlows/Origence/issues/251) restores synthetic data to a fresh directory with the same builds. It verifies two pinned versions, completed publication jobs, original file bytes, source events and search locators, and rejection of a foreign workspace, the old Key after rotation, and a withdrawn source. The drill first tries an incomplete copy without the paired AnySeek data and checks that startup fails.
+The [#251 deployment exercise](https://github.com/TheLudlows/Origence/issues/251) restores synthetic data in the same deployment mode on Linux. It verifies two pinned versions, completed publication jobs, original file bytes, source events and search locators, and rejection of a foreign workspace, the old Key after rotation, and a withdrawn source. The drill checks the startup refusal reason with the paired AnySeek data missing and readiness with the full pair. It supplies a different bootstrap key at restore and verifies that the original deployment administrator can still authenticate.
 
 ```sh
 cargo build --locked --bin origence
 python3 tools/private_archive_smoke.py --paired-backup --binary target/debug/origence
 
-CARGO_TARGET_DIR=target/host cargo build --locked --no-default-features --features host --bin origence
-python3 tools/private_archive_smoke.py --paired-backup --binary target/host/debug/origence \
+python3 tools/private_archive_smoke.py --paired-backup --binary target/debug/origence \
   --anyseek-binary /path/to/pinned/anyseek_server
 ```
 
-For standalone service backups, use the [pinned AnySeek backup API](https://github.com/TheLudlows/anyseek/blob/8b535a7e8d305b1b6c3fbe81070b7c4589690eba/anyseek/src/server/README.en.md#backup-and-restore). After stopping Origence, keep other writes out of AnySeek and call `POST /api/v1/service-backups`, then `POST /api/v1/service-restores`. Save the backup ID and each `operation_id`. If an outcome is unknown, retry the same ID and request body. Restore produces a new, unstarted root. Stop the original AnySeek, start the restored root at the endpoint in the original binding, then start the Origence copy. For retained backups, save the complete service archive alongside the matched Origence directory and manage service credentials separately.
+For standalone service backups, use the [pinned AnySeek backup API](https://github.com/TheLudlows/anyseek/blob/8b535a7e8d305b1b6c3fbe81070b7c4589690eba/anyseek/src/server/README.en.md#backup-and-restore). After stopping Origence, keep other writes out of AnySeek and call `POST /api/v1/service-backups`, then `POST /api/v1/service-restores`. Save the backup ID and each `operation_id`. If an outcome is unknown, retry the same ID and request body. Restore produces a new, unstarted root. Stop the original AnySeek, start the restored root at the endpoint in the original binding, then start the Origence copy. The drill keeps the original AnySeek service root available to the restore API. Recovery after losing that root still needs a separate drill. For retained backups, save the complete service archive alongside the matched Origence directory and manage service credentials separately.
 
 For a manual Windows drill, follow the [native build instructions](WINDOWS-DEV.en.md#start-the-api-and-embedded-anyseek). Start the synthetic instance from a clean checkout in PowerShell.
 
@@ -203,16 +202,39 @@ $env:OC_ENABLE_MODELS = "false"
 .\target\debug\origence.exe serve --local
 ```
 
-From a second terminal, use the [HTTP API](API.en.md) to upload two revisions of one document. Once their jobs finish, record the file hashes, version receipts, and search locator. Confirm that a second workspace's Key is denied, rotate the first Key, then publish and withdraw a separate document source. In the host terminal, stop with Ctrl+C and wait for the process to exit.
+From a second terminal, use the [HTTP API](API.en.md) to upload two revisions of one document. Once their jobs finish, record the file hashes, version receipts, and search locator. Confirm that a second workspace's Key is denied, rotate the first Key, then publish and withdraw a separate document source. Keep the original synthetic deployment administrator Key for the restore check. Stop with Ctrl+C in the host terminal and wait for the process to exit.
 
 ```powershell
-Copy-Item -LiteralPath "$root\source" -Destination "$root\backup" -Recurse
-Copy-Item -LiteralPath "$root\backup" -Destination "$root\restored" -Recurse
-$env:OC_DATA_DIR = "$root\restored"
-.\target\debug\origence.exe serve --local
+& {
+    $ErrorActionPreference = 'Stop'
+    function Get-TreeManifest([string]$directory) {
+        $base = (Get-Item -LiteralPath $directory).FullName
+        $entries = Get-ChildItem -LiteralPath $base -Recurse -Force -File | ForEach-Object {
+            $relative = $_.FullName.Substring($base.Length + 1)
+            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+            "$hash  $relative"
+        } | Sort-Object
+        return ($entries -join [Environment]::NewLine)
+    }
+
+    foreach ($destination in @("$root\backup", "$root\restored")) {
+        if (Test-Path -LiteralPath $destination) { throw "Destination already exists: $destination" }
+    }
+    if (-not (Test-Path -LiteralPath "$root\source\context.db" -PathType Leaf)) {
+        throw 'Source database missing'
+    }
+    $manifest = Get-TreeManifest "$root\source"
+    Copy-Item -LiteralPath "$root\source" -Destination "$root\backup" -Recurse -Force
+    if ((Get-TreeManifest "$root\backup") -cne $manifest) { throw 'Backup files differ from source' }
+    Copy-Item -LiteralPath "$root\backup" -Destination "$root\restored" -Recurse -Force
+    if ((Get-TreeManifest "$root\restored") -cne $manifest) { throw 'Restored files differ from source' }
+    $env:OC_DATA_DIR = "$root\restored"
+    $env:OC_DEPLOYMENT_ADMIN_KEY = 'oc_admin_' + [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+    .\target\debug\origence.exe serve --local
+}
 ```
 
-Compare `/health/ready`, downloaded originals with `Get-FileHash`, both pinned versions, and the same allowed and denied requests after restore. For standalone use the pinned `anyseek_server.exe` and the service archive API above. Start the restored AnySeek at the bound address, then run `origence.exe serve`. See the [validation record](VALIDATION.md#251-第-12-项同版本配套备份恢复) for the exercised scope. This drill leaves Windows, production, S3, online cross-database snapshots, and power-loss recovery unverified.
+Compare `/health/ready`, downloaded originals with `Get-FileHash`, both pinned versions, and the same allowed and denied requests after restore. `GET /admin/deployment/me` should accept the original administrator Key and return 401 for the new bootstrap Key and a workspace Key. For standalone use the pinned `anyseek_server.exe` and the service archive API above. Start the restored AnySeek at the bound address, then run `origence.exe serve`. See the [validation record](VALIDATION.md#251-第-12-项同版本配套备份恢复) for the exercised scope. Windows, production, S3, online cross-database snapshots and power-loss recovery remain unverified.
 
 ### Across deployment modes
 

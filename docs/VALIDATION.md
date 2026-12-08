@@ -27,6 +27,25 @@ python3 tools/private_archive_smoke.py --paired-backup --binary target/debug/ori
 
 结果限于同形态、同版本和合成样本。跨部署形态缺少导入与重绑定协调流程。Windows、生产、S3、在线跨库快照和断电恢复未验。手工复验和切回步骤见[运维说明](OPERATIONS.md#同版本演练)。
 
+### #253 恢复校验复核
+
+2026-12-08，在 PR head `e1e57437e543f0ab9aed5c087d5341be998d45cc` 的独立工作树复跑两条 Linux x86-64 同形态路径。使用同版 Rust 1.98.0、Python 3.12.16、默认特性 Origence 和固定 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。
+
+- 嵌入式副本缺少 Catalog 时退出码为 1，且报已有绑定缺少本地 AnySeek 数据目录。独立模式用有效服务 Key 核对已发布集合在空根中缺失、在恢复根中存在，并断言缺配启动退出码为 1、错误为 `local storage unavailable`。完整副本用相同恢复配置作就绪正对照。
+- 两种恢复都换用不同的 `OC_DEPLOYMENT_ADMIN_KEY` 启动。原管理员请求 `/admin/deployment/me` 返回 200，备用启动 Key 和可读业务数据的工作区 Key 均返回 401。独立 AnySeek 额外用新服务 Key 启动，旧服务 Key 返回 401。两模式仍通过 v1/v2、原件字节、固定来源和定位、跨工作区拒绝与撤回验证。
+- 就绪只反映依赖状态。验收使用已配套的 SQLite、原件与 AnySeek 数据，并逐项复验样本。独立场景的原服务根仍保留供恢复 API 使用，源根丢失后从异地备份恢复、跨形态、Windows 原生、生产、S3 和断电场景均未执行。
+
+```sh
+cargo --config 'profile.dev.package.origence.codegen-units=256' build --offline --locked --bin origence -j 1
+cargo build --offline --locked --manifest-path /path/to/pinned/anyseek/Cargo.toml \
+  --no-default-features --bin anyseek_server -j 1
+python3 tools/private_archive_smoke.py --paired-backup --binary target/debug/origence
+python3 tools/private_archive_smoke.py --paired-backup --binary target/debug/origence \
+  --anyseek-binary /path/to/pinned/anyseek/target/debug/anyseek_server
+```
+
+两条冒烟、`cargo fmt --all -- --check`、Python 语法与中英文 PowerShell 操作块一致性检查、`git diff --check` 通过。运行 `cargo --config 'profile.dev.package.origence.codegen-units=256' clippy --offline --locked --bin origence -j 1 -- -D warnings` 时，环境在检查 `read-fonts` 依赖时以 SIGKILL 终止编译。Rust 源码、依赖和工作流与复核起点相同，该 head 的 [Origence CI](https://github.com/TheLudlows/Origence/actions/runs/47985198927) 已通过。
+
 ## 2026-12-07 · 知识文档上传进度
 
 基线 `be9faf51f823db0b8a807f617963b121312cde9f`。在 Linux 使用 Rust 1.98.0、Node.js 24.22.1、Chromium 和隔离合成工作区。
