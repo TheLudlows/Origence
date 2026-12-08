@@ -54,6 +54,25 @@ python3 tools/private_archive_smoke.py --paired-backup --binary target/debug/ori
 - `tools/knowledge_review_smoke.py --browser` 验证文件送审、草稿状态、审批和显式发布。`ui/scripts/check-knowledge-job-browser.cjs` 在合成 HTTP 夹具上验证原任务重试、固定版本链接与乱序状态响应。
 - `npm --prefix ui test` 的 30 项测试通过，覆盖上传、入队、关闭弹窗后继续跟踪、发布刷新和失败、取消、替代终态。Rust 格式、严格全目标 Clippy 和 diff 检查通过。本地验证使用 Linux。
 
+## 2026-12-08 · 文档多维适用标签（#237）
+
+基线为 #250 的 `8917e78e9c56d0a5c31aee596b3651f2577416b9`。本次使用 Linux、Rust 1.98.0、Node 24.22.1、Chromium 156.0.8078.79、全新合成库及本机向量模型替身。独立模式以 `--no-default-features --features host` 构建 Origence 并接入固定的 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。
+
+- `tools/knowledge_review_smoke.py` 在两种部署都通过真实 HTTP 与 MCP。覆盖 `environment` 和 `region`、同维度 OR 与跨维度 AND、缺维度、空对象、错误标识、同工作区不同 Key、跨工作区拒绝、精确历史版本、撤回和重开。向量与混合检索验证筛选先于原生 Top 100 及路由 Top 1。
+- `tools/mcp_smoke.py` 在两种部署都通过实时工具目录、严格参数 schema、错误处理和重开。
+- 两种部署追加 `--browser` 都通过现有真实控制台旅程。由 API 设置的 `region` 在控制台修改环境时保留，恢复稿仍须重新选择。
+- `cargo test --locked --offline --test local -j 1 knowledge_review::` 通过 3 项，覆盖拒绝省略、明确保留和清除、发布失败后恢复。格式、严格全目标 Clippy 和 UI 30 项测试通过。
+- 独立模式按 #252 `290cebd3203a3ffacadfc3fb831b339033242956` 执行组合专项。默认直写 409，显式送审和强制评审省略标签均为 422。两条送审路径都保留 v1，显式选择并批准发布后才更新 v2。组合范围是目录同步文件处理与真实知识 HTTP 接口。Windows、真实外部模型和生产未运行。
+
+## 2026-12-08 · 知识文档适用环境（#237 历史候选）
+
+基线 `3441f13ef2b6ba97f30395756e342d1b71d2b247`。本节保留早期环境专用候选的实测记录。
+
+- Linux Rust 1.98.0 的锁定开发构建。两种模式用同一 Origence 二进制，分别启用嵌入式 AnySeek 和固定版本的独立 HTTP 进程。构建独立服务使用 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` 的 `cargo build --locked --offline --no-default-features --bin anyseek_server`。
+- `python3 tools/knowledge_review_smoke.py --binary "$ORIGENCE_BIN"` 与 `python3 tools/anyseek_smoke.py --anyseek-binary "$ANYSEEK_BIN" --run python3 tools/knowledge_review_smoke.py --binary "$ORIGENCE_BIN"` 均通过。合成用例覆盖标注授权、批准未发布、范围切换、竞争稿失败、历史回读、撤回、普通直写拒绝、恢复不继承旧范围及同库重开。独立模式断言 AnySeek 的词法查询经过真实 HTTP。
+- 两种模式在相同冒烟命令追加 `--browser` 均通过。真实 Chromium 覆盖作者标注、审核人确认、显式发布、切换适用范围和读者检索；控制台 `npm test` 为 30 项通过。嵌入式 `tools/mcp_smoke.py --local --binary "$ORIGENCE_BIN"` 校验兼容与枚举 schema。
+- `cargo test --locked --offline --test local knowledge_review:: -j 2` 为 2 项通过。真实嵌入式索引关闭后失败的范围更新保留 v1 条件，重启重试成功后才对 v2 生效。`cargo fmt --all -- --check` 和 `cargo clippy --locked --offline --all-targets -j 2 -- -D warnings` 通过。未运行 Windows 或外部模型对照。
+
 ## 2026-12-07 · #246 会话记忆候选与显式更正
 
 基线 `98edfa43cee6f706a181aeb102e55e18f980ea04`。Windows 10.0.22631、Rust 1.98.0、嵌入式 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。每组使用独立合成新库。

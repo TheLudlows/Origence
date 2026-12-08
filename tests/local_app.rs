@@ -1266,6 +1266,7 @@ async fn identity_filter_survives_top_100_distractors_and_stale_versions() {
     assert!(strength[0].score > strength[1].score);
 
     let search = |filter| SearchInput {
+        applicability_labels: Default::default(),
         knowledge_base_id: None,
         components: Default::default(),
         memory_identity: filter,
@@ -1297,6 +1298,7 @@ async fn identity_filter_survives_top_100_distractors_and_stale_versions() {
         .resolve(
             &reader_auth,
             ResolveInput {
+                applicability_labels: Default::default(),
                 knowledge_base_id: None,
                 components: Default::default(),
                 query: "approval".into(),
@@ -1431,6 +1433,7 @@ async fn local_transactions_versions_retraction_and_idempotency() {
         .search(
             &a,
             SearchInput {
+                applicability_labels: Default::default(),
                 knowledge_base_id: None,
                 components: Default::default(),
                 memory_identity: None,
@@ -1519,6 +1522,7 @@ async fn local_transactions_versions_retraction_and_idempotency() {
         .search(
             &a,
             SearchInput {
+                applicability_labels: Default::default(),
                 knowledge_base_id: None,
                 components: Default::default(),
                 memory_identity: None,

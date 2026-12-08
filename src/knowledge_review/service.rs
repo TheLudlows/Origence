@@ -131,6 +131,7 @@ impl Service {
             (Some(asset), Some(version)) if (1..i32::MAX).contains(&version) => {
                 tx.require_content_owner("asset", asset).await?;
                 let view = current_baseline(&mut tx, library, asset, version).await?;
+                require_applicability_selection(&mut tx, &view, &input.document).await?;
                 Some(view.content_hash)
             }
             _ => {
@@ -187,7 +188,7 @@ impl Service {
         if draft.revision != input.expected_revision || draft.publish_job.is_some() {
             return Err(changed());
         }
-        check_baseline(&mut tx, &draft).await?;
+        check_baseline(&mut tx, &draft, &input.document).await?;
         let original_digest = inspect_document(&mut tx, draft.author, &input.document).await?;
         let revision = draft.revision.checked_add(1).ok_or_else(changed)?;
         tx.write_review_revision(id, revision, &input.document, &original_digest)
@@ -259,7 +260,7 @@ impl Service {
             json!({"draft_id":draft.id,"knowledge_base_id":draft.knowledge_base_id,"author_logical_key":draft.author,
             "asset_id":draft.asset_id,"base_version":draft.base_version,"base_hash":draft.base_hash,
             "revision":requested,"current_revision":draft.revision,"state":draft.state,"can_edit":can_edit,
-            "document":{"title":entry.document.title,"format":entry.document.format,"has_attachment":entry.document.attachment_id.is_some()},
+            "document":{"title":entry.document.title,"format":entry.document.format,"has_attachment":entry.document.attachment_id.is_some(),"applicability_labels":entry.document.applicability_labels},
             "parser":parser,"original_sha256":entry.input_digest,"content_sha256":content_sha256,
             "approval_digest":entry.digest,"decision":entry.decision,"reason":entry.reason,
             "prepare_job_id":entry.prepare_job,"publish_job_id":draft.publish_job,
@@ -378,7 +379,7 @@ impl Service {
                 if draft.state != "draft" {
                     return Err(changed());
                 }
-                check_baseline(&mut tx, &draft).await?;
+                check_baseline(&mut tx, &draft, &entry.document).await?;
                 let policy = tx.knowledge_review_policy(draft.knowledge_base_id).await?;
                 let job = Self::enqueue(
                     &mut tx,
@@ -610,9 +611,28 @@ async fn current_baseline(
     review_source(tx, asset, Some(version)).await
 }
 
+async fn require_applicability_selection(
+    tx: &mut SqliteTx,
+    baseline: &ReviewSource,
+    document: &ReviewDocument,
+) -> Result<()> {
+    if document.applicability_labels.is_none()
+        && !tx
+            .published_knowledge_labels(baseline.asset, baseline.version, baseline.source_event_id)
+            .await?
+            .is_empty()
+    {
+        return Err(AppError::Invalid(
+            "set document.applicability_labels to keep or change the current scope; use {} to remove all labels".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) async fn check_baseline(
     tx: &mut SqliteTx,
     draft: &Review,
+    document: &ReviewDocument,
 ) -> Result<Option<ReviewSource>> {
     let Some(asset) = draft.asset_id else {
         return Ok(None);
@@ -627,6 +647,7 @@ pub(crate) async fn check_baseline(
     if Some(source.content_hash.as_str()) != draft.base_hash.as_deref() {
         return Err(changed());
     }
+    require_applicability_selection(tx, &source, document).await?;
     Ok(Some(source))
 }
 
@@ -644,10 +665,14 @@ pub(crate) async fn evidence_is_live(tx: &mut SqliteTx, sources: &[ReviewSource]
 }
 
 pub(crate) fn seal(draft: &Review, entry: &Revision, plan: &PreparedReview) -> String {
-    hash(json!({"draft":draft.id,"library":draft.knowledge_base_id,"author":draft.author,"asset":draft.asset_id,
+    let mut sealed = json!({"draft":draft.id,"library":draft.knowledge_base_id,"author":draft.author,"asset":draft.asset_id,
         "base_version":draft.base_version,"base_hash":draft.base_hash,"revision":draft.revision,"policy":entry.policy_version,
         "title":entry.document.title,"format":entry.document.format,"attachment":entry.document.attachment_id,
-        "original":entry.input_digest,"plan":plan}).to_string())
+        "original":entry.input_digest,"plan":plan});
+    if let Some(labels) = &entry.document.applicability_labels {
+        sealed["applicability_labels"] = json!(labels);
+    }
+    hash(sealed.to_string())
 }
 
 pub(crate) async fn check_review_snapshot(
@@ -668,7 +693,7 @@ pub(crate) async fn check_review_snapshot(
     {
         return Err(changed());
     }
-    check_baseline(tx, draft).await?;
+    check_baseline(tx, draft, &entry.document).await?;
     if !evidence_is_live(tx, &plan.evidence_sources).await? {
         return Err(changed());
     }

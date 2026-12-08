@@ -2,13 +2,13 @@
 use origence::{
     error::AppError,
     knowledge_review::{
-        KnowledgeReviewAction, KnowledgeReviewDecision, KnowledgeReviewPolicyUpdate,
-        NewKnowledgeReview, ReviewAction, ReviewDocument,
+        EditKnowledgeReview, KnowledgeReviewAction, KnowledgeReviewDecision,
+        KnowledgeReviewPolicyUpdate, NewKnowledgeReview, ReviewAction, ReviewDocument,
     },
     models::Models,
     service::Service,
     storage::{JobQueue, Scope},
-    types::{AuthContext, KnowledgeInput},
+    types::{ApplicabilityLabels, AuthContext, KnowledgeInput},
     worker,
 };
 use serde_json::Value;
@@ -21,6 +21,7 @@ struct Room {
     admin: String,
     space: Uuid,
     library: Uuid,
+    labels: Option<ApplicabilityLabels>,
 }
 
 fn id(row: &Value, key: &str) -> Uuid {
@@ -59,6 +60,7 @@ impl Room {
             admin,
             space: scope.workspace_id,
             library,
+            labels: None,
         }
     }
     async fn policy(&self, s: &Service, version: i64, required: bool) {
@@ -91,6 +93,7 @@ impl Room {
                     asset_id: asset,
                     expected_version: version,
                     document: ReviewDocument {
+                        applicability_labels: self.labels.clone(),
                         title: "Operations handbook".into(),
                         format: "text".into(),
                         content: Some(text.into()),
@@ -165,6 +168,111 @@ async fn open(path: &Path) -> Service {
     Service::open_with_anyseek(path, Models::disabled(), crate::config())
         .await
         .unwrap()
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "embedded-anyseek"),
+    ignore = "requires the isolated real AnySeek fixture"
+)]
+async fn tagged_review_update_requires_an_explicit_applicability_choice() {
+    let dir = tempfile::tempdir().unwrap();
+    let service = open(dir.path()).await;
+    let mut room = Room::create(&service).await;
+    room.labels = Some(
+        serde_json::from_value(serde_json::json!({"environment":["production"],"region":["cn"]}))
+            .unwrap(),
+    );
+    let first = room
+        .approve(&service, None, None, "scopechoice first")
+        .await;
+    let asset = id(&room.publish(&service, first, "scope-v1").await, "asset_id");
+    assert!(worker::process_next(&service).await.unwrap());
+
+    let omitted = ReviewDocument {
+        title: "Operations handbook".into(),
+        format: "text".into(),
+        content: Some("scopechoice incoming edit".into()),
+        attachment_id: None,
+        applicability_labels: None,
+    };
+    let result = service
+        .create_knowledge_review(
+            &room.auth,
+            "scope-new-omitted",
+            NewKnowledgeReview {
+                knowledge_base_id: room.library,
+                asset_id: Some(asset),
+                expected_version: Some(1),
+                document: omitted.clone(),
+            },
+        )
+        .await;
+    assert!(matches!(result, Err(AppError::Invalid(message))
+        if message.contains("document.applicability_labels")));
+
+    let keep = room
+        .approve(&service, Some(asset), Some(1), "scopechoice keeps scope")
+        .await;
+    let result = service
+        .edit_knowledge_review(
+            &room.auth,
+            "scope-revision-omitted",
+            keep,
+            EditKnowledgeReview {
+                expected_revision: 1,
+                document: omitted,
+            },
+        )
+        .await;
+    assert!(matches!(result, Err(AppError::Invalid(message))
+        if message.contains("document.applicability_labels")));
+    assert_eq!(
+        service.get(&room.auth, asset, None).await.unwrap()["version"],
+        1
+    );
+    room.publish(&service, keep, "scope-v2").await;
+    assert!(worker::process_next(&service).await.unwrap());
+
+    let search = |environment: Option<&str>| {
+        serde_json::from_value(serde_json::json!({
+            "query": "scopechoice", "knowledge_base_id": room.library, "applicability_labels": environment.map_or_else(|| serde_json::json!({}), |value| serde_json::json!({"environment": [value],"region":["cn"]})),
+        }))
+        .unwrap()
+    };
+    assert_eq!(
+        service
+            .search(&room.auth, search(Some("production")))
+            .await
+            .unwrap()["hits"][0]["version"],
+        2
+    );
+    room.labels = Some(ApplicabilityLabels::default());
+    let clear = room
+        .approve(&service, Some(asset), Some(2), "scopechoice removes scope")
+        .await;
+    assert_eq!(
+        service.get(&room.auth, asset, None).await.unwrap()["applicability_labels"],
+        serde_json::json!({"environment":["production"],"region":["cn"]})
+    );
+    room.publish(&service, clear, "scope-v3").await;
+    assert!(worker::process_next(&service).await.unwrap());
+    assert_eq!(
+        service
+            .search(&room.auth, search(Some("production")))
+            .await
+            .unwrap()["hits"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        service.search(&room.auth, search(None)).await.unwrap()["hits"][0]["version"],
+        3
+    );
+    assert_eq!(
+        service.get(&room.auth, asset, Some(2)).await.unwrap()["applicability_labels"],
+        serde_json::json!({"environment":["production"],"region":["cn"]})
+    );
+    service.engine.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -523,6 +631,10 @@ async fn review_recovers_same_job_after_embedded_index_shutdown() {
     let service = open(dir.path()).await;
     let mut room = Room::create(&service).await;
     room.policy(&service, 1, true).await;
+    room.labels = Some(
+        serde_json::from_value(serde_json::json!({"environment":["production"],"region":["cn"]}))
+            .unwrap(),
+    );
     let draft = room
         .approve(
             &service,
@@ -534,6 +646,10 @@ async fn review_recovers_same_job_after_embedded_index_shutdown() {
     let first = room.publish(&service, draft, "v1").await;
     let asset = id(&first, "asset_id");
     assert!(worker::process_next(&service).await.unwrap());
+    room.labels = Some(
+        serde_json::from_value(serde_json::json!({"environment":["staging"],"region":["cn"]}))
+            .unwrap(),
+    );
     let draft = room
         .approve(
             &service,
@@ -562,6 +678,22 @@ async fn review_recovers_same_job_after_embedded_index_shutdown() {
         1
     );
     assert!(service.get(&room.auth, asset, Some(2)).await.is_err());
+    let scoped = |environment: &str| {
+        serde_json::from_value(serde_json::json!({
+        "query": "embeddedfaultreview", "knowledge_base_id": room.library, "applicability_labels": {"environment": [environment],"region":["cn"]},
+    })).unwrap()
+    };
+    assert_eq!(
+        service
+            .search(&room.auth, scoped("production"))
+            .await
+            .unwrap()["hits"][0]["version"],
+        1
+    );
+    assert_eq!(
+        service.search(&room.auth, scoped("staging")).await.unwrap()["hits"],
+        serde_json::json!([])
+    );
     if state["state"] == "failed" {
         service
             .job_action(&room.auth, "retry-v2", job, "retry")
@@ -576,6 +708,17 @@ async fn review_recovers_same_job_after_embedded_index_shutdown() {
         2
     );
     assert_eq!(room.publish(&service, draft, "repeat-v2").await, receipt);
+    assert_eq!(
+        service
+            .search(&room.auth, scoped("production"))
+            .await
+            .unwrap()["hits"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        service.search(&room.auth, scoped("staging")).await.unwrap()["hits"][0]["version"],
+        2
+    );
     assert!(service.get(&room.auth, asset, Some(3)).await.is_err());
     service.engine.shutdown().await.unwrap();
 }

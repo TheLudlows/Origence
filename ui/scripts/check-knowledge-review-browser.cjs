@@ -70,10 +70,19 @@ async function run() {
       else await a.getByLabel(/上传文件/).setInputFiles({
         name: "review.md", mimeType: "text/markdown", buffer: Buffer.from(content),
       });
-      await named(a, existing ? "提交新版本" : "提交发布").click();
-      await a.getByText("该知识库要求评审。请再次确认创建评审稿。", { exact: false }).waitFor();
+      if (existing) {
+        assert.ok(await a.getByLabel("正式", { exact: true }).isChecked());
+        await a.getByLabel("正式", { exact: true }).uncheck();
+        await a.getByLabel("预发", { exact: true }).check();
+      } else {
+        await named(a, "提交发布").click();
+        await a.getByText("该知识库要求评审。请再次确认创建评审稿。", { exact: false }).waitFor();
+        await a.getByLabel("正式", { exact: true }).check();
+      }
       const [response] = await Promise.all([a.waitForResponse(r => isWrite(r, "/knowledge-reviews")), named(a, "创建知识评审稿").click()]);
       assert.equal(response.status(), 200);
+      assert.deepEqual(response.request().postDataJSON().document.applicability_labels,
+        { environment: [existing ? "staging" : "production"] });
       const { draft_id } = await response.json();
       await a.getByText("已创建评审稿", { exact: true }).waitFor();
       await a.getByText("稿件发布后才会进入已发布知识。", { exact: true }).waitFor();
@@ -81,7 +90,7 @@ async function run() {
       await a.getByText(/^待审核 · 修订 1/).waitFor();
       return draft_id;
     }
-    async function approve(id, checkDifference) {
+    async function approve(id, environment, checkDifference = false) {
       await named(admin, "刷新评审列表").click();
       await named(admin, `待审核 · r1 · ${id}`).click();
       await admin.getByRole("heading", { name: "版本差异" }).waitFor();
@@ -90,7 +99,9 @@ async function run() {
         assert.ok(await admin.getByText(/limit is 100 units/).count());
         assert.ok(await admin.getByText(/limit is 80 units/).count());
       }
+      await admin.getByText("整份文档适用标签 环境：" + environment, { exact: true }).waitFor();
       await admin.getByLabel("理由", { exact: true }).fill("已核对指定修订与原件");
+      await admin.getByLabel("确认所选标签适用于整份文档").check();
       const [response] = await Promise.all([admin.waitForResponse(r => isWrite(r, `${id}/decision`)), named(admin, "批准此修订").click()]);
       assert.equal(response.status(), 200);
       assert.equal(response.request().postDataJSON().expected_revision, 1);
@@ -101,36 +112,110 @@ async function run() {
       const [response] = await Promise.all([a.waitForResponse(r => isWrite(r, `${id}/action`)), named(a, "显式发布").click()]);
       assert.equal(response.status(), 200);
       await a.getByText(/^已发布 · 修订 1/).waitFor();
-      return (await response.json()).asset_id;
+      const asset = (await response.json()).asset_id;
+      await named(a.getByRole("dialog"), "关闭").click();
+      return asset;
     }
-    async function search() {
+    async function search(environment = "") {
       await b.goto(`${origin}/#knowledge`);
       await b.getByRole("combobox", { name: /知识库/ }).selectOption(fixture.library);
       await b.getByLabel("查询", { exact: true }).fill(tag);
+      await b.getByLabel("适用环境", { exact: true }).selectOption(environment);
       await named(b, "检索预览").click();
     }
     const first = await propose(100);
-    await approve(first, false);
+    await approve(first, "正式");
     await search();
     await b.getByRole("heading", { name: "本次没有匹配结果" }).waitFor();
     const asset = await publish(first);
     const second = await propose(80, asset);
-    await approve(second, true);
+    await approve(second, "预发", true);
     await search();
     await named(b, "查看命中版本 v1").waitFor();
     assert.equal(await publish(second), asset);
-    await search();
+    await search("production");
+    await b.getByRole("heading", { name: "本次没有匹配结果" }).waitFor();
+    await search("staging");
     await named(b, "查看命中版本 v2").click();
     await b.waitForURL(url => url.hash === `#asset/${asset}?version=2`);
     await b.getByText(/limit is 80 units/).first().waitFor();
     await b.goto(`${origin}/#asset/${asset}?version=1`);
     await b.getByText(/limit is 100 units/).first().waitFor();
-    await a.goto(`${origin}/#asset/${asset}?version=2`);
+    await a.goto(`${origin}/#asset/${asset}?version=1`);
+    const bareRestore = [];
+    a.on("request", request => {
+      if (request.url().endsWith("/restore") && request.method() === "POST") bareRestore.push(request);
+    });
+    await named(a, "创建恢复评审稿").click();
+    const restore = a.getByRole("dialog", { name: "创建恢复评审稿" });
+    await restore.getByText(/已带入 v1 的标题和正文，以当前 v2 为基线/).waitFor();
+    assert.match(await restore.getByRole("textbox", { name: "正文", exact: true }).inputValue(), /limit is 100 units/);
+    assert.equal(await restore.getByLabel("文档标题").inputValue(), title);
+    assert.equal(await restore.getByLabel("先创建知识评审稿").isDisabled(), true);
+    for (const environment of ["正式", "预发", "测试"]) {
+      assert.equal(await restore.getByLabel(environment, { exact: true }).isChecked(), false);
+    }
+    const noScope = restore.getByLabel("确认此修订不标注任何适用标签", { exact: true });
+    assert.equal(await noScope.isChecked(), false);
+    await restore.getByRole("button", { name: "创建知识评审稿", exact: true }).click();
+    await restore.getByText("请选择适用环境，或确认此修订不标注任何适用标签。", { exact: true }).waitFor();
+    await restore.getByLabel("测试", { exact: true }).check();
+    assert.equal(await noScope.isVisible(), false);
+    const [restored] = await Promise.all([
+      a.waitForResponse(r => isWrite(r, "/knowledge-reviews")),
+      named(a, "创建知识评审稿").click(),
+    ]);
+    assert.equal(restored.status(), 200);
+    const restoredInput = restored.request().postDataJSON();
+    assert.equal(restoredInput.asset_id, asset);
+    assert.equal(restoredInput.expected_version, 2);
+    assert.deepEqual(restoredInput.document.applicability_labels, { environment: ["test"] });
+    const { draft_id: restoreDraft } = await restored.json();
+    await a.getByText("已创建评审稿", { exact: true }).waitFor();
+    await named(a, "提交评审").click();
+    await a.getByText(/^待审核 · 修订 1/).waitFor();
+    await approve(restoreDraft, "测试");
+    await search("staging");
+    await named(b, "查看命中版本 v2").waitFor();
+    await search("test");
+    await b.getByRole("heading", { name: "本次没有匹配结果" }).waitFor();
+    assert.equal(await publish(restoreDraft), asset);
+    await search("test");
+    await named(b, "查看命中版本 v3").click();
+    await b.getByText(/limit is 100 units/).first().waitFor();
+    assert.equal(bareRestore.length, 0);
+    await a.goto(`${origin}/#asset/${asset}?version=3`);
     a.once("dialog", dialog => dialog.accept());
     await named(a, "撤回来源").click();
     await a.getByRole("heading", { name: "内容已阻断" }).waitFor();
     await search();
     await b.getByRole("heading", { name: "本次没有匹配结果" }).waitFor();
+
+    // An API-authored extra dimension survives an environment-only console edit.
+    const seeded = await fetch(`${fixture.upstream}/v1/knowledge-reviews`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${fixture.owner}`, "content-type": "application/json", "idempotency-key": crypto.randomUUID() },
+      body: JSON.stringify({ knowledge_base_id: fixture.library, document: {
+        title: "地区标签保留", format: "text", content: "Synthetic regional scope.",
+        applicability_labels: { environment: ["production"], region: ["cn"] },
+      } }),
+    });
+    assert.equal(seeded.status, 200);
+    const { draft_id: regionalDraft } = await seeded.json();
+    await a.goto(`${origin}/#knowledge-review/${regionalDraft}`);
+    await a.getByText("整份文档适用标签 环境：正式；region：cn", { exact: true }).waitFor();
+    await a.getByText("一并保留的适用标签 region：cn", { exact: true }).waitFor();
+    await a.getByLabel("正式", { exact: true }).uncheck();
+    await a.getByLabel("测试", { exact: true }).check();
+    await a.getByLabel("替换正文", { exact: true }).fill("Revised synthetic regional scope.");
+    const [regionalEdit] = await Promise.all([
+      a.waitForResponse(r => isWrite(r, regionalDraft, "PUT")),
+      named(a, "保存新修订").click(),
+    ]);
+    assert.equal(regionalEdit.status(), 200);
+    assert.deepEqual(regionalEdit.request().postDataJSON().document.applicability_labels,
+      { environment: ["test"], region: ["cn"] });
+    await a.getByText("整份文档适用标签 环境：测试；region：cn", { exact: true }).waitFor();
   } finally {
     if (browser) await browser.close();
     await new Promise(resolve => server.close(resolve));

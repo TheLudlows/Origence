@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -116,9 +117,71 @@ impl RetrievalComponents {
     }
 }
 
+/// Reviewed document scope or a retrieval filter, keyed by dimension.
+/// Identifiers and values are exact, case-sensitive tokens. An empty map is unscoped.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(try_from = "BTreeMap<String, Vec<String>>")]
+pub struct ApplicabilityLabels(BTreeMap<String, Vec<String>>);
+
+impl TryFrom<BTreeMap<String, Vec<String>>> for ApplicabilityLabels {
+    type Error = &'static str;
+
+    fn try_from(mut labels: BTreeMap<String, Vec<String>>) -> Result<Self, Self::Error> {
+        fn valid_token(token: &str) -> bool {
+            let mut bytes = token.bytes();
+            token.len() <= 64
+                && bytes
+                    .next()
+                    .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                && bytes.all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_')
+                })
+        }
+
+        if labels.len() > 16 {
+            return Err("applicability_labels supports at most 16 dimensions");
+        }
+        for (dimension, values) in &mut labels {
+            if !valid_token(dimension)
+                || !(1..=16).contains(&values.len())
+                || !values.iter().all(|value| valid_token(value))
+            {
+                return Err(
+                    "applicability_labels needs 1 to 16 values per dimension and lowercase ASCII identifiers of up to 64 bytes",
+                );
+            }
+            values.sort_unstable();
+            if values.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err("duplicate applicability label value");
+            }
+        }
+        Ok(Self(labels))
+    }
+}
+
+impl ApplicabilityLabels {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) fn matches_filter(&self, filter: &Self) -> bool {
+        filter.0.iter().all(|(dimension, requested)| {
+            self.0.get(dimension).is_some_and(|approved| {
+                requested
+                    .iter()
+                    .any(|value| approved.binary_search(value).is_ok())
+            })
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SearchInput {
+    /// Match any requested value within each dimension and require all requested dimensions.
+    #[serde(default, skip_serializing_if = "ApplicabilityLabels::is_empty")]
+    pub applicability_labels: ApplicabilityLabels,
     #[serde(default, skip_serializing_if = "RetrievalComponents::is_default")]
     pub components: RetrievalComponents,
     #[serde(default)]
@@ -144,6 +207,8 @@ fn keyword_mode() -> String {
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ResolveInput {
+    #[serde(default, skip_serializing_if = "ApplicabilityLabels::is_empty")]
+    pub applicability_labels: ApplicabilityLabels,
     #[serde(default, skip_serializing_if = "RetrievalComponents::is_default")]
     pub components: RetrievalComponents,
     #[serde(default)]
@@ -165,6 +230,8 @@ fn default_budget() -> usize {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchHit {
+    #[serde(default, skip_serializing_if = "ApplicabilityLabels::is_empty")]
+    pub applicability_labels: ApplicabilityLabels,
     /// Transaction-local proof of immutable remote content; never sent to clients.
     #[serde(skip)]
     pub content_hash: String,

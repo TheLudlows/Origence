@@ -52,6 +52,14 @@ EvidenceBundle `retrieval` may include `context_query_embedding`. It captures on
 
 Diagnostics belong to the current response. For a dated memory view, use `POST /v1/context` or MCP `context_bundle`.
 
+## Knowledge document environments
+
+Authors set `document.applicability_labels` on the review draft. It maps each dimension to one or more allowed values, for example `{"environment":["production","staging"],"region":["cn"]}`. Each document may have up to 16 dimensions, with 1–16 unique values per dimension. Keys and values are exact lowercase ASCII tokens of up to 64 bytes. They start with a letter or digit and may also contain `-` and `_`. Wildcards are unsupported. Split a manual when its sections apply in different circumstances. The author selects the labels explicitly. Classification, document prose, and access controls have their own contracts.
+
+The approval digest binds the complete label map to the exact revision. Successful explicit publication activates it for the new version and source. Direct writes cannot set approved labels or replace a currently annotated document. Creating or editing a review for a tagged current version requires the complete map. Omission or `null` returns 422 and preserves the draft and current version. Send the existing map to retain it or `{}` to intentionally clear every label after approval and explicit publication. A review reads back `null` for an unspecified choice and `{}` for a deliberately empty choice. Fixed historical reads continue to enforce authorization and source validity and expose the labels approved for that version.
+
+HTTP and MCP Search, Resolve, and EvidenceBundle accept optional `applicability_labels`. The filter `{"environment":["production","staging"],"region":["cn"]}` requests a document that applies in production or staging, and in cn. At least one value must match in every requested dimension. A missing dimension fails the filter. Omission or `{}` preserves ordinary retrieval. A nonempty filter delivers evidence only from authorized current published knowledge with a valid source. Bundle uses the knowledge route. Scoped results carry the approved `applicability_labels`, and Bundle sets the item's `applicability` to `approved_applicability_match`. Workspace, library, and Key protections still apply. The console offers production, staging, and test environment choices, displays other labels, and preserves them during ordinary revision edits.
+
 ## Unified AnySeek retrieval
 
 A workspace's full-text, vector, and one-hop graph candidates use one AnySeek collection. The adapter encodes Origence's pretokenized text as fixed SHA-256 terms and preserves AND semantics. Origence generates vectors, and the directory binding fixes the model profile and dimension. AnySeek stores published chunk text and summaries. SQLite holds permissions, published versions, sources, and content hashes. Blob preserves original files. Origence verifies text, permissions, versions, and sources before return.
@@ -141,6 +149,8 @@ Search, Resolve, and their MCP tools accept an optional `knowledge_base_id` to r
 ### Knowledge review
 
 Named bases default to optional review with direct ingestion available. A deployment administrator can require review for a selected base. The service enforces the policy on direct ingestion, updates, history restoration, and queued direct writes. To restore content in a required base, read the authorized pinned version and submit it as an update against the current version. Withdrawal retains the existing immediate behavior. An already approved memory promotion presents its exact approval to the same publication guard.
+
+When the current knowledge version has applicability labels, the console starts a restoration review draft against the current version using the pinned historical title and readable text. The author selects scope again and explicitly publishes the approved draft as a new version. Historical labels are never copied automatically. Use the review API to submit the complete scope when a restoration needs dimensions beyond the console environment choices.
 
 | Endpoint | Input and result |
 | --- | --- |

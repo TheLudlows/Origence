@@ -1,8 +1,16 @@
 //! Scoped review authority. All methods borrow the caller's transaction.
-use super::*;
+use super::{read_model, *};
 use crate::knowledge_review::{
     PreparedReview, Review, ReviewDocument, ReviewFile, ReviewPolicy, Revision,
 };
+use crate::types::{ApplicabilityLabels, SearchHit};
+use std::collections::HashSet;
+
+type ReviewedVersion = (Uuid, i32, Uuid);
+
+fn reviewed_version(hit: &SearchHit) -> ReviewedVersion {
+    (hit.asset_id, hit.version, hit.source_event_id)
+}
 
 impl SqliteTx {
     pub(crate) async fn review_author(&mut self) -> StorageResult<Uuid> {
@@ -52,6 +60,7 @@ impl SqliteTx {
     pub(crate) async fn require_ordinary_knowledge_write(
         &mut self,
         library: Option<Uuid>,
+        asset: Option<Uuid>,
     ) -> StorageResult<()> {
         if let Some(library) = library
             && self.knowledge_review_policy(library).await?.required
@@ -59,6 +68,169 @@ impl SqliteTx {
             return Err(StorageError::Conflict(
                 "knowledge review required; use /v1/knowledge-reviews".into(),
             ));
+        }
+        if let Some(asset) = asset {
+            let current: Option<i32> = sqlite_db::query_scalar(
+                "SELECT current_version FROM oc_assets WHERE tenant_id=? AND workspace_id=? AND id=? AND current_version IS NOT NULL",
+            )
+            .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(asset)
+            .fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?;
+            if let Some(version) = current {
+                let source: Uuid = sqlite_db::query_scalar(
+                    "SELECT source_event_id FROM oc_versions WHERE tenant_id=? AND workspace_id=? AND asset_id=? AND version=?",
+                )
+                .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(asset).bind(version)
+                .fetch_one(&mut *self.tx).await.map_err(sqlite_err)?;
+                if !self
+                    .published_knowledge_labels(asset, version, source)
+                    .await?
+                    .is_empty()
+                {
+                    return Err(StorageError::Conflict(
+                        "changing knowledge with applicability labels requires review; use /v1/knowledge-reviews".into(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The chosen source and version must already be authorized by the caller.
+    /// A restore can reuse a source, but never the original publication version.
+    pub(crate) async fn published_knowledge_labels(
+        &mut self,
+        asset: Uuid,
+        version: i32,
+        source: Uuid,
+    ) -> StorageResult<ApplicabilityLabels> {
+        let key = (asset, version, source);
+        Ok(self
+            .published_labels([key])
+            .await?
+            .remove(&key)
+            .unwrap_or_default())
+    }
+
+    async fn published_labels(
+        &mut self,
+        versions: impl IntoIterator<Item = ReviewedVersion>,
+    ) -> StorageResult<HashMap<ReviewedVersion, ApplicabilityLabels>> {
+        let versions: HashSet<_> = versions.into_iter().collect();
+        let sources: Vec<_> = versions.iter().map(|&(_, _, source)| source).collect();
+        let rows = read_model::rows_by_ids(
+            &mut self.tx,
+            self.scope,
+            "oc_knowledge_reviews",
+            "id,revision,publish_source,publish_asset,base_version,state",
+            "publish_source",
+            &sources,
+        )
+        .await?;
+        let mut reviews = Vec::new();
+        for row in rows {
+            if row.try_get::<String>("state").map_err(sqlite_err)? != "published" {
+                continue;
+            }
+            let asset: Uuid = row.try_get("publish_asset").map_err(sqlite_err)?;
+            let source: Uuid = row.try_get("publish_source").map_err(sqlite_err)?;
+            let base = row
+                .try_get::<Option<i32>>("base_version")
+                .map_err(sqlite_err)?;
+            let Some(version) = base.unwrap_or(0).checked_add(1) else {
+                continue;
+            };
+            let key = (asset, version, source);
+            if versions.contains(&key) {
+                reviews.push((
+                    row.try_get::<Uuid>("id").map_err(sqlite_err)?,
+                    row.try_get::<i64>("revision").map_err(sqlite_err)?,
+                    key,
+                ));
+            }
+        }
+        let mut approved = HashMap::new();
+        for batch in reviews.chunks(read_model::READ_KEYS) {
+            // Bind exact revisions and read just their applicability labels.
+            let pairs = vec!["(draft=? AND revision=?)"; batch.len()].join(" OR ");
+            let sql = format!(
+                "SELECT draft, json_extract(input,'$.applicability_labels') AS labels
+                 FROM oc_knowledge_review_revisions
+                 WHERE tenant_id=? AND workspace_id=? AND decision='approved' AND ({pairs})"
+            );
+            let mut select = sqlite_db::query(&sql)
+                .bind(self.scope.tenant_id)
+                .bind(self.scope.workspace_id);
+            for &(draft, revision, _) in batch {
+                select = select.bind(draft).bind(revision);
+            }
+            let rows = select.fetch_all(&mut *self.tx).await.map_err(sqlite_err)?;
+            if rows.len() != batch.len() {
+                return Err(sqlite_err(sqlite_db::Error::RowNotFound));
+            }
+            let mut keys: HashMap<_, _> = batch.iter().map(|&(id, _, key)| (id, key)).collect();
+            for row in rows {
+                let draft: Uuid = row.try_get("draft").map_err(sqlite_err)?;
+                let key = keys.remove(&draft).ok_or_else(|| {
+                    StorageError::Unavailable("inconsistent published knowledge review".into())
+                })?;
+                let labels: Option<String> = row.try_get("labels").map_err(sqlite_err)?;
+                let labels = labels
+                    .map(|value| serde_json::from_str(&value).map_err(review_json))
+                    .transpose()?
+                    .unwrap_or_default();
+                approved.insert(key, labels);
+            }
+        }
+        Ok(approved)
+    }
+
+    pub(crate) async fn restrict_knowledge_labels(
+        &mut self,
+        ids: &mut Vec<Uuid>,
+        filter: &ApplicabilityLabels,
+    ) -> StorageResult<()> {
+        if filter.is_empty() {
+            return Ok(());
+        }
+        let hits = self.visible_hits(ids).await?;
+        let mut keys = Vec::new();
+        for id in ids.iter() {
+            let hit = hits.get(id).ok_or_else(|| {
+                StorageError::Unavailable("inconsistent scoped knowledge candidate".into())
+            })?;
+            if hit.kind == "knowledge" {
+                keys.push(reviewed_version(hit));
+            }
+        }
+        let approved = self.published_labels(keys).await?;
+        ids.retain(|id| {
+            let hit = &hits[id];
+            hit.kind == "knowledge"
+                && approved
+                    .get(&reviewed_version(hit))
+                    .is_some_and(|labels| labels.matches_filter(filter))
+        });
+        Ok(())
+    }
+
+    pub(crate) async fn verify_knowledge_labels<'a>(
+        &mut self,
+        hits: impl IntoIterator<Item = &'a mut SearchHit>,
+        filter: &ApplicabilityLabels,
+    ) -> StorageResult<()> {
+        if filter.is_empty() {
+            return Ok(());
+        }
+        let hits: Vec<_> = hits.into_iter().collect();
+        let approved = self
+            .published_labels(hits.iter().map(|hit| reviewed_version(hit)))
+            .await?;
+        for hit in hits {
+            let applicable = approved
+                .get(&reviewed_version(hit))
+                .filter(|applicable| hit.kind == "knowledge" && applicable.matches_filter(filter))
+                .ok_or_else(|| StorageError::Conflict("knowledge applicability changed".into()))?;
+            hit.applicability_labels.clone_from(applicable);
         }
         Ok(())
     }

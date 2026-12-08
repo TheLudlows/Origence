@@ -39,19 +39,19 @@ TOOL_FIELDS = {
     "context_search": {
         "query": "string", "mode": "string", "limit": "integer",
         "allow_partial": "boolean", "components": "object",
-        "memory_identity": "object", "knowledge_base_id": "string",
+        "memory_identity": "object", "knowledge_base_id": "string", "applicability_labels": "object",
     },
     "context_resolve": {
         "query": "string", "mode": "string", "budget_tokens": "integer",
         "allow_partial": "boolean", "components": "object",
-        "memory_identity": "object", "knowledge_base_id": "string",
+        "memory_identity": "object", "knowledge_base_id": "string", "applicability_labels": "object",
     },
     "context_bundle": {
         "query": "string", "mode": "string", "allow_partial": "boolean",
         "budget": "integer", "routes": "array", "memory_identity": "object",
         "as_of_ms": "integer",
         "applicability_context": "array", "session_id": "string",
-        "exclude_session_id": "string", "knowledge_base_id": "string",
+        "exclude_session_id": "string", "knowledge_base_id": "string", "applicability_labels": "object",
     },
     "context_get": {"asset_id": "string", "version": "integer", "scope": "string"},
     "context_memory_retain": {
@@ -458,6 +458,11 @@ def check_tools(mcp):
             continue
         require(nullable(root, properties["memory_identity"]), "memory identity no longer accepts null")
         require(nullable(root, properties["knowledge_base_id"]), "knowledge base filter no longer accepts null")
+        labels = schema_type(root, properties["applicability_labels"], "object")
+        require(not nullable(root, properties["applicability_labels"]),
+                "applicability labels must be an object when supplied")
+        values = schema_type(root, labels["additionalProperties"], "array")
+        schema_type(root, values["items"], "string")
         require(properties["mode"].get("default") == "keyword", "retrieval default mode changed")
         require(properties["allow_partial"].get("default") is False, "partial retrieval default changed")
         memory_identity_schema(root, properties["memory_identity"])
@@ -488,6 +493,8 @@ def check_tools(mcp):
 
 def exercise(mcp, asset_id, workspace_id):
     hits = mcp.tool("context_search", {"query": QUERY})
+    require(mcp.tool("context_search", {"query": QUERY, "applicability_labels": {}})["hits"] == hits["hits"],
+            "an empty applicability filter changed ordinary retrieval")
     require(hits["effective_mode"] == "keyword" and len(hits["hits"]) == 1,
             "keyword MCP search did not find exactly the seeded memory")
     hit = hits["hits"][0]
@@ -549,6 +556,7 @@ def exercise(mcp, asset_id, workspace_id):
     mcp.invalid_arguments("context_search", {}, "failed to deserialize parameters: missing field `query`")
     mcp.error("context_missing", {}, -32602, "tool not found")
     mcp.invalid_arguments("context_search", {"query": QUERY, "unknown_flag": False})
+    mcp.invalid_arguments("context_search", {"query": QUERY, "applicability_labels": {"region": []}})
     mcp.invalid_arguments("context_resolve", {"query": 42})
     mcp.invalid_arguments("context_bundle", {"query": QUERY, "budget": "wrong-type"})
     mcp.invalid_arguments("context_get", {"asset_id": asset_id, "version": "wrong-type"})

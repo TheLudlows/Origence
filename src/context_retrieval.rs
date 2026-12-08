@@ -46,6 +46,7 @@ pub(crate) enum ContextLimit {
 
 /// One query embedding and one explicit fallback decision for all routes.
 pub(crate) struct ContextQuery {
+    pub applicability_labels: crate::types::ApplicabilityLabels,
     pub terms: String,
     pub requested_mode: String,
     pub effective_mode: String,
@@ -115,6 +116,9 @@ impl SqliteTx {
             .await?;
         fresh.hit.score = candidate.hit.score;
         fresh.hit.content = candidate.hit.content;
+        // The caller revalidated these tags in this same snapshot against
+        // the asset, version, and source proved by verify_content_hits.
+        fresh.hit.applicability_labels = candidate.hit.applicability_labels;
         fresh.retrieval_routes = candidate.retrieval_routes;
         Ok(fresh)
     }
@@ -152,6 +156,7 @@ impl Service {
         // Reject revoked/unauthorized callers before external model IO.
         self.read(auth, Permission::Read).await?.rollback().await?;
         let mut prepared = ContextQuery {
+            applicability_labels: Default::default(),
             terms: parsing::lexical(query),
             requested_mode: mode.into(),
             effective_mode: mode.into(),
@@ -215,7 +220,7 @@ impl Service {
         let mut eligible = Vec::new();
         if let Some(vector) = &query.embedding {
             for generation in tx.vector_generations(profile, vector.len()).await? {
-                let ids = tx
+                let mut ids = tx
                     .context_vector_candidates(
                         profile,
                         vector.len(),
@@ -225,6 +230,8 @@ impl Service {
                         knowledge_base_id,
                     )
                     .await?;
+                tx.restrict_knowledge_labels(&mut ids, &query.applicability_labels)
+                    .await?;
                 let sources = tx.native_candidate_sources(&ids).await?;
                 eligible.push((generation, ids, sources));
             }
@@ -232,8 +239,10 @@ impl Service {
         let mut full_text_eligible = Vec::new();
         if query.effective_mode != "vector" && !query.terms.is_empty() {
             for generation in tx.full_text_generations().await? {
-                let ids = tx
+                let mut ids = tx
                     .context_full_text_candidates(generation, route, identity, knowledge_base_id)
+                    .await?;
+                tx.restrict_knowledge_labels(&mut ids, &query.applicability_labels)
                     .await?;
                 let sources = tx.native_candidate_sources(&ids).await?;
                 full_text_eligible.push((generation, ids, sources));
@@ -466,6 +475,7 @@ mod tests {
 
     fn hit(id: u128, content: &str) -> SearchHit {
         SearchHit {
+            applicability_labels: Default::default(),
             content_hash: String::new(),
             asset_id: Uuid::from_u128(id + 100),
             version: 1,

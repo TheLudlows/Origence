@@ -23,7 +23,7 @@ import {
   table,
   type ViewContext,
 } from "./components.js";
-import type { Asset, Page, Receipt } from "./types.js";
+import type { Asset, ConsoleEnvironment, Page, Receipt } from "./types.js";
 import { sourcePreview, sourcePreviewTarget, textDelta } from "./source.js";
 
 import { editor, capture } from "./asset-editor.js";
@@ -31,6 +31,7 @@ import { knowledgeImports, trackJob } from "./jobs.js";
 import { publicationStatus, type GlobalKnowledge } from "./global-knowledge.js";
 import { knowledgeBaseControls } from "./knowledge-bases.js";
 import { promotionDrafting } from "./memory-promotion.js";
+import { describeApplicability, environmentLabels, hasApplicabilityLabels } from "./knowledge-review.js";
 
 
 export async function assetsPage(
@@ -50,6 +51,9 @@ export async function assetsPage(
     ["hybrid", "混合"],
     ["vector", "向量"],
   ]);
+  const environment = kind === "knowledge"
+    ? labelControl(select([["", "未指定环境"], ...Object.entries(environmentLabels)]), "适用环境")
+    : undefined;
   const hits = el("div");
   let currentSearch: AbortController | undefined;
   let catalogRead: AbortController | undefined;
@@ -66,6 +70,7 @@ export async function assetsPage(
       currentSearch = searchRequest;
       const searchQuery = query.value;
       const library = bases?.selected();
+      const selectedEnvironment = environment?.value as ConsoleEnvironment | "" | undefined;
       hits.replaceChildren(el("p", "muted", "正在检索…"));
       try {
         const result = await api.post<{
@@ -74,7 +79,8 @@ export async function assetsPage(
           effective_mode?: string;
         }>(
           "/v1/search",
-          { query: searchQuery, mode: mode.value, limit: 50, knowledge_base_id: library || undefined },
+          { query: searchQuery, mode: mode.value, limit: 50, knowledge_base_id: library || undefined,
+            applicability_labels: selectedEnvironment ? { environment: [selectedEnvironment] } : undefined },
           AbortSignal.any([ctx.signal, searchRequest.signal]),
         );
         if (ctx.signal.aborted || searchRequest.signal.aborted) return;
@@ -83,7 +89,7 @@ export async function assetsPage(
           el(
             "p",
             "muted",
-            `“${searchQuery}” · ${library ? "当前知识库" : `记忆与知识的前 50 项命中，仅显示${kindLabel}`} · 实际模式 ${result.effective_mode ?? mode.value}`,
+            `“${searchQuery}” · ${library ? "当前知识库" : selectedEnvironment ? "当前工作空间知识" : `记忆与知识的前 50 项命中，仅显示${kindLabel}`}${selectedEnvironment ? ` · 适用环境 ${environmentLabels[selectedEnvironment]}` : ""} · 实际模式 ${result.effective_mode ?? mode.value}`,
           ),
         );
         for (const warning of result.warnings ?? [])
@@ -100,6 +106,9 @@ export async function assetsPage(
           hits.append(
             panel(
               item.kind === "memory" ? memoryTitle(item) : item.title || short(item.asset_id),
+              hasApplicabilityLabels(item.applicability_labels)
+                ? el("p", "muted", "整份文档适用标签 " + describeApplicability(item.applicability_labels))
+                : null,
               code(item.content),
               code(item.locator),
               button(
@@ -120,7 +129,8 @@ export async function assetsPage(
         if (!ctx.signal.aborted && !searchRequest.signal.aborted) message(hits, e);
       }
     },
-    el("div", "form-grid", field("查询", query), field("检索方式", mode)),
+    el("div", "form-grid", field("查询", query), field("检索方式", mode),
+      ...(environment ? [field("适用环境", environment)] : [])),
     submit("检索预览"),
   );
   const subjectKind = select([
@@ -410,6 +420,13 @@ export async function assetDetail(
     ctx.signal,
   );
   if (ctx.signal.aborted) return;
+  // History remains readable when the current version is unavailable. Before
+  // any restore request, the click handler reads the current version again.
+  const published = asset.kind === "knowledge" && version
+    ? await api.get<Asset>(path, ctx.signal).catch(() => undefined)
+    : asset;
+  if (ctx.signal.aborted) return;
+  const restoreNeedsReview = asset.kind === "knowledge" && hasApplicabilityLabels(published?.applicability_labels);
   const evidence = asset.normalization_status === "unnormalized";
   const kindLabel = evidence ? "记忆证据" : asset.kind === "memory" ? "记忆" : "知识";
   const error = el("div");
@@ -500,12 +517,17 @@ export async function assetDetail(
     }
   };
   const restore = async () => {
-    const reason = prompt(
-      `将 v${asset.version} 恢复为一个新版本，请填写原因：`,
-    );
-    if (!reason?.trim()) return;
     try {
       const current = await api.get<Asset>(path, ctx.signal);
+      if (ctx.signal.aborted) return;
+      if (current.kind === "knowledge" && hasApplicabilityLabels(current.applicability_labels)) {
+        editor("knowledge", ctx, current, base, undefined, asset);
+        return;
+      }
+      const reason = prompt(
+        `将 v${asset.version} 恢复为一个新版本，请填写原因：`,
+      );
+      if (!reason?.trim()) return;
       await trackJob(
         await api.post<Receipt>(
           `${path}/restore`,
@@ -522,7 +544,7 @@ export async function assetDetail(
         base,
       );
     } catch (e) {
-      message(error, e);
+      if (!ctx.signal.aborted) message(error, e);
     }
   };
   const versionStatus = status(asset.semantic_status ?? asset.normalization_status);
@@ -564,6 +586,9 @@ export async function assetDetail(
     evidence ? "证据信息" : "版本与身份",
     el("div", "actions", versionStatus, !evidence && badge(`v${asset.version}`)),
     asset.identity ? code(asset.identity) : null,
+    hasApplicabilityLabels(asset.applicability_labels)
+      ? el("p", "muted", "整份文档适用标签 " + describeApplicability(asset.applicability_labels))
+      : null,
     el("p", "mono muted", `SHA256 ${asset.content_hash}`),
     history,
   );
@@ -608,7 +633,7 @@ export async function assetDetail(
         "div",
         "actions",
         !evidence && !asset.semantic_status
-          ? button("恢复此版本", restore)
+          ? button(restoreNeedsReview ? "创建恢复评审稿" : "恢复此版本", restore)
           : null,
         button("撤回来源", () => remove(`${base}/events/${asset.source_event_id}`), "danger"),
         button(`删除${kindLabel}`, () => remove(path), "danger"),

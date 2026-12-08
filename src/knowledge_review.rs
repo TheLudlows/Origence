@@ -10,6 +10,9 @@ use uuid::Uuid;
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReviewDocument {
+    // Omission defers the choice, while an explicit empty set removes all tags.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applicability_labels: Option<crate::types::ApplicabilityLabels>,
     pub title: String,
     pub format: String,
     pub content: Option<String>,

@@ -159,7 +159,7 @@ async fn require_preparing(
     {
         return Err(changed());
     }
-    check_baseline(tx, draft).await
+    check_baseline(tx, draft, &entry.document).await
 }
 
 pub(crate) async fn guard_publication(
@@ -187,8 +187,11 @@ pub(crate) async fn guard_publication(
         return Ok(());
     }
     if metadata["kind"] == "knowledge" && !promotion {
-        tx.require_ordinary_knowledge_write(decode(metadata["knowledge_base_id"].clone())?)
-            .await?;
+        tx.require_ordinary_knowledge_write(
+            decode(metadata["knowledge_base_id"].clone())?,
+            Some(asset),
+        )
+        .await?;
     }
     Ok(())
 }

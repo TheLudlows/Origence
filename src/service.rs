@@ -345,7 +345,7 @@ impl Service {
             }
             (
                 {
-                    tx.require_ordinary_knowledge_write(input.knowledge_base_id)
+                    tx.require_ordinary_knowledge_write(input.knowledge_base_id, None)
                         .await?;
                     tx.insert_knowledge_asset(&input.title, input.knowledge_base_id)
                         .await?
@@ -354,7 +354,7 @@ impl Service {
             )
         };
         if input.asset_id.is_some() {
-            tx.require_ordinary_knowledge_write(knowledge_base_id)
+            tx.require_ordinary_knowledge_write(knowledge_base_id, Some(asset))
                 .await?;
         }
         let (source, job) = self.enqueue_knowledge_ingest(&mut tx, asset, input).await?;
@@ -427,8 +427,11 @@ impl Service {
         }
         let metadata = tx.asset_metadata(id).await?;
         if metadata["kind"] == "knowledge" {
-            tx.require_ordinary_knowledge_write(decode(metadata["knowledge_base_id"].clone())?)
-                .await?;
+            tx.require_ordinary_knowledge_write(
+                decode(metadata["knowledge_base_id"].clone())?,
+                Some(id),
+            )
+            .await?;
         }
         let row = tx.restore_source(id, input.target_version).await?;
         if row["current_version"] != input.expected_version {
@@ -503,6 +506,18 @@ impl Service {
             && let Some(sequence) = verify.archive_turn_sequence(session, turn).await?
         {
             v["source_turn"] = json!({"session_id":session, "turn_id":turn, "sequence":sequence, "source_event_id":archive_source});
+        }
+        if v["kind"] == "knowledge" {
+            let labels = verify
+                .published_knowledge_labels(
+                    id,
+                    decode(v["version"].clone())?,
+                    decode(v["source_event_id"].clone())?,
+                )
+                .await?;
+            if !labels.is_empty() {
+                v["applicability_labels"] = json!(labels);
+            }
         }
         if v["kind"] == "knowledge"
             && v["version"] == 1
@@ -672,7 +687,8 @@ impl Service {
                 {
                     return Err(AppError::Conflict("knowledge review policy changed".into()));
                 }
-                crate::knowledge_review::service::check_baseline(&mut tx, &draft).await?;
+                crate::knowledge_review::service::check_baseline(&mut tx, &draft, &entry.document)
+                    .await?;
             }
         }
         if row["operation"] == "ingest" || row["operation"] == "restore" {
