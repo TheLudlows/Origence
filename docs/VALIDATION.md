@@ -3,6 +3,30 @@
 本页收录 2026-12-01 起的验证。各节所列提交为对应的验证基线。
 较早的结果见[历史验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md)。当前能力与后续工作见 [STATUS](STATUS.md)。
 
+## #251 第 12 项同版本配套备份恢复
+
+2026-12-08，Linux x86-64，Origence 主干 `522e19e84b40aede774d6e0c09e37b425771991a`，AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`，Rust 1.98.0，Python 3.12.16。使用隔离合成库，只通过回环发请求，关闭模型。构建设置 `CARGO_PROFILE_DEV_DEBUG=0`、`CARGO_INCREMENTAL=0`。
+
+| Linux 恢复形态 | 实际入口 | 结果 |
+| --- | --- | --- |
+| 嵌入式 | `origence serve --local`，正常退出后复制完整 `OC_DATA_DIR` | 通过 |
+| 独立 AnySeek | `origence serve` 停止后复制 Origence 目录，使用 AnySeek `POST /api/v1/service-backups` 和 `POST /api/v1/service-restores` 新建服务根，再用原绑定地址启动 | 通过，Origence 使用默认特性构建并选择独立后端 |
+
+缺少配套 AnySeek 数据时，两条路径均在开始监听前拒绝启动。完整副本通过 SQLite 完整性及外键检查、ready、v1/v2 固定读、发布作业状态、带 CRLF 的原文件逐字节对比，以及检索分块 ID、来源事件、定位和 UTF-8 字节片段复核。恢复后，轮换前的 Key 返回 401，其他工作区的精确读取返回 404 且 Search 无命中，已撤回来源及其文档版本返回 404 且 Search 无命中。
+
+```sh
+cargo build --offline --locked --bin origence -j 2
+cargo build --offline --locked --manifest-path /path/to/pinned/anyseek/Cargo.toml \
+  --no-default-features --bin anyseek_server -j 2
+python3 tools/private_archive_smoke.py --paired-backup --binary target/debug/origence
+python3 tools/private_archive_smoke.py --paired-backup --binary target/debug/origence \
+  --anyseek-binary /path/to/pinned/anyseek/target/debug/anyseek_server
+```
+
+`cargo fmt --all -- --check`、`cargo clippy --offline --locked --no-default-features --features host --bin origence -j 1 -- -D warnings`、Python 语法检查及 `git diff --check` 通过。额外的 `cargo build --offline --locked --no-default-features --features host --bin origence -j 1` 在编译 `pdf_oxide` 时被环境 SIGKILL，未取得仅启用 `host` 的二进制运行证据。
+
+结果限于同形态、同版本和合成样本。跨部署形态缺少导入与重绑定协调流程。Windows、生产、S3、在线跨库快照和断电恢复未验。手工复验和切回步骤见[运维说明](OPERATIONS.md#同版本演练)。
+
 ## 2026-12-07 · 知识文档上传进度
 
 基线 `be9faf51f823db0b8a807f617963b121312cde9f`。在 Linux 使用 Rust 1.98.0、Node.js 24.22.1、Chromium 和隔离合成工作区。
