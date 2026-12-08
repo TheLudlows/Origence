@@ -9,6 +9,8 @@ AML 评测协议的 HTTP 入口与启动开关已移除。消息批次通过[通
 
 Claude Code 与 Codex 已通过同 Key 会话互读。双向 Skill 复用已在公开合成题上跑通，正式未见题试点及独立业务签认待执行。[#87 双客户端接入](https://github.com/TheLudlows/Origence/issues/87) · [#91 试点及验证记录](../evals/pilot/README.md)
 
+隔离实现已接入按库、按类型、默认关闭的派生框架，复用原文发布事务、持久 Worker 和原文权限复核。见[派生生命周期](design/derived-knowledge.zh-CN.md)。Wiki、图谱适配器质量和灰度另行验收。
+
 | 范围 | 已实现 | 尚未完成 |
 | --- | --- | --- |
 | 记忆 | 显式写入与版本化更正、身份条件与精确筛选、受控提取、来源引用与撤回。已有单值的不同提取结果另存为证据，显式确认可更新已发布值。见[记忆契约](contracts/memory.md)。[长期记忆](contracts/memory-consolidation.md)统一接收事实和经验来源并一起召回。 | P0 真实任务验收、归纳的真实模型质量 |

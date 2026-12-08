@@ -266,6 +266,21 @@ impl JobPayload {
             {
                 Err(invalid_payload())
             }
+            Self::BuildDerived { generation } if generation.is_nil() => Err(invalid_payload()),
+            Self::ReplanDerived {
+                target,
+                id,
+                cause,
+                after,
+            } if !matches!(target.as_str(), "asset" | "file" | "event")
+                || id.is_nil()
+                || cause.is_nil()
+                || after.as_ref().is_some_and(|(library, kind, owner)| {
+                    library.is_nil() || owner.is_nil() || !matches!(kind.as_str(), "wiki" | "graph")
+                }) =>
+            {
+                Err(invalid_payload())
+            }
             Self::PrepareKnowledgeReview { draft, revision }
                 if draft.is_nil() || *revision <= 0 =>
             {

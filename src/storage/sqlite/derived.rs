@@ -20,7 +20,9 @@ impl SqliteTx {
         self.require_knowledge_base(Some(library)).await?;
         let row: Option<(bool,i64,String)> = scoped!(self, sqlite_db::query_as(
             "SELECT enabled,revision,recipe FROM oc_derived_policies WHERE tenant_id=? AND workspace_id=? AND library=? AND kind=?"))
-            .bind(library).bind(kind.token()).fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?;
+            .bind(library)
+            .bind(kind.token())
+            .fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?;
         let (enabled, revision, recipe) = row.unwrap_or_default();
         Ok(DerivedPolicy {
             enabled,
@@ -38,7 +40,11 @@ impl SqliteTx {
         scoped!(self,sqlite_db::query("INSERT INTO oc_derived_policies(tenant_id,workspace_id,library,kind,enabled,revision,recipe)
           VALUES(?,?,?,?,?,?,?) ON CONFLICT(tenant_id,workspace_id,library,kind) DO UPDATE SET
           enabled=excluded.enabled,revision=excluded.revision,recipe=excluded.recipe"))
-          .bind(library).bind(kind.token()).bind(p.enabled).bind(p.revision).bind(&p.recipe)
+          .bind(library)
+            .bind(kind.token())
+            .bind(p.enabled)
+            .bind(p.revision)
+            .bind(&p.recipe)
           .execute(&mut *self.tx).await.map_err(sqlite_err)?;
         Ok(())
     }
@@ -47,7 +53,8 @@ impl SqliteTx {
         let spec:Option<(Uuid,i32)> = scoped!(self,sqlite_db::query_as(
           "SELECT knowledge_base_id,current_version FROM oc_assets WHERE tenant_id=? AND workspace_id=? AND id=?
             AND kind='knowledge' AND NOT deleted AND knowledge_base_id IS NOT NULL AND current_version IS NOT NULL"))
-          .bind(asset).fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?;
+          .bind(asset)
+            .fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?;
         let Some((library, version)) = spec else {
             return Ok(None);
         };
@@ -69,34 +76,63 @@ impl SqliteTx {
     pub(crate) async fn queue_derived_publication(
         &mut self,
         asset: Uuid,
+        version: i32,
+        source: Uuid,
         cause: Uuid,
     ) -> StorageResult<()> {
-        let Some((library, version, source)) = self.derived_source(asset).await? else {
+        // The caller has just recorded the original's version and source in this
+        // transaction. Avoid reading it again or scanning policy defaults.
+        let library: Option<Uuid> = scoped!(self,sqlite_db::query_scalar(
+            "SELECT knowledge_base_id FROM oc_assets WHERE tenant_id=? AND workspace_id=? AND id=?"))
+            .bind(asset)
+            .fetch_one(&mut *self.tx).await.map_err(sqlite_err)?;
+        let Some(library) = library else {
             return Ok(());
         };
-        for kind in [DerivedKind::Wiki, DerivedKind::Graph] {
-            let policy = self.derived_policy(library, kind).await?;
-            if policy.enabled {
-                let task = BuildInput {
-                    asset,
-                    version,
-                    source_event_id: source,
-                    library,
-                    kind,
-                    generation: Uuid::new_v4(),
-                    policy_revision: policy.revision,
-                    recipe: policy.recipe,
-                };
-                self.queue_derived_shard(&task, cause).await?;
-            }
+        let enabled: Vec<(String,i64,String)> = scoped!(self,sqlite_db::query_as(
+            "SELECT kind,revision,recipe FROM oc_derived_policies WHERE tenant_id=? AND workspace_id=? AND library=? AND enabled=1"))
+            .bind(library)
+            .fetch_all(&mut *self.tx).await.map_err(sqlite_err)?;
+        if enabled.is_empty() {
+            return Ok(());
+        }
+        for (name, policy_revision, recipe) in enabled {
+            let kind = match name.as_str() {
+                "wiki" => DerivedKind::Wiki,
+                "graph" => DerivedKind::Graph,
+                _ => {
+                    return Err(StorageError::Unavailable(
+                        "invalid derived policy kind".into(),
+                    ));
+                }
+            };
+            let task = BuildInput {
+                library,
+                kind,
+                generation: Uuid::new_v4(),
+                policy_revision,
+                recipe,
+                asset,
+                version,
+                source_event_id: source,
+            };
+            self.queue_derived_shard(&task, cause).await?;
         }
         self.queue_derived_impact("asset", asset, cause).await
     }
 
-    async fn queue_derived_shard(&mut self, t: &BuildInput, cause: Uuid) -> StorageResult<()> {
-        let queued:bool=scoped!(self,sqlite_db::query_scalar("SELECT EXISTS(SELECT 1 FROM oc_derived_builds
+    pub(crate) async fn queue_derived_shard(
+        &mut self,
+        t: &BuildInput,
+        cause: Uuid,
+    ) -> StorageResult<()> {
+        let queued: bool = scoped!(self,sqlite_db::query_scalar("SELECT EXISTS(SELECT 1 FROM oc_derived_builds
             WHERE tenant_id=? AND workspace_id=? AND library=? AND kind=? AND revision=? AND asset=? AND cause=?)"))
-            .bind(t.library).bind(t.kind.token()).bind(t.policy_revision).bind(t.asset).bind(cause)
+            .bind(t.library)
+            .bind(t.kind.token())
+            .bind(t.policy_revision)
+            .bind(t.asset)
+            .bind(cause)
             .fetch_one(&mut *self.tx).await.map_err(sqlite_err)?;
         if queued {
             return Ok(());
@@ -115,26 +151,42 @@ impl SqliteTx {
         })
         .await?;
         scoped!(self,sqlite_db::query("INSERT INTO oc_derived_builds(tenant_id,workspace_id,generation,library,kind,revision,recipe,asset,version,source,cause) VALUES(?,?,?,?,?,?,?,?,?,?,?)"))
-            .bind(t.generation).bind(t.library).bind(t.kind.token()).bind(t.policy_revision).bind(&t.recipe).bind(t.asset).bind(t.version).bind(t.source_event_id).bind(cause)
+            .bind(t.generation)
+            .bind(t.library)
+            .bind(t.kind.token())
+            .bind(t.policy_revision)
+            .bind(&t.recipe)
+            .bind(t.asset)
+            .bind(t.version)
+            .bind(t.source_event_id)
+            .bind(cause)
             .execute(&mut *self.tx).await.map_err(sqlite_err)?;
         scoped!(self,sqlite_db::query("INSERT INTO oc_derived_slots(tenant_id,workspace_id,library,kind,asset,desired) VALUES(?,?,?,?,?,?)
             ON CONFLICT(tenant_id,workspace_id,library,kind,asset) DO UPDATE SET desired=excluded.desired"))
-            .bind(t.library).bind(t.kind.token()).bind(t.asset).bind(t.generation).execute(&mut *self.tx).await.map_err(sqlite_err)?;
+            .bind(t.library)
+            .bind(t.kind.token())
+            .bind(t.asset)
+            .bind(t.generation)
+            .execute(&mut *self.tx).await.map_err(sqlite_err)?;
         Ok(())
     }
 
     pub(crate) async fn derived_task(&mut self, id: Uuid) -> StorageResult<BuildInput> {
         let (library,k,policy_revision,recipe,asset,version,source_event_id):(Uuid,String,i64,String,Uuid,i32,Uuid)=
             scoped!(self,sqlite_db::query_as("SELECT library,kind,revision,recipe,asset,version,source FROM oc_derived_builds WHERE tenant_id=? AND workspace_id=? AND generation=?"))
-            .bind(id).fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?.ok_or(StorageError::NotFound)?;
+            .bind(id)
+            .fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?.ok_or(StorageError::NotFound)?;
         let kind = match k.as_str() {
             "wiki" => DerivedKind::Wiki,
             "graph" => DerivedKind::Graph,
             _ => return Err(StorageError::NotFound),
         };
         let policy = self.derived_policy(library, kind).await?;
-        let desired:Option<Uuid>=scoped!(self,sqlite_db::query_scalar("SELECT desired FROM oc_derived_slots WHERE tenant_id=? AND workspace_id=? AND library=? AND kind=? AND asset=?"))
-            .bind(library).bind(&k).bind(asset).fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?;
+        let desired: Option<Uuid> = scoped!(self,sqlite_db::query_scalar("SELECT desired FROM oc_derived_slots WHERE tenant_id=? AND workspace_id=? AND library=? AND kind=? AND asset=?"))
+            .bind(library)
+            .bind(&k)
+            .bind(asset)
+            .fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?;
         if !(policy.enabled
             && policy.revision == policy_revision
             && policy.recipe == recipe
@@ -142,6 +194,14 @@ impl SqliteTx {
             && self.derived_source(asset).await? == Some((library, version, source_event_id)))
         {
             return Err(StorageError::Conflict("derived build superseded".into()));
+        }
+        if !self
+            .semantic_version_support_visible(asset, version)
+            .await?
+        {
+            return Err(StorageError::Conflict(
+                "derived input visibility changed".into(),
+            ));
         }
         self.valid_targets(Some(asset), Some(source_event_id))
             .await?;
@@ -220,59 +280,64 @@ impl SqliteTx {
         units: &[DerivedUnit],
         manifest: &str,
     ) -> StorageResult<()> {
-        let previous:Option<Uuid>=scoped!(self,sqlite_db::query_scalar("SELECT active FROM oc_derived_slots WHERE tenant_id=? AND workspace_id=? AND library=? AND kind=? AND asset=?"))
-            .bind(t.library).bind(t.kind.token()).bind(t.asset).fetch_one(&mut *self.tx).await.map_err(sqlite_err)?;
+        let previous: Option<Uuid> = scoped!(self,sqlite_db::query_scalar("SELECT active FROM oc_derived_slots WHERE tenant_id=? AND workspace_id=? AND library=? AND kind=? AND asset=?"))
+            .bind(t.library)
+            .bind(t.kind.token())
+            .bind(t.asset)
+            .fetch_one(&mut *self.tx).await.map_err(sqlite_err)?;
         if let Some(old) = previous {
-            scoped!(self,sqlite_db::query("DELETE FROM oc_derived_lookup WHERE tenant_id=? AND workspace_id=? AND generation=?")).bind(old).execute(&mut *self.tx).await.map_err(sqlite_err)?;
+            scoped!(self,sqlite_db::query("DELETE FROM oc_derived_lookup WHERE tenant_id=? AND workspace_id=? AND generation=?"))
+            .bind(old)
+            .execute(&mut *self.tx).await.map_err(sqlite_err)?;
         }
         scoped!(self,sqlite_db::query("DELETE FROM oc_derived_dependencies WHERE tenant_id=? AND workspace_id=? AND library=? AND kind=? AND owner=?"))
-            .bind(t.library).bind(t.kind.token()).bind(t.asset).execute(&mut *self.tx).await.map_err(sqlite_err)?;
-        let mut dependencies = BTreeSet::new();
+            .bind(t.library)
+            .bind(t.kind.token())
+            .bind(t.asset)
+            .execute(&mut *self.tx).await.map_err(sqlite_err)?;
         for (i, u) in units.iter().enumerate() {
             for key in &u.lookup_keys {
                 scoped!(self,sqlite_db::query("INSERT INTO oc_derived_lookup(tenant_id,workspace_id,library,kind,revision,term,generation,unit,asset) VALUES(?,?,?,?,?,?,?,?,?)"))
-                   .bind(t.library).bind(t.kind.token()).bind(t.policy_revision).bind(key).bind(t.generation).bind(i as i64).bind(t.asset)
+                   .bind(t.library)
+            .bind(t.kind.token())
+            .bind(t.policy_revision)
+            .bind(key)
+            .bind(t.generation)
+            .bind(i as i64)
+            .bind(t.asset)
                    .execute(&mut *self.tx).await.map_err(sqlite_err)?;
             }
-            for proof in u.support_groups.iter().flatten() {
-                dependencies.insert(("asset", proof.asset_id));
-                dependencies.insert(("event", proof.source_event_id));
-            }
         }
-        let events: Vec<_> = dependencies
-            .iter()
-            .filter(|(k, _)| *k == "event")
-            .map(|(_, id)| *id)
-            .collect();
-        for event in events {
-            let file: Option<Uuid> = scoped!(
-                self,
-                sqlite_db::query_scalar(
-                    "SELECT file_id FROM oc_events WHERE tenant_id=? AND workspace_id=? AND id=?"
-                )
-            )
-            .bind(event)
-            .fetch_one(&mut *self.tx)
-            .await
-            .map_err(sqlite_err)?;
-            if let Some(file) = file {
-                dependencies.insert(("file", file));
-            }
-        }
+        let dependencies = manifest_dependencies(&mut self.tx, self.scope, units)
+            .await?
+            .ok_or(StorageError::NotFound)?;
         for (target, dependency) in dependencies {
             scoped!(self,sqlite_db::query("INSERT INTO oc_derived_dependencies(tenant_id,workspace_id,library,kind,target,dependency,owner,revision) VALUES(?,?,?,?,?,?,?,?)"))
-                .bind(t.library).bind(t.kind.token()).bind(target).bind(dependency).bind(t.asset).bind(t.policy_revision)
+                .bind(t.library)
+            .bind(t.kind.token())
+            .bind(target)
+            .bind(dependency)
+            .bind(t.asset)
+            .bind(t.policy_revision)
                 .execute(&mut *self.tx).await.map_err(sqlite_err)?;
         }
         let written=scoped!(self,sqlite_db::query("UPDATE oc_derived_builds SET manifest=?,digest=? WHERE tenant_id=? AND workspace_id=? AND generation=? AND manifest IS NULL")
-            .bind(manifest).bind(hash(manifest))).bind(t.generation).execute(&mut *self.tx).await.map_err(sqlite_err)?;
+            .bind(manifest)
+            .bind(hash(manifest)))
+            .bind(t.generation)
+            .execute(&mut *self.tx).await.map_err(sqlite_err)?;
         if written.rows_affected() != 1 {
             return Err(StorageError::Conflict(
                 "immutable generation already sealed".into(),
             ));
         }
-        let switched=scoped!(self,sqlite_db::query("UPDATE oc_derived_slots SET active=? WHERE tenant_id=? AND workspace_id=? AND library=? AND kind=? AND asset=? AND desired=?").bind(t.generation))
-            .bind(t.library).bind(t.kind.token()).bind(t.asset).bind(t.generation).execute(&mut *self.tx).await.map_err(sqlite_err)?;
+        let switched=scoped!(self,sqlite_db::query("UPDATE oc_derived_slots SET active=? WHERE tenant_id=? AND workspace_id=? AND library=? AND kind=? AND asset=? AND desired=?")
+            .bind(t.generation))
+            .bind(t.library)
+            .bind(t.kind.token())
+            .bind(t.asset)
+            .bind(t.generation)
+            .execute(&mut *self.tx).await.map_err(sqlite_err)?;
         if switched.rows_affected() != 1 {
             return Err(StorageError::Conflict("derived pointer changed".into()));
         }
@@ -292,22 +357,35 @@ impl SqliteTx {
         }
         let mut selected = BTreeSet::new();
         for key in keys {
-            let rows:Vec<(Uuid,i64,Uuid)>=scoped!(self,sqlite_db::query_as(
+            let rows: Vec<(Uuid,i64,Uuid)> = scoped!(self,sqlite_db::query_as(
                 "SELECT generation,unit,asset FROM oc_derived_lookup WHERE tenant_id=? AND workspace_id=? AND library=? AND kind=? AND revision=? AND term=? ORDER BY generation,unit LIMIT ?"))
-                .bind(library).bind(kind.token()).bind(policy.revision).bind(key).bind(limit as i64).fetch_all(&mut *self.tx).await.map_err(sqlite_err)?;
+                .bind(library)
+            .bind(kind.token())
+            .bind(policy.revision)
+            .bind(key)
+            .bind(limit as i64)
+            .fetch_all(&mut *self.tx).await.map_err(sqlite_err)?;
             selected.extend(rows);
         }
         let mut result = Vec::new();
         let mut cache = HashMap::new();
         for (generation, index, owner) in selected {
             if let std::collections::hash_map::Entry::Vacant(slot) = cache.entry(generation) {
-                let active:Option<Uuid>=scoped!(self,sqlite_db::query_scalar("SELECT active FROM oc_derived_slots WHERE tenant_id=? AND workspace_id=? AND library=? AND kind=? AND asset=?"))
-                    .bind(library).bind(kind.token()).bind(owner).fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?.flatten();
+                let active: Option<Uuid> = scoped!(self,sqlite_db::query_scalar("SELECT active FROM oc_derived_slots WHERE tenant_id=? AND workspace_id=? AND library=? AND kind=? AND asset=?"))
+                    .bind(library)
+            .bind(kind.token())
+            .bind(owner)
+            .fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?.flatten();
                 if active != Some(generation) {
                     continue;
                 }
-                let blob:Option<(String,String)>=scoped!(self,sqlite_db::query_as("SELECT manifest,digest FROM oc_derived_builds WHERE tenant_id=? AND workspace_id=? AND generation=? AND asset=? AND library=? AND kind=? AND revision=? AND recipe=? AND manifest IS NOT NULL"))
-                    .bind(generation).bind(owner).bind(library).bind(kind.token()).bind(policy.revision).bind(&policy.recipe)
+                let blob: Option<(String,String)> = scoped!(self,sqlite_db::query_as("SELECT manifest,digest FROM oc_derived_builds WHERE tenant_id=? AND workspace_id=? AND generation=? AND asset=? AND library=? AND kind=? AND revision=? AND recipe=? AND manifest IS NOT NULL AND length(CAST(manifest AS BLOB))<=131072"))
+                    .bind(generation)
+            .bind(owner)
+            .bind(library)
+            .bind(kind.token())
+            .bind(policy.revision)
+            .bind(&policy.recipe)
                     .fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?;
                 let Some((manifest, digest)) = blob else {
                     continue;
@@ -340,8 +418,10 @@ impl SqliteTx {
         version: i32,
     ) -> StorageResult<Vec<ChunkRef>> {
         // Limit before allocating or reading remote content.
-        let count:i64=scoped!(self,sqlite_db::query_scalar("SELECT COUNT(*) FROM oc_chunks WHERE tenant_id=? AND workspace_id=? AND asset_id=? AND version=?"))
-            .bind(asset).bind(version).fetch_one(&mut *self.tx).await.map_err(sqlite_err)?;
+        let count: i64 = scoped!(self,sqlite_db::query_scalar("SELECT COUNT(*) FROM oc_chunks WHERE tenant_id=? AND workspace_id=? AND asset_id=? AND version=?"))
+            .bind(asset)
+            .bind(version)
+            .fetch_one(&mut *self.tx).await.map_err(sqlite_err)?;
         if count > 128 {
             return Err(StorageError::InvalidArgument(
                 "derived source exceeds chunk budget",
@@ -358,8 +438,10 @@ impl SqliteTx {
         id: Uuid,
         cause: Uuid,
     ) -> StorageResult<()> {
-        let found:bool=scoped!(self,sqlite_db::query_scalar("SELECT EXISTS(SELECT 1 FROM oc_derived_dependencies WHERE tenant_id=? AND workspace_id=? AND target=? AND dependency=? AND (target<>'asset' OR owner<>dependency))"))
-            .bind(target).bind(id).fetch_one(&mut *self.tx).await.map_err(sqlite_err)?;
+        let found: bool = scoped!(self,sqlite_db::query_scalar("SELECT EXISTS(SELECT 1 FROM oc_derived_dependencies WHERE tenant_id=? AND workspace_id=? AND target=? AND dependency=? AND (target<>'asset' OR owner<>dependency))"))
+            .bind(target)
+            .bind(id)
+            .fetch_one(&mut *self.tx).await.map_err(sqlite_err)?;
         if found {
             self.enqueue_derived_plan(target, id, cause, None).await?;
         }
@@ -400,10 +482,15 @@ impl SqliteTx {
     ) -> StorageResult<()> {
         let start = (Uuid::nil(), String::new(), Uuid::nil());
         let (lib, name, owner) = after.unwrap_or(&start);
-        let rows:Vec<(Uuid,String,Uuid,i64)>=scoped!(self,sqlite_db::query_as(
+        let rows: Vec<(Uuid,String,Uuid,i64)> = scoped!(self,sqlite_db::query_as(
             "SELECT library,kind,owner,revision FROM oc_derived_dependencies WHERE tenant_id=? AND workspace_id=? AND target=? AND dependency=?
                 AND (library,kind,owner)>(?,?,?) ORDER BY library,kind,owner LIMIT 17"))
-            .bind(target).bind(id).bind(*lib).bind(name).bind(*owner).fetch_all(&mut *self.tx).await.map_err(sqlite_err)?;
+            .bind(target)
+            .bind(id)
+            .bind(*lib)
+            .bind(name)
+            .bind(*owner)
+            .fetch_all(&mut *self.tx).await.map_err(sqlite_err)?;
         for (library, name, asset, revision) in rows.iter().take(16) {
             if target == "asset" && *asset == id {
                 continue;
@@ -463,30 +550,77 @@ impl SqliteStore {
                 .begin_with("BEGIN IMMEDIATE")
                 .await
                 .map_err(sqlite_err)?;
-            let rows:Vec<(i64,Uuid,Uuid,Uuid)>=sqlite_db::query_as(
-                "SELECT rowid,tenant_id,workspace_id,active FROM oc_derived_slots WHERE rowid>? AND active IS NOT NULL ORDER BY rowid LIMIT 16")
-                .bind(cursor).fetch_all(&mut *tx).await.map_err(sqlite_err)?;
+            let rows: Vec<(i64,Uuid,Uuid,Uuid,Uuid,String,Uuid)> = sqlite_db::query_as(
+                "SELECT rowid,tenant_id,workspace_id,active,library,kind,asset FROM oc_derived_slots WHERE rowid>? AND active IS NOT NULL ORDER BY rowid LIMIT 16")
+                .bind(cursor)
+            .fetch_all(&mut *tx).await.map_err(sqlite_err)?;
             let more = rows.len() == 16;
-            for (row, t, w, g) in rows {
+            for (row, t, w, g, library, kind, owner) in rows {
                 cursor = row;
-                let sealed:Option<(String,String)>=sqlite_db::query_as("SELECT manifest,digest FROM oc_derived_builds WHERE tenant_id=? AND workspace_id=? AND generation=? AND manifest IS NOT NULL AND length(CAST(manifest AS BLOB))<=131072")
-                    .bind(t).bind(w).bind(g).fetch_optional(&mut *tx).await.map_err(sqlite_err)?;
-                let units = sealed.and_then(|(m, d)| {
+                let sealed: Option<(String,String,i64)> = sqlite_db::query_as("SELECT manifest,digest,revision FROM oc_derived_builds WHERE tenant_id=? AND workspace_id=? AND generation=? AND library=? AND kind=? AND asset=? AND manifest IS NOT NULL AND length(CAST(manifest AS BLOB))<=131072")
+                    .bind(t)
+            .bind(w)
+            .bind(g)
+            .bind(library)
+            .bind(&kind)
+            .bind(owner)
+            .fetch_optional(&mut *tx).await.map_err(sqlite_err)?;
+                let parsed = sealed.and_then(|(m, d, rev)| {
                     (hash(&m) == d)
-                        .then(|| serde_json::from_str::<Vec<DerivedUnit>>(&m).ok())
+                        .then(|| {
+                            serde_json::from_str::<Vec<DerivedUnit>>(&m)
+                                .ok()
+                                .map(|u| (u, rev))
+                        })
                         .flatten()
                 });
-                let indexed:Vec<(String,i64)>=sqlite_db::query_as("SELECT term,unit FROM oc_derived_lookup WHERE tenant_id=? AND workspace_id=? AND generation=? ORDER BY term,unit LIMIT 257")
-                    .bind(t).bind(w).bind(g).fetch_all(&mut *tx).await.map_err(sqlite_err)?;
-                let valid = units.is_some_and(|units| {
+                let valid = if let Some((units, rev)) = parsed {
+                    let settled: bool = sqlite_db::query_scalar("SELECT EXISTS(SELECT 1 FROM oc_jobs WHERE tenant_id=? AND workspace_id=? AND id=? AND state='completed' AND outcome='derived_published')")
+                        .bind(t)
+            .bind(w)
+            .bind(g)
+            .fetch_one(&mut *tx).await.map_err(sqlite_err)?;
+                    let indexed: Vec<(String,i64)> = sqlite_db::query_as("SELECT term,unit FROM oc_derived_lookup WHERE tenant_id=? AND workspace_id=? AND generation=? AND library=? AND kind=? AND revision=? AND asset=? ORDER BY term,unit LIMIT 257")
+                        .bind(t)
+            .bind(w)
+            .bind(g)
+            .bind(library)
+            .bind(&kind)
+            .bind(rev)
+            .bind(owner)
+            .fetch_all(&mut *tx).await.map_err(sqlite_err)?;
                     let mut expected: Vec<_> = units
                         .iter()
                         .enumerate()
                         .flat_map(|(i, u)| u.lookup_keys.iter().map(move |k| (k.clone(), i as i64)))
                         .collect();
                     expected.sort();
-                    expected == indexed
-                });
+                    let deps = manifest_dependencies(
+                        &mut tx,
+                        Scope {
+                            tenant_id: t,
+                            workspace_id: w,
+                        },
+                        &units,
+                    )
+                    .await?;
+                    let stored: Vec<(String,Uuid)> = sqlite_db::query_as("SELECT target,dependency FROM oc_derived_dependencies WHERE tenant_id=? AND workspace_id=? AND library=? AND kind=? AND owner=? AND revision=? ORDER BY target,dependency LIMIT 385")
+                        .bind(t)
+            .bind(w)
+            .bind(library)
+            .bind(&kind)
+            .bind(owner)
+            .bind(rev)
+            .fetch_all(&mut *tx).await.map_err(sqlite_err)?;
+                    settled
+                        && expected == indexed
+                        && deps.is_some_and(|d| {
+                            d.into_iter()
+                                .eq(stored.iter().map(|(k, id)| (k.as_str(), *id)))
+                        })
+                } else {
+                    false
+                };
                 if !valid {
                     sqlite_db::query(
                         "UPDATE oc_derived_slots SET active=NULL WHERE rowid=? AND active=?",
@@ -497,7 +631,10 @@ impl SqliteStore {
                     .await
                     .map_err(sqlite_err)?;
                     sqlite_db::query("DELETE FROM oc_derived_lookup WHERE tenant_id=? AND workspace_id=? AND generation=?")
-                        .bind(t).bind(w).bind(g).execute(&mut *tx).await.map_err(sqlite_err)?;
+                        .bind(t)
+            .bind(w)
+            .bind(g)
+            .execute(&mut *tx).await.map_err(sqlite_err)?;
                 }
             }
             tx.commit().await.map_err(sqlite_err)?;
@@ -533,14 +670,29 @@ impl SqliteTx {
         if !policy.enabled {
             return Ok(status);
         }
-        let ptr:Option<(Uuid,Option<Uuid>)>=scoped!(self,sqlite_db::query_as("SELECT desired,active FROM oc_derived_slots WHERE tenant_id=? AND workspace_id=? AND library=? AND kind=? AND asset=?"))
-            .bind(library).bind(kind.token()).bind(asset).fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?;
+        let ptr: Option<(Uuid,Option<Uuid>)> = scoped!(self,sqlite_db::query_as("SELECT desired,active FROM oc_derived_slots WHERE tenant_id=? AND workspace_id=? AND library=? AND kind=? AND asset=?"))
+            .bind(library)
+            .bind(kind.token())
+            .bind(asset)
+            .fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?;
         if let Some((desired, active)) = ptr {
-            let revision:i64=scoped!(self,sqlite_db::query_scalar("SELECT revision FROM oc_derived_builds WHERE tenant_id=? AND workspace_id=? AND generation=?")).bind(desired).fetch_one(&mut *self.tx).await.map_err(sqlite_err)?;
+            let revision: i64 = scoped!(self,sqlite_db::query_scalar("SELECT revision FROM oc_derived_builds WHERE tenant_id=? AND workspace_id=? AND generation=?"))
+            .bind(desired)
+            .fetch_one(&mut *self.tx).await.map_err(sqlite_err)?;
             if revision == policy.revision {
                 let job = self.scoped_job_view(desired).await?;
                 status["job_id"] = json!(desired);
-                status["generation"] = json!(active.filter(|g| *g == desired));
+                status["desired_generation"] = json!(desired);
+                let active = if let Some(g) = active
+                    && g != desired
+                {
+                    let in_epoch:bool=scoped!(self,sqlite_db::query_scalar("SELECT EXISTS(SELECT 1 FROM oc_derived_builds WHERE tenant_id=? AND workspace_id=? AND generation=? AND revision=?)"))
+                        .bind(g).bind(policy.revision).fetch_one(&mut *self.tx).await.map_err(sqlite_err)?;
+                    in_epoch.then_some(g)
+                } else {
+                    active
+                };
+                status["generation"] = json!(active);
                 status["state"] = json!(match job["state"].as_str() {
                     Some("completed") if active == Some(desired) => "ready",
                     Some("completed") => "degraded",
@@ -553,4 +705,59 @@ impl SqliteTx {
         }
         Ok(status)
     }
+}
+
+impl SqliteTx {
+    pub(crate) async fn require_epoch_source(
+        &mut self,
+        task: &BuildInput,
+        asset: Uuid,
+        version: i32,
+        source: Uuid,
+    ) -> StorageResult<()> {
+        if self.derived_source(asset).await? != Some((task.library, version, source)) {
+            return Err(StorageError::NotFound);
+        }
+        let observed: bool = scoped!(self,sqlite_db::query_scalar("SELECT EXISTS(SELECT 1 FROM oc_derived_builds
+            WHERE tenant_id=? AND workspace_id=? AND library=? AND kind=? AND revision=? AND asset=? AND version=? AND source=?)"))
+            .bind(task.library)
+            .bind(task.kind.token())
+            .bind(task.policy_revision)
+            .bind(asset)
+            .bind(version)
+            .bind(source)
+            .fetch_one(&mut *self.tx).await.map_err(sqlite_err)?;
+        if !observed {
+            return Err(StorageError::NotFound);
+        }
+        Ok(())
+    }
+}
+
+/// The same reverse-membership calculation is used at switch and on restore.
+async fn manifest_dependencies(
+    conn: &mut Connection,
+    scope: Scope,
+    units: &[DerivedUnit],
+) -> StorageResult<Option<BTreeSet<(&'static str, Uuid)>>> {
+    let mut deps = BTreeSet::new();
+    for p in units.iter().flat_map(|u| u.support_groups.iter().flatten()) {
+        deps.insert(("asset", p.asset_id));
+        if deps.insert(("event", p.source_event_id)) {
+            let row: Option<Option<Uuid>> = sqlite_db::query_scalar(
+                "SELECT file_id FROM oc_events WHERE tenant_id=? AND workspace_id=? AND id=?",
+            )
+            .bind(scope.tenant_id)
+            .bind(scope.workspace_id)
+            .bind(p.source_event_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(sqlite_err)?;
+            let Some(file) = row else { return Ok(None) };
+            if let Some(file) = file {
+                deps.insert(("file", file));
+            }
+        }
+    }
+    Ok(Some(deps))
 }

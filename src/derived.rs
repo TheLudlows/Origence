@@ -21,7 +21,7 @@ impl DerivedKind {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BuildInput {
     pub library: Uuid,
     pub kind: DerivedKind,
@@ -67,6 +67,15 @@ pub trait DerivedCompiler: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<Vec<DerivedUnit>>> + Send + 'a>>;
 }
 
+/// A current, same-library publication read for compilation. Labels are read
+/// from the approved version in the final authorization transaction.
+#[derive(Clone, Debug)]
+pub struct SourcePassage {
+    pub proof: SourceProof,
+    pub text: String,
+    pub title: String,
+    pub labels: ApplicabilityLabels,
+}
 #[derive(Clone, Debug, Serialize)]
 pub struct CheckedUnit {
     pub generation: Uuid,
@@ -82,6 +91,15 @@ pub struct SetDerivedPolicy {
     pub enabled: bool,
     pub expected_revision: i64,
     pub recipe: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RebuildDerived {
+    pub expected_policy_revision: i64,
+    pub asset_id: Uuid,
+    pub version: i32,
+    pub source_event_id: Uuid,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -167,11 +185,22 @@ fn check_units(units: &[DerivedUnit]) -> Result<String> {
             }
         }
     }
-    let manifest = serde_json::to_string(units).map_err(|_| invalid())?;
-    if manifest.len() > 131072 {
-        return Err(invalid());
+    struct BoundedJson(Vec<u8>);
+    impl std::io::Write for BoundedJson {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if bytes.len() > 131072 - self.0.len() {
+                return Err(std::io::Error::other("manifest budget exceeded"));
+            }
+            self.0.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
     }
-    Ok(manifest)
+    let mut encoded = BoundedJson(Vec::new());
+    serde_json::to_writer(&mut encoded, units).map_err(|_| invalid())?;
+    String::from_utf8(encoded.0).map_err(|_| invalid())
 }
 
 impl Service {
@@ -242,15 +271,38 @@ impl Service {
         a: &AuthContext,
         input: &BuildInput,
     ) -> Result<Vec<(SourceProof, String)>> {
+        Ok(self
+            .derived_input_passages(a, input, input.asset, input.version, input.source_event_id)
+            .await?
+            .into_iter()
+            .map(|p| (p.proof, p.text))
+            .collect())
+    }
+
+    /// The adapter may request an exact second publication observed in this epoch.
+    /// Looking up a different library or a pre-enable asset never enrolls it.
+    pub async fn derived_input_passages(
+        &self,
+        a: &AuthContext,
+        input: &BuildInput,
+        asset: Uuid,
+        version: i32,
+        source: Uuid,
+    ) -> Result<Vec<SourcePassage>> {
         let mut tx = self.read(a, Permission::Read).await?;
         let task = tx.derived_task(input.generation).await?;
-        let refs = tx.derived_chunk_refs(task.asset, task.version).await?;
+        if &task != input {
+            return Err(AppError::Conflict("derived source cut changed".into()));
+        }
+        tx.require_epoch_source(&task, asset, version, source)
+            .await?;
+        let refs = tx.derived_chunk_refs(asset, version).await?;
         let mut proofs: Vec<_> = refs
             .into_iter()
             .map(|r| SourceProof {
-                asset_id: task.asset,
-                version: task.version,
-                source_event_id: task.source_event_id,
+                asset_id: asset,
+                version,
+                source_event_id: source,
                 chunk_id: r.id,
                 locator: r.locator,
                 chunk_digest: r.content_hash,
@@ -282,7 +334,12 @@ impl Service {
             let text = contents.get(&h.chunk_id).ok_or(AppError::NotFound)?;
             p.end = text.len();
             p.excerpt_digest = p.chunk_digest.clone();
-            out.push((p, text.clone()));
+            out.push(SourcePassage {
+                proof: p,
+                text: text.clone(),
+                title: h.title.clone(),
+                labels: h.applicability_labels.clone(),
+            });
         }
         tx.commit().await?;
         Ok(out)
@@ -396,9 +453,23 @@ impl Service {
             return Err(AppError::Invalid("derived query exceeds bounds".into()));
         }
         let mut tx = self.read(a, Permission::Read).await?;
-        let units = tx
-            .derived_candidates(library, kind, lookup_keys, limit)
+        let candidates = tx
+            .derived_candidates(library, kind, lookup_keys, 32)
             .await?;
+        // Inspect a bounded candidate window before applying the delivery limit.
+        // A withdrawn or unauthorized first unit must not consume the last result slot.
+        let mut remaining_proofs = 256;
+        let units: Vec<_> = candidates
+            .into_iter()
+            .filter(|(_, u)| {
+                let count: usize = u.support_groups.iter().map(Vec::len).sum();
+                if count > remaining_proofs {
+                    return false;
+                }
+                remaining_proofs -= count;
+                true
+            })
+            .collect();
         let proofs: Vec<_> = units
             .iter()
             .flat_map(|(_, u)| u.support_groups.iter().flatten())
@@ -417,7 +488,7 @@ impl Service {
         };
         let mut tx = self.read(a, Permission::Read).await?;
         let latest = tx
-            .derived_candidates(library, kind, lookup_keys, limit)
+            .derived_candidates(library, kind, lookup_keys, 32)
             .await?;
         let live = tx.derived_proof_hits(library, &proofs, labels).await?;
         let allowed: HashSet<_> = latest.iter().map(|(g, u)| (*g, u.key.as_str())).collect();
@@ -446,7 +517,10 @@ impl Service {
                     text: u.text,
                     data: u.data,
                     sources,
-                })
+                });
+                if out.len() == limit {
+                    break;
+                }
             }
         }
         tx.commit().await?;
@@ -471,5 +545,67 @@ impl Service {
         };
         tx.commit().await?;
         Ok(result)
+    }
+}
+
+impl Service {
+    /// Rebuild one already enrolled, currently published source. This operation
+    /// cannot enable a policy, enumerate a library, or opt a historical asset in.
+    pub async fn rebuild_derived(
+        &self,
+        token: &str,
+        workspace: Uuid,
+        key: &str,
+        library: Uuid,
+        kind: DerivedKind,
+        input: RebuildDerived,
+    ) -> Result<Value> {
+        let auth = self
+            .authorize_deployment_workspace(token, workspace)
+            .await?;
+        let (mut tx, cached) = self
+            .command(
+                &auth,
+                Permission::Write,
+                &format!("derived/rebuild/{library}/{}", kind.token()),
+                key,
+                &serde_json::json!(input),
+            )
+            .await?;
+        if let Some(receipt) = cached {
+            return Ok(receipt);
+        }
+        let p = tx.derived_policy(library, kind).await?;
+        if !p.enabled || p.revision != input.expected_policy_revision {
+            return Err(AppError::Conflict(
+                "derived policy changed or disabled".into(),
+            ));
+        }
+        let task = BuildInput {
+            library,
+            kind,
+            policy_revision: p.revision,
+            recipe: p.recipe,
+            asset: input.asset_id,
+            version: input.version,
+            source_event_id: input.source_event_id,
+            generation: Uuid::new_v4(),
+        };
+        tx.require_epoch_source(&task, task.asset, task.version, task.source_event_id)
+            .await?;
+        tx.valid_targets(Some(task.asset), Some(task.source_event_id))
+            .await?;
+        tx.queue_derived_shard(&task, task.generation).await?;
+        tx.audit(
+            "derived.rebuild",
+            task.asset,
+            serde_json::json!({"generation":task.generation,"kind":kind}),
+        )
+        .await?;
+        Self::finish(
+            tx,
+            serde_json::json!({"job_id":task.generation,"state":"pending"}),
+        )
+        .await
     }
 }

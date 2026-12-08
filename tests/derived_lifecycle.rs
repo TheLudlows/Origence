@@ -31,7 +31,10 @@ impl DerivedCompiler for SyntheticCompiler {
     ) -> Pin<Box<dyn Future<Output = Result<Vec<DerivedUnit>>> + Send + 'a>> {
         Box::pin(async move {
             let mut chunks = s.derived_source_chunks(a, t).await?;
-            let (current, text) = chunks.remove(0);
+            let (mut current, text) = chunks.remove(0);
+            if text == "incorrect excerpt" {
+                current.excerpt_digest = "0".repeat(64);
+            }
             let mut prior = self.earlier.lock().unwrap();
             let make = |key: &str, groups| DerivedUnit {
                 key: key.into(),
@@ -161,6 +164,27 @@ async fn published_originals_and_derived_generations_have_independent_lifetimes(
         ["second obligation", "first obligation"]
     );
     let g = joint[0].generation;
+    let bad = save(&s, &r, "bad-proof", "incorrect excerpt", None, None).await;
+    while worker::process_next(&s).await.unwrap() {}
+    let status = s
+        .derived_status(
+            &r.auth,
+            r.library,
+            DerivedKind::Wiki,
+            Some(id(&bad, "asset_id")),
+        )
+        .await
+        .unwrap();
+    assert_eq!(status["state"], "failed");
+    assert_eq!(
+        s.job(&r.auth, id(&status, "job_id")).await.unwrap()["error_code"],
+        "INVALID_ARGUMENT"
+    );
+    assert_eq!(
+        s.job(&r.auth, id(&bad, "job_id")).await.unwrap()["outcome"],
+        "published"
+    );
+    assert_eq!(read(&s, &r, "self").await.len(), 2);
     let wrong = Room::create(&s).await;
     assert!(
         s.derived_evidence(
@@ -197,6 +221,21 @@ async fn published_originals_and_derived_generations_have_independent_lifetimes(
         "second obligation"
     );
     assert_eq!(read(&s, &r, "self").await.len(), 1);
+    assert_eq!(
+        s.derived_evidence(
+            &r.auth,
+            r.library,
+            DerivedKind::Wiki,
+            &["self".into()],
+            &Default::default(),
+            1
+        )
+        .await
+        .unwrap()[0]
+            .sources[0]
+            .1,
+        "second obligation"
+    );
     // Reopen against the same original and sealed generation; unavailable graph never poisoned Wiki.
     s.engine.shutdown().await.unwrap();
     drop(s);
@@ -350,7 +389,9 @@ async fn abandoned_claim_reopens_once_and_an_incomplete_restored_manifest_is_dis
         1
     );
     drop(db);
-    let s = open(dir.path()).await;
+    let s = open(dir.path())
+        .await
+        .with_derived_compiler(DerivedKind::Wiki, Arc::new(SyntheticCompiler::default()));
     assert!(read(&s, &r, "self").await.is_empty());
     assert_eq!(
         s.derived_status(&r.auth, r.library, DerivedKind::Wiki, Some(asset))
@@ -373,6 +414,40 @@ async fn abandoned_claim_reopens_once_and_an_incomplete_restored_manifest_is_dis
         .await
         .unwrap();
     assert_eq!(result["hits"][0]["content"], "stable original");
+    let new_request = RebuildDerived {
+        expected_policy_revision: 1,
+        asset_id: asset,
+        version: 1,
+        source_event_id: id(&receipt, "source_event_id"),
+    };
+    let scheduled = s
+        .rebuild_derived(
+            &r.admin,
+            r.space,
+            "recover-manifest",
+            r.library,
+            DerivedKind::Wiki,
+            new_request.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        s.rebuild_derived(
+            &r.admin,
+            r.space,
+            "recover-manifest",
+            r.library,
+            DerivedKind::Wiki,
+            new_request
+        )
+        .await
+        .unwrap(),
+        scheduled
+    );
+    assert!(worker::process_next(&s).await.unwrap());
+    let replacement = read(&s, &r, "self").await;
+    assert_eq!(replacement[0].generation, id(&scheduled, "job_id"));
+    assert_ne!(replacement[0].generation, claimed.job_id);
     s.engine.shutdown().await.unwrap();
 }
 
@@ -448,5 +523,268 @@ async fn failed_switch_rolls_back_manifest_and_index_then_retry_activates_once()
     assert_eq!(unit.len(), 1);
     assert_eq!(unit[0].generation, g);
     drop(db);
+    s.engine.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn http_policy_and_worker_prioritize_the_new_original_over_an_obsolete_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(dir.path())
+        .await
+        .with_derived_compiler(DerivedKind::Wiki, Arc::new(SyntheticCompiler::default()));
+    let r = Room::create(&s).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let app = origence::api::router(s.clone());
+    let host = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let http = reqwest::Client::new();
+    let path = format!("{base}/v1/knowledge-bases/{}/derived/wiki", r.library);
+    let admin_path = format!(
+        "{base}/admin/deployment/workspaces/{}/knowledge-bases/{}/derived/wiki",
+        r.space, r.library
+    );
+    let set = json!({"enabled":true,"expected_revision":0,"recipe":"synthetic-v1"});
+    let before: Value = http
+        .get(&path)
+        .bearer_auth(&r.token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(before["enabled"], false);
+    let denied = http
+        .put(&admin_path)
+        .bearer_auth(&r.token)
+        .header("Idempotency-Key", "no")
+        .json(&set)
+        .send()
+        .await
+        .unwrap();
+    assert!(matches!(denied.status().as_u16(), 401 | 403));
+    for _ in 0..2 {
+        let policy: Value = http
+            .put(&admin_path)
+            .bearer_auth(&r.admin)
+            .header("Idempotency-Key", "set-http")
+            .json(&set)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(policy["revision"], 1);
+    }
+    let initial = save(&s, &r, "orig1", "original one", None, None).await;
+    assert!(worker::process_next(&s).await.unwrap());
+    let asset = id(&initial, "asset_id");
+    let status_url = format!("{path}?asset_id={asset}");
+    let pending: Value = http
+        .get(&status_url)
+        .bearer_auth(&r.token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(pending["state"], "pending");
+    let old = id(&pending, "job_id");
+    let latest = save(&s, &r, "orig2", "replacement two", Some(asset), Some(1)).await;
+    // The earlier derived task is already pending. The next job still publishes the new original.
+    assert!(worker::process_next(&s).await.unwrap());
+    assert_eq!(
+        s.job(&r.auth, id(&latest, "job_id")).await.unwrap()["result"]["version"],
+        2
+    );
+    assert!(read(&s, &r, "self").await.is_empty());
+    while worker::process_next(&s).await.unwrap() {}
+    assert_eq!(s.job(&r.auth, old).await.unwrap()["state"], "superseded");
+    assert!(
+        s.job_action(&r.auth, "old-retry", old, "retry")
+            .await
+            .is_err()
+    );
+    let ready: Value = http
+        .get(&status_url)
+        .bearer_auth(&r.token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(ready["state"], "ready");
+    let items = read(&s, &r, "self").await;
+    assert_eq!(items[0].sources[0].0.version, 2);
+    assert_eq!(items[0].sources[0].1, "replacement two");
+    assert_eq!(id(&ready, "generation"), items[0].generation);
+    host.abort();
+    let _ = host.await;
+    s.engine.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn reviewed_labels_and_policy_epoch_are_rechecked_after_the_compiler_reads_original_bytes() {
+    use tokio::sync::Notify;
+    struct Paused {
+        started: Arc<Notify>,
+        resume: Arc<Notify>,
+    }
+    impl DerivedCompiler for Paused {
+        fn recipe(&self) -> &'static str {
+            "synthetic-v1"
+        }
+        fn compile<'a>(
+            &'a self,
+            s: &'a Service,
+            a: &'a AuthContext,
+            t: &'a BuildInput,
+        ) -> Pin<Box<dyn Future<Output = Result<Vec<DerivedUnit>>> + Send + 'a>> {
+            Box::pin(async move {
+                let mut originals = s
+                    .derived_input_passages(a, t, t.asset, t.version, t.source_event_id)
+                    .await?;
+                let p = originals.remove(0);
+                assert_eq!(
+                    serde_json::to_value(p.labels).unwrap(),
+                    json!({"environment":["production"],"region":["cn"]})
+                );
+                self.started.notify_one();
+                self.resume.notified().await;
+                Ok(vec![DerivedUnit {
+                    key: "scope".into(),
+                    text: "approved scope".into(),
+                    data: Value::Null,
+                    lookup_keys: vec!["scope".into()],
+                    support_groups: vec![vec![p.proof]],
+                }])
+            })
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let started = Arc::new(Notify::new());
+    let resume = Arc::new(Notify::new());
+    let s = open(dir.path()).await.with_derived_compiler(
+        DerivedKind::Wiki,
+        Arc::new(Paused {
+            started: started.clone(),
+            resume: resume.clone(),
+        }),
+    );
+    let mut r = Room::create(&s).await;
+    let labels =
+        serde_json::from_value(json!({"environment":["production"],"region":["cn"]})).unwrap();
+    r.labels = Some(labels);
+    s.set_derived_policy(
+        &r.admin,
+        r.space,
+        "paused-policy",
+        r.library,
+        DerivedKind::Wiki,
+        SetDerivedPolicy {
+            enabled: true,
+            expected_revision: 0,
+            recipe: "synthetic-v1".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let draft = r.approve(&s, None, None, "reviewed scope fixture").await;
+    let published = r.publish(&s, draft, "publish-reviewed").await;
+    assert!(worker::process_next(&s).await.unwrap());
+    let asset = id(&published, "asset_id");
+    let queued = s
+        .derived_status(&r.auth, r.library, DerivedKind::Wiki, Some(asset))
+        .await
+        .unwrap();
+    let g = id(&queued, "job_id");
+    // First let this valid generation through and check both sides of the label filter.
+    resume.notify_one();
+    assert!(worker::process_next(&s).await.unwrap());
+    started.notified().await;
+    let positive = s
+        .derived_evidence(
+            &r.auth,
+            r.library,
+            DerivedKind::Wiki,
+            &["scope".into()],
+            r.labels.as_ref().unwrap(),
+            1,
+        )
+        .await
+        .unwrap();
+    assert_eq!(positive[0].generation, g);
+    assert_eq!(positive[0].sources[0].1, "reviewed scope fixture");
+    let wrong =
+        serde_json::from_value(json!({"environment":["production"],"region":["eu"]})).unwrap();
+    assert!(
+        s.derived_evidence(
+            &r.auth,
+            r.library,
+            DerivedKind::Wiki,
+            &["scope".into()],
+            &wrong,
+            1
+        )
+        .await
+        .unwrap()
+        .is_empty()
+    );
+    let next = s
+        .rebuild_derived(
+            &r.admin,
+            r.space,
+            "pause-next",
+            r.library,
+            DerivedKind::Wiki,
+            RebuildDerived {
+                asset_id: asset,
+                version: 1,
+                source_event_id: positive[0].sources[0].0.source_event_id,
+                expected_policy_revision: 1,
+            },
+        )
+        .await
+        .unwrap();
+    let work = {
+        let s = s.clone();
+        tokio::spawn(async move { worker::process_next(&s).await })
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(8), started.notified())
+        .await
+        .unwrap();
+    s.set_derived_policy(
+        &r.admin,
+        r.space,
+        "disable-during-build",
+        r.library,
+        DerivedKind::Wiki,
+        SetDerivedPolicy {
+            enabled: false,
+            expected_revision: 1,
+            recipe: "synthetic-v1".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(read(&s, &r, "scope").await.is_empty());
+    resume.notify_one();
+    assert!(work.await.unwrap().unwrap());
+    assert_eq!(
+        s.job(&r.auth, id(&next, "job_id")).await.unwrap()["state"],
+        "superseded"
+    );
+    assert!(read(&s, &r, "scope").await.is_empty());
     s.engine.shutdown().await.unwrap();
 }

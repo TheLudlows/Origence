@@ -1030,8 +1030,13 @@ async fn publish_prepared(
         tx.update_asset_version(memory.asset, memory.version, payload.title())
             .await?;
         if matches!(payload.kind(), JobKind::Ingest | JobKind::Restore) {
-            tx.queue_derived_publication(memory.asset, claim.job_id)
-                .await?;
+            tx.queue_derived_publication(
+                memory.asset,
+                memory.version,
+                source.source_id,
+                claim.job_id,
+            )
+            .await?;
         }
     }
     for entry in entries {

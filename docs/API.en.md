@@ -2,6 +2,8 @@
 
 **English** · [简体中文](API.md)
 
+Isolated libraries have separate opt-in Wiki and graph policies. Administrators configure each kind and members can inspect policy or an authorized shard. See [derived policy, status and repair](design/derived-knowledge.md).
+
 Covers the SQLite control state of a local host and AnySeek projections for text, summaries, full text, vectors, and one-hop graphs. This page defines the HTTP v1 and public library contracts. See [STATUS](STATUS.en.md) for progress, [OPERATIONS](OPERATIONS.en.md) for procedures, and [VALIDATION](VALIDATION.md) for exact revision evidence.
 
 Jump to [library interfaces](#rust-library-interfaces) · [endpoints](#endpoints) · [job and read visibility](#jobs-and-read-visibility) · [retrieval](#retrieval) · [explicit identity](#explicit-memory-identity).

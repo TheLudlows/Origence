@@ -15,6 +15,7 @@ CREATE TABLE oc_derived_builds (
     PRIMARY KEY(tenant_id,workspace_id,generation),
     UNIQUE(tenant_id,workspace_id,library,kind,revision,asset,cause),
     CHECK ((manifest IS NULL) = (digest IS NULL)),
+    FOREIGN KEY(tenant_id,workspace_id,library,kind) REFERENCES oc_derived_policies(tenant_id,workspace_id,library,kind),
     FOREIGN KEY(tenant_id,workspace_id,generation) REFERENCES oc_jobs(tenant_id,workspace_id,id)
 );
 CREATE TABLE oc_derived_slots (
@@ -28,12 +29,19 @@ CREATE TABLE oc_derived_slots (
 CREATE TABLE oc_derived_lookup (
     tenant_id BLOB NOT NULL, workspace_id BLOB NOT NULL, library BLOB NOT NULL, kind TEXT NOT NULL,
     revision INTEGER NOT NULL, term TEXT NOT NULL, generation BLOB NOT NULL, unit INTEGER NOT NULL, asset BLOB NOT NULL,
-    PRIMARY KEY(tenant_id,workspace_id,library,kind,revision,term,generation,unit)
+    PRIMARY KEY(tenant_id,workspace_id,library,kind,revision,term,generation,unit),
+    FOREIGN KEY(tenant_id,workspace_id,generation) REFERENCES oc_derived_builds(tenant_id,workspace_id,generation)
 );
 CREATE INDEX oc_derived_lookup_retire ON oc_derived_lookup(tenant_id,workspace_id,generation);
 CREATE TABLE oc_derived_dependencies (
     tenant_id BLOB NOT NULL, workspace_id BLOB NOT NULL, library BLOB NOT NULL, kind TEXT NOT NULL,
     target TEXT NOT NULL, dependency BLOB NOT NULL, owner BLOB NOT NULL, revision INTEGER NOT NULL,
-    PRIMARY KEY(tenant_id,workspace_id,target,dependency,library,kind,owner)
+    PRIMARY KEY(tenant_id,workspace_id,target,dependency,library,kind,owner),
+    FOREIGN KEY(tenant_id,workspace_id,library,kind) REFERENCES oc_derived_policies(tenant_id,workspace_id,library,kind)
 );
 CREATE INDEX oc_derived_dependencies_owner ON oc_derived_dependencies(tenant_id,workspace_id,library,kind,owner);
+
+-- Only queued work incurs the priority index. Existing original jobs keep their
+-- created_at order; planners and compilers are considered after ordinary work.
+CREATE INDEX oc_jobs_derived_priority ON oc_jobs((operation IN ('build_derived','replan_derived')), created_at)
+WHERE state IN ('pending','retry_wait') AND NOT cancel_requested;
