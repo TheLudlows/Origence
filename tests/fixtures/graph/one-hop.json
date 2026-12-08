@@ -1,0 +1,21 @@
+{
+  "protocol": "one-hop-engineering-v1",
+  "budget_utf8_bytes": 4096,
+  "documents": [
+    {"key":"route","library":"runbooks","labels":{"stage":["prod"]},"v1":"路由说明\nAtlas routes_to Birch.\nBirch belongs_to Cedar."},
+    {"key":"declaration","library":"runbooks","labels":{"stage":["prod"]},"v1":"主体编号\nAtlas is the service registered as AT-17."},
+    {"key":"route-dev","library":"runbooks","labels":{"stage":["dev"]},"v1":"Atlas routes_to Dune."},
+    {"key":"namesake","library":"contacts","labels":{"stage":["prod"]},"v1":"Atlas routes_to Echo."},
+    {"key":"negated","library":"runbooks","labels":{"stage":["prod"]},"v1":"The claim that Atlas routes_to Flint is false."}
+  ],
+  "probes": [
+    {"name":"directed-edge","library":"runbooks","query":"Atlas","labels":{"stage":["prod"]},"expect_edge":["Atlas","routes_to","Birch"],"required_quotes":[["route","Atlas routes_to Birch."]]},
+    {"name":"no-second-hop","library":"runbooks","query":"Atlas","labels":{"stage":["prod"]},"forbid_edges":[["Atlas","belongs_to","Cedar"],["Birch","belongs_to","Cedar"],["Birch","routes_to","Atlas"]]},
+    {"name":"wrong-key-or-label","library":"runbooks","query":"Atlas","labels":{"stage":["prod"]},"forbid_targets":["Dune","Echo","Flint"]},
+    {"name":"other-library","library":"contacts","query":"Atlas","labels":{"stage":["prod"]},"expect_edge":["Atlas","routes_to","Echo"],"forbid_targets":["Birch","Dune"]},
+    {"name":"no-permission","library":"contacts","different_workspace":true,"query":"Atlas","forbid_targets":["Birch","Echo","Dune"]},
+    {"name":"atomic-budget","library":"runbooks","query":"Atlas","labels":{"stage":["prod"]},"budget":"one-byte-less-than-complete-relation-unit","expect_relation_units":0},
+    {"name":"withdraw-required-support","library":"runbooks","query":"Atlas","labels":{"stage":["prod"]},"required_groups":[[["route","Atlas routes_to Birch."],["declaration","Atlas is the service registered as AT-17."]]],"pause_rebuild":true,"withdraw":"declaration","forbid_edges":[["AT-17","routes_to","Birch"]],"preserve_raw":["route","Atlas routes_to Birch."]},
+    {"name":"stale-version","library":"runbooks","query":"Atlas","labels":{"stage":["prod"]},"pause_rebuild":true,"update":{"route":"Atlas routes_to Fern."},"forbid_edges":[["Atlas","routes_to","Birch"]],"preserve_raw":["route","Atlas routes_to Fern."]}
+  ]
+}
