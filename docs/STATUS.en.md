@@ -70,7 +70,7 @@ A directly started loopback console can read the local HTTP API's administrator 
 
 ## Streamable HTTP MCP
 
-The Claude Code and Codex plugins use Origence's `/mcp` endpoint for retrieval and other explicit tool calls without a local Origence executable. The server checks the key and workspace permissions on every request and uses the key's default workspace when none is specified. The two clients share a Node.js hook for optional private session archiving. See [client setup](CLIENTS.en.md#direct-http-mcp) and [verification](VALIDATION.md).
+The Claude Code and Codex plugins use Origence's `/mcp` endpoint for retrieval and other explicit tool calls without a local Origence executable. The server checks the key and workspace permissions on every request and uses the key's default workspace when none is specified. The two clients share a Node.js hook for optional private session archiving and project-scoped evidence lookup. An explicit source-only request shows the quotations and pinned references before ending the turn. See [client setup](CLIENTS.en.md#direct-http-mcp) and [verification](VALIDATION.md).
 
 ## Client session archiving
 
