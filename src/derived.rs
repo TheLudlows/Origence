@@ -38,6 +38,7 @@ pub struct SourceProof {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DerivedUnit {
     pub key: String, pub text: String,
+    pub lookup_keys: Vec<String>, pub data: Value,
     /// All proofs inside any one group are necessary. Groups are alternatives.
     pub support_groups: Vec<Vec<SourceProof>>,
 }
@@ -46,4 +47,15 @@ pub trait DerivedCompiler: Send + Sync {
     fn recipe(&self) -> &'static str;
     fn compile<'a>(&'a self, service: &'a Service, author: &'a AuthContext, input: &'a BuildInput)
         -> Pin<Box<dyn Future<Output = Result<Vec<DerivedUnit>>> + Send + 'a>>;
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct CheckedUnit {
+    pub generation: Uuid, pub key: String, pub text: String, pub data: Value,
+    pub sources: Vec<(SourceProof, String)>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DerivedPolicy {
+    pub enabled: bool, pub revision: i64, pub recipe: String,
 }

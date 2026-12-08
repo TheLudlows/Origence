@@ -334,7 +334,7 @@ impl Models {
         .await
     }
 
-    async fn structured_extraction_response(
+    pub(crate) async fn structured_extraction_response(
         &self,
         prompt: &str,
         input: Value,
