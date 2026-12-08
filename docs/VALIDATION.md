@@ -159,6 +159,35 @@ Linux、Rust 1.98.0、Node.js 24、全新合成工作空间。真实独立 AnySe
 
 `node --disable-warning=ExperimentalWarning --test tools/plugin-hook.test.mjs tools/knowledge-upload.test.mjs` 共 6 项通过，包括丢失提交响应后复用幂等键、无权限时不发送文件，以及失败作业不返回发布回执。两个 Origence 服务构建分别使用 `cargo build --locked --offline --bin origence -j 4` 和 `cargo build --locked --offline --no-default-features --features host --bin origence -j 4`。
 
+## 2026-12-08 · 手动目录增量同步（#251 接入）
+
+基线 Origence `522e19e84b40aede774d6e0c09e37b425771991a`，AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`，Linux Rust 1.98.0。运行同一 Origence 构建，分别连接其嵌入式引擎和新建的独立 AnySeek HTTP 服务。使用合成文件和工作空间。
+
+```bash
+python3 tools/directory_sync_smoke.py --binary "$ORIGENCE_BIN"
+python3 tools/anyseek_smoke.py --anyseek-binary "$ANYSEEK_BIN" --run \
+  python3 tools/directory_sync_smoke.py --binary "$ORIGENCE_BIN"
+```
+
+双模式通过。覆盖目录首次、重复无写入、同资产增量、新增、回执在 v2 发布后重放、损坏 PDF 维持旧版、旧字节回滚成新版本、符号链接跳过、源缺失不撤回、异工作空间拒绝、同空间不同凭据拒绝复用状态、可选及强制评审、同一被拒稿件更正、同库重开。状态文件与逻辑 Key 绑定。Windows 未验，Key 轮换见下项。
+
+SaaS 候选为 GitHub Issues 的单个显式仓库。合成上游以仓库 ID 和 issue ID 标识来源，排除混入列表的 PR，验证第二页限流后从同一游标重试、改标题后沿用 Origence 资产，及第二页权限拒绝后不交付部分快照。下游使用真实 Origence。已发布副本继续遵守 Origence 的权限与来源规则，测试中源端拒绝阻止新入库，随后由原作者显式撤回才隐藏旧副本。真正的 SaaS 连接及源权限丢失要否自动撤回已有副本仍待独立决定。仅核对公开契约。[Issues 端点](https://docs.github.com/en/rest/issues/issues#list-repository-issues) · [分页](https://docs.github.com/en/rest/using-the-rest-api/using-pagination-in-the-rest-api)
+
+### 目录同步的 Key 轮换补验
+
+候选 `bc5e975484509f8a7deeb59e82875b06cf52b7a2` 的实际结果是在首次发布后轮换 Key，旧 token 返回 401，新 token 可读原资产，但同步拒绝新的物理凭据 ID。修复复用了服务端授权的逻辑 Key 和原有幂等范围。`/v1/whoami` 保留物理凭据 `id`，另返回当前成员自己的稳定 `logical_key_id`。
+
+以上两条 Linux 冒烟命令复跑通过。新 token 对相同文件不发写请求，内容变化沿用原来源 ID、资产和目标库。已发布但写入回执丢失后再次轮换，重放仍返回原 v2。不同逻辑 Key 拒绝复用状态。预览状态只在旧 ID 等于当前凭据 ID 或逻辑 Key ID 时自动升级，后者对应首次签发的凭据。实际移动了状态文件，来源 ID 保持；改目录路径后旧状态被拒绝。跨机器复制未实测。
+
+Windows 待验的最小命令使用已有 MSVC 构建环境和 Python 3。
+
+```powershell
+cargo +1.98.0-x86_64-pc-windows-msvc build --locked --bin origence
+py -3 .\tools\directory_sync_smoke.py --binary .\target\debug\origence.exe
+```
+
+GitHub Issues 源撤权的两个产品选择是暂停接入并保留已有发布，或把持续源授权作为可见性的前提。前者符合现有合成验证。后者可复用显式来源撤回和下游可见性校验，仍需真实连接器明确判定撤权并关联对应的发布来源。当前系统没有自动进行源端撤权传播。此次补验没有连接真实 SaaS。
+
 ## 2026-12-04 · 晋升文档的发布后复查（#218 D4）
 
 基于 [#235](https://github.com/TheLudlows/Origence/pull/235) 的 `1e1bb578c8a86cbe63c4a92df5cff6c235689e45`。原控制台转发没有放行晋升请求，成员与管理员回归均复现 404。加入明确的方法和路径后，`npm --prefix ui test` 的 30 项测试通过，成员 Cookie 仍不能调用管理员审阅。
