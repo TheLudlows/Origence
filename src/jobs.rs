@@ -30,6 +30,8 @@ pub enum JobKind {
     ConsolidateMemory,
     MemoryPromotion,
     PrepareKnowledgeReview,
+    BuildDerived,
+    ReplanDerived,
     Cleanup,
 }
 impl JobKind {
@@ -45,6 +47,8 @@ impl JobKind {
             Self::Improve => "improve",
             Self::ConsolidateMemory => "consolidate_memory",
             Self::MemoryPromotion => "memory_promotion",
+            Self::ReplanDerived => "replan_derived",
+            Self::BuildDerived => "build_derived",
             Self::PrepareKnowledgeReview => "prepare_knowledge_review",
             Self::Cleanup => "cleanup",
         }
@@ -65,6 +69,8 @@ impl TryFrom<&str> for JobKind {
             "improve" => Ok(Self::Improve),
             "consolidate_memory" => Ok(Self::ConsolidateMemory),
             "memory_promotion" => Ok(Self::MemoryPromotion),
+            "replan_derived" => Ok(Self::ReplanDerived),
+            "build_derived" => Ok(Self::BuildDerived),
             "prepare_knowledge_review" => Ok(Self::PrepareKnowledgeReview),
             "cleanup" => Ok(Self::Cleanup),
             _ => Err(AppError::Invalid("unknown job operation".into())),
@@ -141,6 +147,15 @@ pub enum JobPayload {
     },
     MemoryPromotion {
         extraction_profile: String,
+    },
+    ReplanDerived {
+        target: String,
+        id: Uuid,
+        cause: Uuid,
+        after: Option<(Uuid, String, Uuid)>,
+    },
+    BuildDerived {
+        generation: Uuid,
     },
     PrepareKnowledgeReview {
         draft: Uuid,
@@ -272,6 +287,8 @@ impl JobPayload {
             Self::Improve { .. } => JobKind::Improve,
             Self::ConsolidateMemory { .. } => JobKind::ConsolidateMemory,
             Self::MemoryPromotion { .. } => JobKind::MemoryPromotion,
+            Self::ReplanDerived { .. } => JobKind::ReplanDerived,
+            Self::BuildDerived { .. } => JobKind::BuildDerived,
             Self::PrepareKnowledgeReview { .. } => JobKind::PrepareKnowledgeReview,
             Self::Cleanup { .. } => JobKind::Cleanup,
         }
@@ -307,6 +324,8 @@ impl JobPayload {
             | Self::ConsolidateMemory { .. }
             | Self::MemoryPromotion { .. }
             | Self::PrepareKnowledgeReview { .. }
+            | Self::ReplanDerived { .. }
+            | Self::BuildDerived { .. }
             | Self::Cleanup { .. } => None,
         }
     }
@@ -335,6 +354,8 @@ impl JobPayload {
             | Self::ConsolidateMemory { .. }
             | Self::MemoryPromotion { .. }
             | Self::PrepareKnowledgeReview { .. }
+            | Self::ReplanDerived { .. }
+            | Self::BuildDerived { .. }
             | Self::Cleanup { .. } => None,
         }
     }

@@ -32,6 +32,7 @@ mod workspaces;
 pub struct Service {
     pub engine: Arc<LocalEngine>,
     pub models: Models,
+    pub(crate) derived_compilers: crate::derived::Compilers,
     pub worker_running: Arc<AtomicBool>,
 }
 
@@ -109,6 +110,7 @@ impl Service {
         let service = Self {
             engine,
             models,
+            derived_compilers: Default::default(),
             worker_running: Arc::new(AtomicBool::new(false)),
         };
         // Empty fresh stores legitimately have no native tables. Once a live
@@ -118,6 +120,11 @@ impl Service {
             service.check_ready_backends().await?;
             if recover_background_work {
                 service.engine.relational().recover_jobs().await?;
+                service
+                    .engine
+                    .relational()
+                    .recover_derived_manifests()
+                    .await?;
                 crate::worker::cleanup(&service).await?;
             }
             Ok(())
@@ -765,6 +772,7 @@ impl Service {
             None,
         )
         .await?;
+        tx.queue_derived_impact(target, id, job).await?;
         tx.audit(
             "source.logical_delete",
             id,

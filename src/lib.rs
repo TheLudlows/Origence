@@ -8,6 +8,8 @@ pub mod consolidation;
 mod context;
 #[cfg(feature = "host")]
 mod context_retrieval;
+#[cfg(feature = "host")]
+pub mod derived;
 pub mod error;
 pub mod evidence;
 pub mod graph;

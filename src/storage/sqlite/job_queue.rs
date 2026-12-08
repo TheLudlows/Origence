@@ -40,7 +40,7 @@ impl JobQueue for SqliteStore {
              FROM oc_jobs \
              WHERE state IN ('pending', 'retry_wait') AND NOT cancel_requested \
                AND (next_retry_at IS NULL OR next_retry_at <= ?) \
-             ORDER BY created_at LIMIT 1",
+             ORDER BY (operation IN ('build_derived','replan_derived')), created_at LIMIT 1",
         )
         .bind(now)
         .fetch_optional(&mut *tx)

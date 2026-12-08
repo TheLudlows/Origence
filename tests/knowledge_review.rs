@@ -1,4 +1,6 @@
 //! Synthetic review authority and actual AnySeek lifecycle tests.
+#[path = "derived_lifecycle.rs"]
+mod derived_lifecycle;
 use origence::{
     error::AppError,
     knowledge_review::{
