@@ -420,6 +420,13 @@ export async function assetDetail(
     ctx.signal,
   );
   if (ctx.signal.aborted) return;
+  // History remains readable when the current version is unavailable. Before
+  // any restore request, the click handler reads the current version again.
+  const published = asset.kind === "knowledge" && version
+    ? await api.get<Asset>(path, ctx.signal).catch(() => undefined)
+    : asset;
+  if (ctx.signal.aborted) return;
+  const restoreNeedsReview = asset.kind === "knowledge" && !!published?.applicable_environments?.length;
   const evidence = asset.normalization_status === "unnormalized";
   const kindLabel = evidence ? "记忆证据" : asset.kind === "memory" ? "记忆" : "知识";
   const error = el("div");
@@ -510,12 +517,17 @@ export async function assetDetail(
     }
   };
   const restore = async () => {
-    const reason = prompt(
-      `将 v${asset.version} 恢复为一个新版本，请填写原因：`,
-    );
-    if (!reason?.trim()) return;
     try {
       const current = await api.get<Asset>(path, ctx.signal);
+      if (ctx.signal.aborted) return;
+      if (current.kind === "knowledge" && current.applicable_environments?.length) {
+        editor("knowledge", ctx, current, base, undefined, asset);
+        return;
+      }
+      const reason = prompt(
+        `将 v${asset.version} 恢复为一个新版本，请填写原因：`,
+      );
+      if (!reason?.trim()) return;
       await trackJob(
         await api.post<Receipt>(
           `${path}/restore`,
@@ -532,7 +544,7 @@ export async function assetDetail(
         base,
       );
     } catch (e) {
-      message(error, e);
+      if (!ctx.signal.aborted) message(error, e);
     }
   };
   const versionStatus = status(asset.semantic_status ?? asset.normalization_status);
@@ -618,7 +630,7 @@ export async function assetDetail(
         "div",
         "actions",
         !evidence && !asset.semantic_status
-          ? button("恢复此版本", restore)
+          ? button(restoreNeedsReview ? "创建恢复评审稿" : "恢复此版本", restore)
           : null,
         button("撤回来源", () => remove(`${base}/events/${asset.source_event_id}`), "danger"),
         button(`删除${kindLabel}`, () => remove(path), "danger"),

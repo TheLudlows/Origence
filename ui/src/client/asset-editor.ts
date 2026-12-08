@@ -56,16 +56,18 @@ function dialog(title: string, ctx: ViewContext) {
 export function editor(
   kind: Asset["kind"], ctx: ViewContext, asset?: Asset, base = "/v1",
   knowledgeBases?: { choices: KnowledgeBase[]; selected: string; track?: ReturnType<typeof knowledgeImports>["track"] },
+  restoreFrom?: Pick<Asset, "title" | "content" | "version">,
 ) {
   const view = dialog(
-    `${asset ? "更新" : "新建"}${kind === "memory" ? "记忆" : "知识"}`,
+    restoreFrom ? "创建恢复评审稿" : `${asset ? "更新" : "新建"}${kind === "memory" ? "记忆" : "知识"}`,
     ctx,
   );
   ctx = view.ctx;
   const { body } = view;
   const content = el("textarea");
   content.rows = 7;
-  content.value = asset?.content ?? "";
+  const initial = restoreFrom ?? asset;
+  content.value = initial?.content ?? "";
   content.required = true;
   const result = el("div", "operation-result");
   result.setAttribute("aria-live", "polite");
@@ -73,21 +75,21 @@ export function editor(
   const keyFor = idempotencyKey(),
     uploadKeyFor = idempotencyKey();
   const fields: HTMLElement[] = [];
-  const name = input("文档标题", asset?.title ?? "");
+  const name = input("文档标题", initial?.title ?? "");
   name.required = kind === "knowledge";
   const format = select([
     ["markdown", "Markdown"],
     ["text", "Text"],
     ["pdf", "PDF"],
-  ]);
+  ], restoreFrom ? "text" : "markdown");
   const file = input("", "", "file");
   const library = kind === "knowledge" && !asset && knowledgeBases
     ? select([["", "未分库"], ...knowledgeBases.choices.map(({ knowledge_base_id, name }): [string, string] => [knowledge_base_id, name])], knowledgeBases.selected)
     : undefined;
   const review = input("", "", "checkbox");
   const publishedEnvironments = asset?.applicable_environments ?? [];
-  const environments = environmentPicker(publishedEnvironments);
-  review.checked = publishedEnvironments.length > 0;
+  const environments = environmentPicker(restoreFrom ? [] : publishedEnvironments);
+  review.checked = !!restoreFrom || publishedEnvironments.length > 0;
   review.disabled = review.checked;
   const updateReview = () => {
     environments.group.hidden = !review.checked;
@@ -149,6 +151,8 @@ export function editor(
     );
   } else {
     if (library) fields.push(field("目标知识库", library));
+    if (restoreFrom) fields.push(el("p", "muted",
+      `已带入 v${restoreFrom.version} 的标题和正文，以当前 v${asset?.version} 为基线。请重新确认整份文档的适用环境。`));
     fields.push(
       field("文档标题", name),
       field("格式", format),

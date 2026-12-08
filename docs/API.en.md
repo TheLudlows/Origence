@@ -148,6 +148,8 @@ Search, Resolve, and their MCP tools accept an optional `knowledge_base_id` to r
 
 Named bases default to optional review with direct ingestion available. A deployment administrator can require review for a selected base. The service enforces the policy on direct ingestion, updates, history restoration, and queued direct writes. To restore content in a required base, read the authorized pinned version and submit it as an update against the current version. Withdrawal retains the existing immediate behavior. An already approved memory promotion presents its exact approval to the same publication guard.
 
+When the current knowledge version has environment tags, the console starts a restoration review draft against the current version, using the pinned historical title and readable text. The author selects the applicable environments for the draft, and the approved draft is explicitly published as a new version. Historical environment tags are never copied into this draft.
+
 | Endpoint | Input and result |
 | --- | --- |
 | `GET /v1/knowledge-bases/{id}/review-policy` | Returns `{required,version}`. Defaults to `{required:false,version:1}`. |

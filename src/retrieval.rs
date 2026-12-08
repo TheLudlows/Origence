@@ -421,11 +421,9 @@ impl Service {
             verify.verify_native_candidates(&ranked_native).await?;
             verify.verify_content_hits(&hits).await?;
         }
-        for hit in &mut hits {
-            verify
-                .verify_knowledge_environment(hit, input.environment)
-                .await?;
-        }
+        verify
+            .verify_knowledge_environments(&mut hits, input.environment)
+            .await?;
         if let Some(id) = input.knowledge_base_id {
             verify
                 .verify_knowledge_base_assets(

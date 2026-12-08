@@ -362,6 +362,75 @@ def exercise_environments(host, admin):
     return f.reader, f.library, query, persist["asset_id"]
 
 
+def exercise_environment_ranking(binary):
+    from mcp_smoke import Host, Mcp, fixture_directory, isolated_env
+    from private_archive_smoke import Peer, peer
+
+    class RankingModel(Peer):
+        def handle_call(self):
+            assert self.path == "/v1/embeddings"
+            text = self.read_json()["input"]
+            vector = [0.6, 0.8, 0.0] if "lower similarity reviewed rule" in text else [1.0, 0.0, 0.0]
+            self.reply(200, {"data": [{"embedding": vector}]})
+
+    with fixture_directory("origence-environment-ranking-") as root, peer(RankingModel) as (_, model):
+        env = isolated_env(str(root))
+        local = "OC_ANYSEEK_URL" not in env
+        env.update(OC_ENABLE_MODELS="true", OC_EMBEDDING_BASE_URL=model + "/v1",
+                   OC_EMBEDDING_MODEL="review-ranking-fixture", OC_EMBEDDING_DIMENSION="3")
+        with Host(binary, env, "", [], ("--local",) if local else ()) as host:
+            fixture = ReviewFixture(host, (root / "deployment-admin.key").read_text().strip())
+            query = "envrankingneedle"
+            def publish(environment, content):
+                draft = fixture.draft({"title": environment, "format": "text", "content": content,
+                                       "applicable_environments": [environment]})["draft_id"]
+                fixture.job(fixture.submit(draft))
+                assert fixture.decide(fixture.read(draft))["state"] == "approved"
+                receipt = fixture.publish(draft)
+                assert fixture.job(receipt)["result"]["version"] == 1
+                return receipt["asset_id"]
+
+            target = publish("production", f"{query} lower similarity reviewed rule.")
+            staging = publish("staging", query)
+            # There must be more higher-scoring ineligible candidates than
+            # the native top-100, as well as a different reviewed environment.
+            for n in range(100):
+                receipt = fixture.member("/v1/knowledge", {"title": f"Unmarked {n}", "format": "text",
+                                           "content": query, "knowledge_base_id": fixture.library})
+                assert fixture.job(receipt)["outcome"] == "published"
+
+            client = Mcp(host.base, fixture.reader, host.forbidden)
+            client.initialize("2025-11-25", "2025-11-25")
+            for mode in ("vector", "hybrid"):
+                query_args = {"query": query, "mode": mode, "knowledge_base_id": fixture.library}
+                unrestricted = client.tool("context_search", {**query_args, "limit": 100})
+                assert unrestricted["effective_mode"] == mode
+                assert len(unrestricted["hits"]) == 100
+                assert target not in {hit["asset_id"] for hit in unrestricted["hits"]}
+                for name, extra, field in (
+                    ("context_search", {"limit": 1}, "hits"),
+                    ("context_resolve", {"budget_tokens": 4096}, "sources"),
+                    ("context_bundle", {"routes": [{"route": "knowledge", "limit": 1}]}, "items"),
+                ):
+                    for environment, asset in (("production", target), ("staging", staging), ("test", None)):
+                        result = client.tool(name, {**query_args, **extra, "environment": environment})
+                        assert result["effective_mode"] == mode
+                        rows = result[field]
+                        if asset is None:
+                            assert rows == [], (mode, name, environment)
+                            continue
+                        item, = rows
+                        proof = item.get("provenance", item)
+                        assert proof["asset_id"] == asset
+                        assert proof.get("asset_version", proof.get("version")) == 1
+                        assert item["applicable_environments"] == [environment]
+                assert fixture.request(fixture.reader, "/v1/search", {
+                    **query_args, "environment": "production", "limit": 1,
+                })["hits"][0]["asset_id"] == target
+            host.check_stderr()
+    print("PASS: vector/hybrid environment scope precedes native top-100 and route top-1", flush=True)
+
+
 def main():
     from mcp_smoke import Host, fixture_directory, isolated_env
     parser=argparse.ArgumentParser(description=__doc__)
@@ -393,6 +462,8 @@ def main():
                 assert [(hit["asset_id"], hit["applicable_environments"]) for hit in hits] == [(asset, ["test"])]
                 reopened.check_stderr()
             print("PASS: scope evidence after reopening the same database", flush=True)
+    if not args.browser:
+        exercise_environment_ranking(args.binary)
     print("PASS: real Chromium author/administrator/reader lifecycle" if args.browser else "PASS: real HTTP, MCP, client CLI and review lifecycle",flush=True)
 
 

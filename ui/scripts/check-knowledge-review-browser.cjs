@@ -90,7 +90,7 @@ async function run() {
       await a.getByText(/^待审核 · 修订 1/).waitFor();
       return draft_id;
     }
-    async function approve(id, checkDifference) {
+    async function approve(id, environment, checkDifference = false) {
       await named(admin, "刷新评审列表").click();
       await named(admin, `待审核 · r1 · ${id}`).click();
       await admin.getByRole("heading", { name: "版本差异" }).waitFor();
@@ -99,7 +99,7 @@ async function run() {
         assert.ok(await admin.getByText(/limit is 100 units/).count());
         assert.ok(await admin.getByText(/limit is 80 units/).count());
       }
-      await admin.getByText("整份文档适用环境 " + (checkDifference ? "预发" : "正式"), { exact: true }).waitFor();
+      await admin.getByText("整份文档适用环境 " + environment, { exact: true }).waitFor();
       await admin.getByLabel("理由", { exact: true }).fill("已核对指定修订与原件");
       await admin.getByLabel("确认所选环境适用于整份文档").check();
       const [response] = await Promise.all([admin.waitForResponse(r => isWrite(r, `${id}/decision`)), named(admin, "批准此修订").click()]);
@@ -122,12 +122,12 @@ async function run() {
       await named(b, "检索预览").click();
     }
     const first = await propose(100);
-    await approve(first, false);
+    await approve(first, "正式");
     await search();
     await b.getByRole("heading", { name: "本次没有匹配结果" }).waitFor();
     const asset = await publish(first);
     const second = await propose(80, asset);
-    await approve(second, true);
+    await approve(second, "预发", true);
     await search();
     await named(b, "查看命中版本 v1").waitFor();
     assert.equal(await publish(second), asset);
@@ -139,7 +139,45 @@ async function run() {
     await b.getByText(/limit is 80 units/).first().waitFor();
     await b.goto(`${origin}/#asset/${asset}?version=1`);
     await b.getByText(/limit is 100 units/).first().waitFor();
-    await a.goto(`${origin}/#asset/${asset}?version=2`);
+    await a.goto(`${origin}/#asset/${asset}?version=1`);
+    const bareRestore = [];
+    a.on("request", request => {
+      if (request.url().endsWith("/restore") && request.method() === "POST") bareRestore.push(request);
+    });
+    await named(a, "创建恢复评审稿").click();
+    const restore = a.getByRole("dialog", { name: "创建恢复评审稿" });
+    await restore.getByText(/已带入 v1 的标题和正文，以当前 v2 为基线/).waitFor();
+    assert.match(await restore.getByRole("textbox", { name: "正文", exact: true }).inputValue(), /limit is 100 units/);
+    assert.equal(await restore.getByLabel("文档标题").inputValue(), title);
+    assert.equal(await restore.getByLabel("先创建知识评审稿").isDisabled(), true);
+    for (const environment of ["正式", "预发", "测试"]) {
+      assert.equal(await restore.getByLabel(environment, { exact: true }).isChecked(), false);
+    }
+    await restore.getByLabel("测试", { exact: true }).check();
+    const [restored] = await Promise.all([
+      a.waitForResponse(r => isWrite(r, "/knowledge-reviews")),
+      named(a, "创建知识评审稿").click(),
+    ]);
+    assert.equal(restored.status(), 200);
+    const restoredInput = restored.request().postDataJSON();
+    assert.equal(restoredInput.asset_id, asset);
+    assert.equal(restoredInput.expected_version, 2);
+    assert.deepEqual(restoredInput.document.applicable_environments, ["test"]);
+    const { draft_id: restoreDraft } = await restored.json();
+    await a.getByText("已创建评审稿", { exact: true }).waitFor();
+    await named(a, "提交评审").click();
+    await a.getByText(/^待审核 · 修订 1/).waitFor();
+    await approve(restoreDraft, "测试");
+    await search("staging");
+    await named(b, "查看命中版本 v2").waitFor();
+    await search("test");
+    await b.getByRole("heading", { name: "本次没有匹配结果" }).waitFor();
+    assert.equal(await publish(restoreDraft), asset);
+    await search("test");
+    await named(b, "查看命中版本 v3").click();
+    await b.getByText(/limit is 100 units/).first().waitFor();
+    assert.equal(bareRestore.length, 0);
+    await a.goto(`${origin}/#asset/${asset}?version=3`);
     a.once("dialog", dialog => dialog.accept());
     await named(a, "撤回来源").click();
     await a.getByRole("heading", { name: "内容已阻断" }).waitFor();

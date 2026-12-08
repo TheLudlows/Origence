@@ -116,6 +116,9 @@ impl SqliteTx {
             .await?;
         fresh.hit.score = candidate.hit.score;
         fresh.hit.content = candidate.hit.content;
+        // The caller revalidated these tags in this same snapshot against
+        // the asset, version, and source proved by verify_content_hits.
+        fresh.hit.applicable_environments = candidate.hit.applicable_environments;
         fresh.retrieval_routes = candidate.retrieval_routes;
         Ok(fresh)
     }

@@ -147,6 +147,11 @@ impl Service {
             )
             .await?;
         }
+        tx.verify_knowledge_environments(
+            assets.iter_mut().map(|candidate| &mut candidate.hit),
+            input.environment,
+        )
+        .await?;
         let mut items = Vec::new();
         let mut memory_accounting = bundle
             .routes
@@ -199,10 +204,8 @@ impl Service {
             {
                 continue;
             }
-            let mut fresh = tx
+            let fresh = tx
                 .refresh_context_candidate(candidate, input.memory_identity.as_ref())
-                .await?;
-            tx.verify_knowledge_environment(&mut fresh.hit, input.environment)
                 .await?;
             let item = asset_item(fresh, &input, &query.effective_mode)?;
             if let Some(accounting) = accounting {
