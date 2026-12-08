@@ -345,12 +345,11 @@ small {
   border-bottom: 1px solid var(--line);
   padding-bottom: 14px;
 }
-.turn-header h2, .turn-header time, .session-turn h3 {
+.turn-header h2, .turn-header time, .session-turn .turn-role {
   font-size: 13px;
 }
-.session-turn h3 {
+.session-turn .turn-role {
   margin-bottom: 10px;
-  color: var(--muted);
 }
 .session-turn p {
   line-height: 1.75;
@@ -359,6 +358,7 @@ small {
   background: var(--accent-soft);
   border-radius: 10px;
   padding: 16px 20px;
+  min-width: 0;
 }
 .turn-answer {
   padding-inline: 20px;
@@ -756,7 +756,7 @@ tbody tr:hover {
   font-size: 15px;
   line-height: 1.9;
 }
-.asset-markdown {
+.markdown-body {
   max-width: 76ch;
   min-width: 0;
   padding: 8px 0 14px;
@@ -764,31 +764,35 @@ tbody tr:hover {
   font-size: 15px;
   line-height: 1.7;
 }
-.asset-markdown > * + * { margin-top: 0.8em; }
-.asset-markdown :is(h1, h2, h3, h4, h5, h6) { margin-bottom: 0.3em; }
-.asset-markdown h1 { font-size: 1.5em; }
-.asset-markdown h2 { font-size: 1.3em; }
-.asset-markdown h3 { font-size: 1.15em; }
-.asset-markdown :is(ul, ol) { padding-inline-start: 1.55em; }
-.asset-markdown a[href] { color: var(--accent); text-decoration: underline; }
-.asset-markdown blockquote {
+.markdown-body > * + * { margin-top: 0.8em; }
+.markdown-body :is(h1, h2, h3, h4, h5, h6) { margin-bottom: 0.3em; }
+.markdown-body h1 { font-size: 1.5em; }
+.markdown-body h2 { font-size: 1.3em; }
+.markdown-body h3 { font-size: 1.15em; }
+.markdown-body :is(ul, ol) { padding-inline-start: 1.55em; }
+.markdown-body a[href] { color: var(--accent); text-decoration: underline; }
+.markdown-body blockquote {
   margin-inline: 0;
   padding-inline-start: 1em;
   border-inline-start: 3px solid var(--line);
   color: var(--muted);
 }
-.asset-markdown :is(pre, code) { background: var(--soft); font-family: var(--mono); }
-.asset-markdown pre {
+.markdown-body :is(pre, code) { background: var(--soft); font-family: var(--mono); }
+.markdown-body pre {
   overflow-x: auto;
   border-radius: var(--radius);
   padding: 0.8em;
 }
-.asset-markdown :not(pre) > code { padding: 0.1em 0.25em; border-radius: 4px; }
-.asset-markdown :is(th, td) {
+.markdown-body :not(pre) > code { padding: 0.1em 0.25em; border-radius: 4px; }
+.markdown-body :is(th, td) {
   padding: 0.45em 0.65em;
   border: 1px solid var(--line);
 }
-.asset-markdown th { background: var(--soft); text-align: start; }
+.markdown-body th { background: var(--soft); text-align: start; }
+:is(.turn-question, .turn-answer) .markdown-body {
+  max-width: none;
+  padding: 0;
+}
 .memory-filters {
   display: grid;
   grid-template-columns: minmax(12em, 1fr) minmax(9em, auto) auto;

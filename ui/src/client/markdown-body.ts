@@ -16,9 +16,9 @@ const markdown = new Marked({
   },
 });
 
-export function markdownBody(source: string): HTMLElement | null {
+export function markdownBody(source: string, { breaks = false } = {}): HTMLElement | null {
   try {
-    const clean = createPurify(window).sanitize(markdown.parse(source, { async: false }), {
+    const clean = createPurify(window).sanitize(markdown.parse(source, { async: false, breaks }), {
       RETURN_DOM_FRAGMENT: true,
       ALLOWED_TAGS: [
         "a", "p", "blockquote", "ul", "ol", "li", "pre", "code", "strong", "em", "del",
@@ -48,7 +48,7 @@ export function markdownBody(source: string): HTMLElement | null {
       table.replaceWith(scroll);
       scroll.append(table);
     }
-    return el("div", "asset-markdown", clean);
+    return el("div", "markdown-body", clean);
   } catch {
     // Keep the authorized source readable even if the preview cannot be built.
     return null;

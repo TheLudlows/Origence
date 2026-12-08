@@ -353,13 +353,13 @@ async function markdownChecks(page, origin) {
     assert.equal(await body.locator("strong").textContent(), "加粗");
     assert.equal(await body.getByRole("listitem").textContent(), "项目内容");
     assert.equal(await body.getByRole("table").getByRole("cell", { name: "80" }).count(), 1);
-    assert.equal((await body.locator(".asset-markdown pre code").textContent()).trim(), "<保持代码原样>");
+    assert.equal((await body.locator(".markdown-body pre code").textContent()).trim(), "<保持代码原样>");
     const link = body.getByRole("link", { name: "使用说明" });
     assert.equal(await link.getAttribute("href"), "https://example.invalid/docs");
     assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
     assert.equal(await body.getByRole("link", { name: "禁用链接" }).count(), 0);
-    assert.equal(await body.locator(".asset-markdown img, #literal-document-tag").count(), 0);
-    assert.match(await body.locator(".asset-markdown").textContent(), /HTML 原样可见/);
+    assert.equal(await body.locator(".markdown-body img, #literal-document-tag").count(), 0);
+    assert.match(await body.locator(".markdown-body").textContent(), /HTML 原样可见/);
     assert.deepEqual(externalRequests, []);
 
     await body.getByRole("button", { name: "查看 Markdown 原文" }).click();
@@ -373,7 +373,7 @@ async function markdownChecks(page, origin) {
       await page.goto(origin + "/#asset/" + assetId + "?version=" + version);
       await body.locator("pre.asset-prose:visible").waitFor();
       assert.equal(await body.locator("pre.asset-prose").textContent(), markdown);
-      assert.equal(await body.locator(".asset-markdown").count(), 0);
+      assert.equal(await body.locator(".markdown-body").count(), 0);
     }
   } finally {
     page.off("request", inspect);

@@ -1,5 +1,9 @@
 # Origence · 当前验证
 
+## 会话问答 Markdown 排版
+
+2026-12-08，在 Windows、Node.js 24.15.0 和本机 Chrome 上验证。`npm --prefix ui test` 通过 30 项，覆盖会话里的加粗、段内换行、标题、列表、代码块，以及内嵌 HTML 作为文本且图片不加载。设置 `CHROMIUM` 为本机 Chrome、`NODE_PATH` 为 Playwright 所在的 `node_modules` 后，`node ui/scripts/check-console-session-browser.cjs` 和 `node ui/scripts/check-asset-tabs-browser.cjs` 使用合成 HTTP 夹具通过，覆盖 375 像素视口下的会话排版和知识详情的 Markdown／原文切换。运行中的控制台已返回新版 JavaScript 和 CSS，代理就绪接口仍返回 HTTP 200。`cargo +1.98.0 fmt --all -- --check` 与 `cargo +1.98.0 clippy --locked --all-targets -- -D warnings` 均通过。
+
 ## 派生功能引入前的实例启动
 
 2026-12-08，基于 `fc8ef00` 的本地修改，在 Windows 和 Rust 1.98.0 上验证。运行 `cargo +1.98.0 fmt --all -- --check`、`cargo +1.98.0 clippy --locked --all-targets -- -D warnings` 和 `git diff --check`，均退出 0。
