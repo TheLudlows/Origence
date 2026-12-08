@@ -359,15 +359,26 @@ def synchronize(api, root, output, workspace, library, review, wait):
     if authority["workspace_id"] != workspace:
         raise SyncError("The workspace does not match the authenticated selection.")
     policy = api.request(f"/v1/knowledge-bases/{library}/review-policy")
-    binding = {"server": api.base, "directory": str(root), "library": library,
-               **{field: authority[field] for field in ("tenant_id", "workspace_id", "id")}}
-    existing = output.exists()
-    if existing:
-        state = json.loads(output.read_text(encoding="utf-8"))
-        if state["binding"] != binding or state["schema"] != 1:
-            raise SyncError("The state file belongs to another source, server, library, or credential.")
-    else:
+    scope = {"server": api.base, "directory": str(root), "library": library,
+             **{field: authority[field] for field in ("tenant_id", "workspace_id")}}
+    member = id_string(authority["logical_key_id"])
+    binding = {**scope, "logical_key_id": member}
+    save_binding = not output.exists()
+    if save_binding:
         state = {"schema": 1, "binding": binding, "source_namespace": str(uuid4()), "files": {}}
+    else:
+        state = json.loads(output.read_text(encoding="utf-8"))
+        previous = state["binding"]
+        if state["schema"] != 1:
+            raise SyncError("Unsupported directory sync state format.")
+        if previous != binding:
+            # The first issued credential's ID equals its logical Key ID.
+            # An active replacement may also upgrade its own preview state.
+            legacy = ({**scope, "id": id_string(authority["id"])}, {**scope, "id": member})
+            if previous not in legacy:
+                raise SyncError("The state file belongs to another source, server, library, or logical Key.")
+            state["binding"] = binding
+            save_binding = True
 
     def journal():
         try:
@@ -384,7 +395,7 @@ def synchronize(api, root, output, workspace, library, review, wait):
     namespace = UUID(state["source_namespace"])
     for name in new_paths:
         tracked[name] = {"source_id": str(uuid5(namespace, name))}
-    if not existing or new_paths:
+    if save_binding or new_paths:
         journal()
     rows = []
     for name in sorted(paths):

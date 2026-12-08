@@ -168,7 +168,7 @@ python3 tools/directory_sync.py --server "$ORIGENCE_URL" \
   --directory ./manuals --state ./manuals-sync.json
 ```
 
-The client verifies the workspace and target base before scanning regular Text, Markdown, and PDF files. It skips symlinks, tracks at most 1,000 files and limits uploads to 10 MiB per file. Use HTTPS for remote servers and HTTP for loopback. Keep the state file outside the selected directory. It binds the source to the server, workspace, base, credential, and directory path. The directory source ID stays stable for a relative path within that binding, and each publication keeps its own server source event. Renames appear as a new path and a missing path. Missing files leave published content available.
+The client verifies the workspace and target base before scanning regular Text, Markdown, and PDF files. It skips symlinks, tracks at most 1,000 files and limits uploads to 10 MiB per file. Use HTTPS for remote servers and HTTP for loopback. Keep the state file outside the selected directory. It binds the source to the server URL, workspace, base, logical Key, and resolved directory path. Rotating the same logical Key preserves that binding. The selected directory and the saved journal define the source, with an automatically assigned namespace and a stable ID per relative path. The journal may move independently. On another machine, keeping the journal and the same resolved directory path preserves source IDs with the same server, workspace, base, and logical Key. Selecting a different directory path requires a different binding. Each publication retains its own server source event. Renames appear as a new path and a missing path. Missing files leave published content available.
 
 Identical bytes produce no new publication. Updates keep the asset ID and check the expected version. To reconcile an uncertain receipt, rerun with the same state file. Restore the exact original bytes first if the local file changed before receipt confirmation. Failed publishing preserves the previous version. Roll back by restoring the earlier file bytes and synchronizing them as a new version under the current authorization, version, and review rules. An external version change or withdrawal causes a conflict.
 
@@ -268,7 +268,7 @@ Knowledge updates change the current version and title only after asynchronous p
 
 | Method and path | Semantics |
 | --- | --- |
-| `GET /v1/whoami` | Returns credential id, tenant_id, workspace_id, and effective role. |
+| `GET /v1/whoami` | Returns the credential `id`, tenant_id, workspace_id, and effective role. Member responses also include their own `logical_key_id`, stable across authorized Key rotation. |
 | `GET /v1/workspaces` | Returns the key workspace with workspace_id, name, role, and is_default. |
 
 Administrators create new workspaces and inspect or rotate their keys through the [workspace administration API](#deployment-administrator).

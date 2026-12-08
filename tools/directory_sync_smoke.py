@@ -86,14 +86,14 @@ def exercise(host, proxy, root, admin):
     guide = directory / "a-guide.txt"
     old = "directionsyncpolicy original limit 100\n"
     new = "directionsyncpolicy updated limit 80\n"
-    guide.write_text(old, encoding="utf-8")
+    guide.write_text(old, encoding="utf-8", newline="\n")
     pdf = directory / "b-manual.pdf"
     original_pdf = text_pdf(["directories portable policy 100"])
     pdf.write_bytes(original_pdf)
     if os.name != "nt":
         outside = root / "outside"
         outside.mkdir()
-        (outside / "untested-scope.txt").write_text("must stay outside the binding", encoding="utf-8")
+        (outside / "untested-scope.txt").write_text("must stay outside the binding", encoding="utf-8", newline="\n")
         (directory / "external.txt").symlink_to(outside / "untested-scope.txt")
         (directory / "external-folder").symlink_to(outside, target_is_directory=True)
     input_args = (proxy, directory, manifest, probe.space, probe.library, probe.owner)
@@ -107,21 +107,62 @@ def exercise(host, proxy, root, admin):
     assert {line["state"] for line in invoke(*input_args).values()} == {"unchanged"}
     assert len(proxy.post_paths) == posts
 
+    # Use the preview journal's original shape on this freshly issued Key.
+    before = probe.member("/v1/whoami")
+    legacy = json.loads(manifest.read_text())
+    assert legacy["binding"].pop("logical_key_id") == before["logical_key_id"] == before["id"]
+    legacy["binding"]["id"] = before["id"]
+    manifest.write_text(json.dumps(legacy))
+    original_token = probe.owner
+    probe.owner = probe.request(original_token, "/v1/key/rotate", {}, method="POST")["token"]
+    host.forbidden.append(probe.owner)
+    probe.request(original_token, "/v1/whoami", status=401)
+    assert "HTTP 401" in invoke(*input_args, expected=1)
+    after = probe.member("/v1/whoami")
+    assert before["id"] != after["id"] and before["logical_key_id"] == after["logical_key_id"]
+    input_args = (proxy, directory, manifest, probe.space, probe.library, probe.owner)
+    again = invoke(*input_args)
+    assert {line["state"] for line in again.values()} == {"unchanged"} and len(proxy.post_paths) == posts
+    assert again["a-guide.txt"]["source_id"] == first["a-guide.txt"]["source_id"]
+    assert again["a-guide.txt"]["asset_id"] == guide_id and again["a-guide.txt"]["version"] == 1
+
+    # The source directory is selected explicitly while the journal may move
+    # independently. Moving the directory itself does not reuse the binding.
+    elsewhere = root / "another-directory"
+    elsewhere.mkdir()
+    (elsewhere / guide.name).write_text(old, encoding="utf-8", newline="\n")
+    assert "another source" in invoke(proxy, elsewhere, manifest, probe.space, probe.library, probe.owner, expected=1)
+    journal_copy_path = root / "same-binding.json"
+    manifest.rename(journal_copy_path)
+    manifest = journal_copy_path
+    input_args = (proxy, directory, manifest, probe.space, probe.library, probe.owner)
+    assert invoke(*input_args)["a-guide.txt"]["source_id"] == first["a-guide.txt"]["source_id"]
+
     # Accepted write with the response discarded by this local loopback peer.
-    guide.write_text(new, encoding="utf-8")
+    guide.write_text(new, encoding="utf-8", newline="\n")
     extra = directory / "c-new.md"
-    extra.write_text("# Added\ncontentsyncmarkdown\n", encoding="utf-8")
+    extra.write_text("# Added\ncontentsyncmarkdown\n", encoding="utf-8", newline="\n")
     proxy.lose_receipt = True
     lost = invoke(*input_args, expected=1)
     assert lost["a-guide.txt"]["state"] == "error" and lost["c-new.md"]["state"] == "published"
     assert probe.job(proxy.lost)["result"]["version"] == 2
+    # Also replay this uncertain receipt after the same logical Key rotates.
+    before = probe.member("/v1/whoami")
+    previous_token = probe.owner
+    probe.owner = probe.request(previous_token, "/v1/key/rotate", {}, method="POST")["token"]
+    host.forbidden.append(probe.owner)
+    probe.request(previous_token, "/v1/whoami", status=401)
+    after = probe.member("/v1/whoami")
+    assert before["logical_key_id"] == after["logical_key_id"] and before["id"] != after["id"]
+    input_args = (proxy, directory, manifest, probe.space, probe.library, probe.owner)
     replayed = invoke(*input_args)
     assert replayed["a-guide.txt"]["asset_id"] == guide_id
     assert replayed["a-guide.txt"]["source_id"] == first["a-guide.txt"]["source_id"]
     assert replayed["a-guide.txt"]["version"] == 2
     assert replayed["a-guide.txt"]["source_event_id"] == proxy.lost["source_event_id"] != first_source
     assert probe.member(f"/v1/assets/{guide_id}?version=1")["content"] == old
-    assert probe.member(f"/v1/assets/{guide_id}")["content"] == new
+    asset = probe.member(f"/v1/assets/{guide_id}")
+    assert asset["content"] == new and asset["version"] == 2 and asset["knowledge_base_id"] == probe.library
 
     pdf.write_bytes(b"%PDF-1.4 invalid fixture")
     failure = invoke(*input_args, expected=1)
@@ -133,7 +174,7 @@ def exercise(host, proxy, root, admin):
     assert unchanged_failure["b-manual.pdf"]["job_id"] == failure["b-manual.pdf"]["job_id"]
 
     pdf.write_bytes(original_pdf)
-    guide.write_text(old, encoding="utf-8")
+    guide.write_text(old, encoding="utf-8", newline="\n")
     extra.unlink()
     rolled = invoke(*input_args)
     assert (rolled["a-guide.txt"]["asset_id"], rolled["a-guide.txt"]["version"]) == (guide_id, 3)
@@ -149,11 +190,12 @@ def exercise(host, proxy, root, admin):
     denied = invoke(proxy, directory, root / "foreign.json", probe.other, probe.library, probe.foreign, expected=1)
     assert "HTTP 404" in denied
     other_credential = invoke(proxy, directory, manifest, probe.space, probe.library, probe.reader, expected=1)
-    assert "another source" in other_credential and len(proxy.post_paths) == before
+    assert "logical Key" in other_credential and len(proxy.post_paths) == before
+    print("PASS: same logical Key rotation, lost receipt replay, and directory/state binding")
 
     opt_in = root / "optional-review"
     opt_in.mkdir()
-    (opt_in / "optional.txt").write_text("An optional review lives in an ordinary library.", encoding="utf-8")
+    (opt_in / "optional.txt").write_text("An optional review lives in an ordinary library.", encoding="utf-8", newline="\n")
     optional = invoke(proxy, opt_in, root / "optional.json", probe.space, probe.library,
                       probe.owner, expected=2, args=("--review",))["optional.txt"]
     assert optional["state"] == "awaiting_review" and probe.read(optional["draft_id"])["state"] == "draft"
@@ -163,7 +205,7 @@ def exercise(host, proxy, root, admin):
     review_dir = root / "review-input"
     review_dir.mkdir()
     review_file = review_dir / "controlled.md"
-    review_file.write_text("# Manual\ncontrolledsync scoped value 100\n", encoding="utf-8")
+    review_file.write_text("# Manual\ncontrolledsync scoped value 100\n", encoding="utf-8", newline="\n")
     review_args = (proxy, review_dir, root / "review-binding.json", probe.space, probe.sibling, probe.owner)
     receipt = invoke(*review_args, expected=2)["controlled.md"]
     assert receipt["state"] == "awaiting_review"
@@ -179,14 +221,14 @@ def exercise(host, proxy, root, admin):
     published = invoke(*review_args)["controlled.md"]
     assert published["state"] == "published" and published["version"] == 1
     assert published["source_id"] == receipt["source_id"]
-    review_file.write_text("# Manual\ncontrolledsync scoped value 80\n", encoding="utf-8")
+    review_file.write_text("# Manual\ncontrolledsync scoped value 80\n", encoding="utf-8", newline="\n")
     v2 = invoke(*review_args, expected=2)["controlled.md"]
     assert probe.read(v2["draft_id"])["base_version"] == 1
     probe.job(probe.submit(v2["draft_id"]))
     probe.decide(probe.read(v2["draft_id"]), approve=False)
     assert invoke(*review_args, expected=1)["controlled.md"]["state"] == "review_rejected"
     assert probe.member("/v1/assets/" + published["asset_id"])["version"] == 1
-    review_file.write_text("# Manual\ncontrolledsync scoped value 75\n", encoding="utf-8")
+    review_file.write_text("# Manual\ncontrolledsync scoped value 75\n", encoding="utf-8", newline="\n")
     edited = invoke(*review_args, expected=2)["controlled.md"]
     assert edited["draft_id"] == v2["draft_id"]
     assert probe.read(edited["draft_id"])["revision"] == 2
@@ -217,7 +259,7 @@ def stage_synthetic_issues(directory, pages):
         cursor = next_cursor
         if cursor is None:
             for name, body in documents.items():
-                (directory / name).write_text(body, encoding="utf-8")
+                (directory / name).write_text(body, encoding="utf-8", newline="\n")
             return True
     assert cursor is not None
     return False

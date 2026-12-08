@@ -2,6 +2,7 @@ use crate::{
     error::{AppError, Result},
     member_memory::{MemberMemoryInput, MemberMemoryQuery, MemberMemoryWithdrawal},
     service::Service,
+    storage::{DomainTx, Permission},
     types::*,
 };
 use axum::{
@@ -519,7 +520,14 @@ pub(super) fn file_download(content: Vec<u8>) -> impl IntoResponse {
 }
 
 async fn whoami(State(s): State<Service>, h: HeaderMap) -> Result<Json<Value>> {
-    Ok(Json(json!(auth(&s, &h).await?)))
+    let auth = auth(&s, &h).await?;
+    let mut identity = json!(auth);
+    if auth.role == "workspace" {
+        let mut tx = s.read(&auth, Permission::Read).await?;
+        identity["logical_key_id"] = json!(tx.private_key_id().await?);
+        tx.commit().await?;
+    }
+    Ok(Json(identity))
 }
 
 async fn workspaces(State(s): State<Service>, h: HeaderMap) -> Result<Json<Value>> {
