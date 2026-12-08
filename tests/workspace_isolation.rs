@@ -596,6 +596,7 @@ async fn workspaces_isolate_summary_graph_and_repeated_queries() {
                             .resolve(
                                 auth,
                                 ResolveInput {
+                                    one_hop_graph: false,
                                     applicability_labels: Default::default(),
                                     knowledge_base_id: None,
                                     query: "Atlas".into(),

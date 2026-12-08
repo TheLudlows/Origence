@@ -496,6 +496,10 @@ impl Service {
         if input.budget_tokens > 32000 {
             return Err(AppError::Invalid("budget_tokens must be <=32000".into()));
         }
+        let selected_library = input.knowledge_base_id;
+        let graph_query = input.query.clone();
+        let graph_labels = input.applicability_labels.clone();
+        let scoped_graph = input.one_hop_graph && input.mode == "hybrid";
         let search = self
             .search(
                 a,
@@ -513,7 +517,24 @@ impl Service {
             .await?;
         let hits: Vec<SearchHit> =
             serde_json::from_value(search["hits"].clone()).map_err(anyhow::Error::from)?;
-        let (rendered, sources) = render(&hits, input.budget_tokens);
+        let (scoped_body, scoped_sources) = if let Some(library) = selected_library
+            && scoped_graph
+            && search["effective_mode"] == "hybrid"
+        {
+            Box::pin(self.graph_resolve_blocks(
+                a,
+                library,
+                &graph_query,
+                &graph_labels,
+                input.budget_tokens,
+            ))
+            .await?
+        } else {
+            (String::new(), Vec::new())
+        };
+        let (rendered, sources) =
+            render(&hits, input.budget_tokens.saturating_sub(scoped_body.len()));
+        let rendered = format!("{scoped_body}{rendered}");
         // Graph fragments share the same conservative byte budget; cited as a side band.
         let graph_entities: Vec<Value> =
             serde_json::from_value(search["graph"]["entities"].clone()).unwrap_or_default();
@@ -526,6 +547,7 @@ impl Service {
         let rendered = format!("{rendered}{graph_text}");
         let mut all_sources = sources;
         all_sources.extend(graph_sources);
+        all_sources.extend(scoped_sources);
         Ok(
             json!({"rendered_context":rendered,"sources":all_sources,"budget_tokens":input.budget_tokens,"count":rendered.len(),"tokenizer":"utf8-bytes-upper-bound-v1","context_policy":"identity-provenance-v1","memory_identity":search["memory_identity"],"count_is_estimate":true,"effective_mode":search["effective_mode"],"warnings":search["warnings"],"active_components":search["active_components"],"graph":search["graph"]}),
         )

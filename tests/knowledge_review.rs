@@ -3,6 +3,8 @@
 mod derived_lifecycle;
 #[path = "wiki_derived.rs"]
 mod wiki_derived;
+#[path = "graph_257.rs"]
+mod graph_257;
 use origence::{
     error::AppError,
     knowledge_review::{

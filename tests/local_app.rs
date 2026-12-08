@@ -1298,6 +1298,7 @@ async fn identity_filter_survives_top_100_distractors_and_stale_versions() {
         .resolve(
             &reader_auth,
             ResolveInput {
+                one_hop_graph: false,
                 applicability_labels: Default::default(),
                 knowledge_base_id: None,
                 components: Default::default(),
