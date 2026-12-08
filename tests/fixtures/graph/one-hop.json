@@ -8,6 +8,12 @@
     {"key":"namesake","library":"contacts","labels":{"stage":["prod"]},"v1":"Atlas routes_to Echo."},
     {"key":"negated","library":"runbooks","labels":{"stage":["prod"]},"v1":"The claim that Atlas routes_to Flint is false."}
   ],
+  "compatibility_cases": [
+    {"name":"resolve-no-library","endpoint":"/v1/resolve","query":"Atlas","mode":"hybrid","omit":["knowledge_base_id","components"],"expected":"same legacy raw blocks and eligible hybrid graph side band; zero new scoped relation units"},
+    {"name":"bundle-no-library","endpoint":"/v1/context","query":"Atlas","mode":"hybrid","omit":["knowledge_base_id","components"],"expected":"same legacy body, citations and knowledge route byte accounting; zero new scoped relation units"},
+    {"name":"bundle-selected-library-policy-off","endpoint":"/v1/context","query":"Atlas","mode":"hybrid","library":"runbooks","omit":["components"],"expected":"same legacy body, citations and knowledge route byte accounting; zero new scoped relation units"},
+    {"name":"bundle-route-budget","endpoint":"/v1/context","library":"runbooks","budget":4096,"knowledge_max_bytes":"one-byte-less-than-complete-relation-unit","expected":"zero new relation units and no orphan relation source; authorized raw blocks may remain"}
+  ],
   "probes": [
     {"name":"directed-edge","library":"runbooks","query":"Atlas","labels":{"stage":["prod"]},"expect_edge":["Atlas","routes_to","Birch"],"required_quotes":[["route","Atlas routes_to Birch."]]},
     {"name":"no-second-hop","library":"runbooks","query":"Atlas","labels":{"stage":["prod"]},"forbid_edges":[["Atlas","belongs_to","Cedar"],["Birch","belongs_to","Cedar"],["Birch","routes_to","Atlas"]]},

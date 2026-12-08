@@ -96,7 +96,7 @@ impl<'a> DirectedRelation<'a> {
     pub fn prove(
         self,
         selected_library: Uuid,
-        direct_seed: Uuid,
+        direct_seed: (Uuid, &RelationSupport),
         supports: &'a [RelationSupport],
         current_authorized_hits: &'a [SearchHit],
     ) -> Option<RelationEvidence<'a>> {
@@ -104,7 +104,10 @@ impl<'a> DirectedRelation<'a> {
             return None;
         }
         let (from, to) = (entity_id(self.from), entity_id(self.to));
-        if (direct_seed != from && direct_seed != to)
+        // A normalized name hash from another document is not an identity proof.
+        // The queried seed must itself have a binding in this complete support group.
+        if !supports.contains(direct_seed.1)
+            || (direct_seed.0 != from && direct_seed.0 != to)
             || relation_id(from, self.predicate, to) != self.relation_id
             || [self.from, self.predicate, self.to]
                 .iter()
@@ -180,7 +183,7 @@ mod tests {
             predicate: "routes_to",
             to: "Birch",
         };
-        let seed = entity_id("AT-17");
+        let seed = (entity_id("AT-17"), &refs[1]);
         let verified = rel.clone().prove(library, seed, &refs, &raw).unwrap();
         let body = verified.render(4096).unwrap();
         assert!(body.contains(r#""from":"AT-17","predicate":"routes_to","to":"Birch""#));
@@ -203,7 +206,16 @@ mod tests {
         );
         assert!(
             rel.clone()
-                .prove(library, entity_id("Cedar"), &refs, &raw)
+                .prove(library, (entity_id("Cedar"), &refs[0]), &refs, &raw)
+                .is_none()
+        );
+        // Even within this library a same-name seed from a different document
+        // is not interchangeable with the explicitly supported identity.
+        let other = hit(3, "AT-17 is a contact.");
+        let unrelated_seed = RelationSupport::pin(&other, 0, 5).unwrap();
+        assert!(
+            rel.clone()
+                .prove(library, (seed.0, &unrelated_seed), &refs, &raw)
                 .is_none()
         );
         let mut reversed = rel.clone();
