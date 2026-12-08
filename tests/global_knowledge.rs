@@ -53,7 +53,7 @@ async fn direct_global_release_and_workspace_retrieval_have_separate_scope() {
             &author,
             "knowledge",
             serde_json::from_value(json!({
-                "title":"Cascade guide","content":text
+                "title":"Cascade guide","content":text,"format":"markdown"
             }))
             .unwrap(),
         )
@@ -85,6 +85,10 @@ async fn direct_global_release_and_workspace_retrieval_have_separate_scope() {
     let mut local_ids = [id(&memory, "asset_id"), id(&local_doc, "asset_id")];
     local_ids.sort_unstable();
     while origence::worker::process_next(&service).await.unwrap() {}
+    assert_eq!(
+        service.get(&author, asset, Some(1)).await.unwrap()["format"],
+        "markdown"
+    );
 
     assert!(matches!(
         service.submit_global_knowledge(&reader, asset, 1).await,

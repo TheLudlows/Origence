@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.md)
 
-Built with Node.js 24 and TypeScript, using native browser ES modules and DOM. There are no runtime npm dependencies. Node's built-in HTTP server serves static files and forwards a limited API over the same origin. Origence's web API still provides business logic, permissions, persistence, and the Worker.
+Built with Node.js 24 and TypeScript, using native browser ES modules and DOM. Node's built-in HTTP server serves static files and forwards a limited API over the same origin, with no server-side npm runtime dependencies. The build packages the Markdown parser and sanitizer for same-origin browser loading. Origence's web API still provides business logic, permissions, persistence, and the Worker.
 
 ## Startup
 
@@ -42,7 +42,7 @@ The browser uses an HttpOnly session cookie and must sign in again after a resta
 - **Workspace overview** shows the workspace ID and service readiness.
 
 - **Memory** searches loaded entries by title, text, subject or property. Type filters select standalone evidence or entries with an explicit identity. Loading another page keeps the filters. Standalone evidence with a default title displays its own text. Administrators can open the original archived question and answer from the source tab. Workspace key access also supports exact catalog filters, retrieval, explicit and semantic writes, text extraction, and fixed-version comparison.
-- **Knowledge** supports Text/Markdown/PDF uploads, asynchronous publication, updates, job lookup, retry and cancellation, and authorized restore or withdrawal.
+- **Knowledge** supports Text/Markdown/PDF uploads, asynchronous publication, updates, job lookup, retry and cancellation, and authorized restore or withdrawal. Published Markdown opens in a formatted view with a source toggle. It does not execute embedded HTML or load images; version comparison, citation location, and downloads still use source content.
 - **Context workbench** displays new query previews, source details, budgets, and omission counts. Budgets are always in UTF-8 bytes.
 - **Sessions** lists Codex and Claude Code threads by latest archive time, newest first, with the client, turn count, and latest archive time. A client thread with a Q&A sync in the past three minutes is marked online until the window expires. Refresh the list to load new syncs and update the order. Select a thread to page through questions, answers, and turn timestamps, in light or dark mode and narrow layouts. Owners and administrators can expand extraction status, memory text, and the receipt. Turns without a client thread are grouped by logical key.
 

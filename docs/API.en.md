@@ -256,7 +256,7 @@ The Node.js UI uses these and the HTTP endpoints below. It never opens databases
 | `POST /v1/knowledge` | `{title,content or file_id,format:"text" or "markdown" or "pdf",asset_id:null or UUID,expected_version:null or integer,knowledge_base_id?:UUID}` |
 | `POST /v1/files?name=...&format=...` | Raw binary body without multipart. Returns file_id. Filename is metadata only. |
 | `GET /v1/files/{id}` | Verifies hash and returns attachment/octet-stream. Storage paths derive from scope and content hash. |
-| `GET /v1/assets/{id}?version=N` | Current or historical published version with content/hash/title/source/restored_from |
+| `GET /v1/assets/{id}?version=N` | Current or historical published version with content/hash/title/source/restored_from. Includes the returned knowledge version’s `format` (`text`, `markdown`, or `pdf`) when known. |
 | `POST /v1/assets/{id}/restore` | `{target_version,expected_version,reason}` → restore job. Completion adds a new version. |
 | `DELETE /v1/assets/{id}` | Permanent logical tombstone blocks reads, including historical versions. |
 | `GET /v1/events/{id}` | Writer and above reads valid original source `{event_id,kind,content,file_id,created_at}`. Reader gets 403. Cross-scope, withdrawn, and file-deleted sources return 404. |

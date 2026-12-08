@@ -208,6 +208,36 @@ impl SqliteTx {
         Ok(value)
     }
 
+    #[cfg(feature = "host")]
+    pub(crate) async fn published_knowledge_format(
+        &mut self,
+        asset: Uuid,
+        source: Uuid,
+    ) -> StorageResult<Option<String>> {
+        // Each original ingest allocates its own source. Restore copies the
+        // selected version's chunks and reuses that source, not the latest format.
+        // Read only the projected format from the successful original ingest.
+        let formats: Vec<Option<String>> = sqlite_db::query_scalar(
+            "SELECT CASE WHEN json_valid(payload) THEN CASE WHEN json_type(payload,'$.format') = 'text' \
+                       THEN json_extract(payload,'$.format') END END \
+             FROM oc_jobs WHERE tenant_id=? AND workspace_id=? AND source_event_id=? \
+               AND asset_id=? AND operation='ingest' AND state='completed' AND outcome='published' LIMIT 2",
+        )
+        .bind(self.scope.tenant_id)
+        .bind(self.scope.workspace_id)
+        .bind(source)
+        .bind(asset)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(sqlite_err)?;
+        Ok(match formats.as_slice() {
+            [Some(format)] if matches!(format.as_str(), "text" | "markdown" | "pdf") => {
+                Some(format.clone())
+            }
+            _ => None,
+        })
+    }
+
     pub(super) async fn chunk_refs_for_version_inner(
         &mut self,
         asset: Uuid,

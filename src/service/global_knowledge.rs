@@ -59,10 +59,10 @@ impl Service {
         tx.commit().await?;
         let mut materialized = self.get(auth, asset, Some(version)).await?;
         let content: String = decode(materialized["content"].take())?;
-        materialized
-            .as_object_mut()
-            .expect("asset view")
-            .remove("content");
+        let view = materialized.as_object_mut().expect("asset view");
+        view.remove("content");
+        // The ingest format is presentation metadata added by get().
+        view.remove("format");
         if v != materialized {
             return Err(AppError::Conflict("knowledge version changed".into()));
         }
