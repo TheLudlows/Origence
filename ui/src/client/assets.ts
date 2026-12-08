@@ -27,7 +27,7 @@ import type { Asset, Page, Receipt } from "./types.js";
 import { sourcePreview, sourcePreviewTarget, textDelta } from "./source.js";
 
 import { editor, capture } from "./asset-editor.js";
-import { trackJob } from "./jobs.js";
+import { knowledgeImports, trackJob } from "./jobs.js";
 import { publicationStatus, type GlobalKnowledge } from "./global-knowledge.js";
 import { knowledgeBaseControls } from "./knowledge-bases.js";
 import { promotionDrafting } from "./memory-promotion.js";
@@ -56,11 +56,9 @@ export async function assetsPage(
   const bases = kind === "knowledge" ? knowledgeBaseControls("/v1", ctx.signal, () => {
     currentSearch?.abort();
     hits.replaceChildren();
-    items = [];
-    after = null;
-    list.replaceChildren();
-    void load();
+    reloadKnowledge();
   }) : undefined;
+  const imports = bases ? knowledgeImports(ctx, "/v1", reloadKnowledge) : undefined;
   const retrieve = form(
     async () => {
       currentSearch?.abort();
@@ -237,6 +235,12 @@ export async function assetsPage(
       if (!signal.aborted) more.disabled = false;
     }
   };
+  function reloadKnowledge() {
+    items = [];
+    after = null;
+    list.replaceChildren();
+    void load();
+  }
   search.addEventListener("input", render);
   const memories = kind === "memory" ? memoryCatalog("/v1", ctx.signal,
     asset => ctx.navigate("asset", asset.asset_id, asset.version), { form: applyFilter, value: () => appliedFilter }) : null;
@@ -253,10 +257,13 @@ export async function assetsPage(
         : null,
       button(
         kind === "memory" ? "＋ 新建记忆" : "＋ 新建 / 上传",
-        () => editor(kind, ctx, undefined, "/v1", bases && { choices: bases.choices(), selected: bases.selected() }),
+        () => editor(kind, ctx, undefined, "/v1", bases && {
+          choices: bases.choices(), selected: bases.selected(), track: imports?.track,
+        }),
         "primary",
       ),
     ),
+    ...(imports ? [imports.root] : []),
     catalog,
     el(
       "div", "columns catalog-tools",

@@ -13,7 +13,7 @@ import {
   type ViewContext,
 } from "./components.js";
 import type { Asset, Receipt } from "./types.js";
-import { trackJob } from "./jobs.js";
+import { knowledgeStage, trackJob, type knowledgeImports } from "./jobs.js";
 import type { KnowledgeBase } from "./knowledge-bases.js";
 import { documentDigest, knowledgeReviewPage, uploadReviewAttachment, type ReviewPolicy, type ReviewReceipt } from "./knowledge-review.js";
 
@@ -48,13 +48,14 @@ function dialog(title: string, ctx: ViewContext) {
   modal.showModal();
   return {
     body,
+    modal,
     ctx: { ...ctx, signal: AbortSignal.any([ctx.signal, lifetime.signal]) },
   };
 }
 
 export function editor(
   kind: Asset["kind"], ctx: ViewContext, asset?: Asset, base = "/v1",
-  knowledgeBases?: { choices: KnowledgeBase[]; selected: string },
+  knowledgeBases?: { choices: KnowledgeBase[]; selected: string; track?: ReturnType<typeof knowledgeImports>["track"] },
 ) {
   const view = dialog(
     `${asset ? "更新" : "新建"}${kind === "memory" ? "记忆" : "知识"}`,
@@ -159,7 +160,13 @@ export function editor(
   }
   const formNode = form(
     async () => {
+      if (save.disabled) return;
       save.disabled = true;
+      let failureLabel = "提交失败";
+      const stage = (label: string) => {
+        result.removeAttribute("role");
+        result.replaceChildren(knowledgeStage(label));
+      };
       try {
         let payload: Record<string, unknown>, path: string;
         if (kind === "memory") {
@@ -192,10 +199,16 @@ export function editor(
           }
         } else {
           const selected = file.files?.[0];
-          if (format.value === "pdf" && !selected)
+          const documentFormat = format.value;
+          const title = name.value;
+          const text = content.value;
+          const libraryId = library?.value;
+          const forReview = review.checked;
+          stage("正在检查文档");
+          if (documentFormat === "pdf" && !selected)
             throw new Error("PDF 需上传原始文件");
-          const book = asset?.knowledge_base_id ?? library?.value;
-          if (book && !review.checked) {
+          const book = asset?.knowledge_base_id ?? libraryId;
+          if (book && !forReview) {
             const policy = await api.get<ReviewPolicy>(`${base}/knowledge-bases/${book}/review-policy`, ctx.signal);
             if (policy.required) {
               review.checked = true;
@@ -203,44 +216,50 @@ export function editor(
               throw new Error("该知识库要求评审。请再次确认创建评审稿。");
             }
           }
-          if (review.checked) {
-            if (!book) throw new Error("评审稿需要命名知识库。");
-            const document: Record<string, unknown> = { title: name.value, format: format.value };
-            if (selected) {
-              if (selected.size > 10 * 1024 * 1024) throw new Error("文件不能超过 10 MiB");
-              const hash = await documentDigest(selected);
-              const key = uploadKeyFor({ name: selected.name, format: format.value, hash });
-              document.attachment_id = (await uploadReviewAttachment(base, selected, format.value, ctx.signal, key)).attachment_id;
-            } else document.content = content.value;
+          if (forReview && !book) throw new Error("评审稿需要命名知识库。");
+          let attachment: { file: File; key: string } | undefined;
+          if (selected) {
+            if (selected.size > 10 * 1024 * 1024) throw new Error("文件不能超过 10 MiB");
+            const hash = await documentDigest(selected);
+            attachment = { file: selected, key: uploadKeyFor({ name: selected.name, format: documentFormat, hash }) };
+            stage("正在上传文件");
+            failureLabel = "未能确认文件上传";
+          }
+          if (forReview) {
+            const document: Record<string, unknown> = { title, format: documentFormat };
+            if (attachment) {
+              document.attachment_id = (await uploadReviewAttachment(base, attachment.file, documentFormat, ctx.signal, attachment.key)).attachment_id;
+            } else document.content = text;
             const request = { knowledge_base_id: book, asset_id: asset?.asset_id ?? null, expected_version: asset?.version ?? null, document };
+            stage("正在保存评审稿");
+            failureLabel = "未能确认评审稿提交";
             const draft = await api.post<ReviewReceipt>(`${base}/knowledge-reviews`, request, ctx.signal, keyFor(request));
-            await knowledgeReviewPage(body, draft.draft_id, ctx, base, base !== "/v1");
+            if (ctx.signal.aborted) return;
+            const reviewBody = el("div");
+            body.replaceChildren(knowledgeStage("已创建评审稿", false, "good"),
+              el("p", "muted", "稿件发布后才会进入已发布知识。"), reviewBody);
+            try { await knowledgeReviewPage(reviewBody, draft.draft_id, ctx, base, base !== "/v1"); }
+            catch (error) { if (!ctx.signal.aborted) message(reviewBody, error); }
             return;
           }
           payload = {
-            title: name.value,
-            format: format.value,
+            title,
+            format: documentFormat,
             asset_id: asset?.asset_id ?? null,
             expected_version: asset?.version ?? null,
           };
-          if (library?.value) payload.knowledge_base_id = library.value;
-          if (selected) {
-            if (selected.size > 10 * 1024 * 1024)
-              throw new Error("文件不能超过 10 MiB");
-            const hash = await documentDigest(selected);
-            const fileKey = uploadKeyFor({
-              name: selected.name,
-              format: format.value,
-              hash,
-            });
+          if (libraryId) payload.knowledge_base_id = libraryId;
+          if (attachment) {
             const upload = await api.post<{ file_id: string }>(
-              `${base}/files?name=${encodeURIComponent(selected.name)}&format=${format.value}`,
-              selected,
+              `${base}/files?name=${encodeURIComponent(attachment.file.name)}&format=${documentFormat}`,
+              attachment.file,
               ctx.signal,
-              fileKey + "-upload",
+              attachment.key + "-upload",
             );
             payload.file_id = upload.file_id;
-          } else payload.content = content.value;
+          } else payload.content = text;
+          stage("正在提交入库");
+          failureLabel = "未能确认入库提交";
           path = `${base}/knowledge`;
         }
         const receipt = await api.post<Receipt>(
@@ -249,10 +268,22 @@ export function editor(
           ctx.signal,
           keyFor(payload),
         );
+        if (ctx.signal.aborted) return;
         formNode.hidden = true;
-        await trackJob(receipt, result, ctx, base);
+        if (kind === "knowledge" && receipt.job_id && knowledgeBases?.track) {
+          result.removeAttribute("aria-live");
+          await knowledgeBases.track(receipt, String(payload.title), view.modal, result);
+        } else {
+          if (kind === "knowledge") result.removeAttribute("aria-live");
+          await trackJob(receipt, result, ctx, base, { knowledge: kind === "knowledge" ? "publication" : undefined });
+        }
       } catch (error) {
-        message(result, error);
+        if (ctx.signal.aborted) return;
+        if (kind === "knowledge") {
+          const detail = el("div");
+          message(detail, error);
+          result.replaceChildren(knowledgeStage(failureLabel, false, "danger"), detail);
+        } else message(result, error);
         if (
           kind === "knowledge" &&
           asset &&

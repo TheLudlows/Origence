@@ -81,6 +81,8 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
   const searches = new Map();
   const catalogQueries = [];
   let signedIn = false;
+  let fileUpload;
+  let knowledgeSubmission;
   const workspaceKey = "oc_" + "a".repeat(64);
   let jobRetries = 0;
   let failMemory = true,
@@ -174,6 +176,7 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
       );
       assert.equal(await body.text(), "# 中文 🦀 手册");
       assert.equal(path.searchParams.get("format"), "markdown");
+      if (fileUpload) await fileUpload.promise;
       return response({ file_id: ids.source });
     }
     if (path.pathname === "/api/v1/knowledge") {
@@ -181,6 +184,7 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
       assert.equal(body.asset_id, null);
       assert.equal(body.expected_version, null);
       writes.push(body);
+      if (knowledgeSubmission) await knowledgeSubmission.promise;
       return response({ job_id: ids.job, asset_id: ids.asset });
     }
     if (path.pathname === "/api/v1/search") {
@@ -196,7 +200,8 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
       return response({ id: ids.job, state: jobState });
     }
     if (path.pathname === `/api/v1/jobs/${ids.job}`)
-      return response({ state: jobState, outcome: jobState === "completed" ? "published" : null });
+      return response({ state: jobState, outcome: jobState === "completed" ? "published" : null,
+        result: jobState === "completed" ? { asset_id: ids.asset, version: 1 } : undefined });
     if (path.pathname === "/api/v1/context") {
       assert.equal(body.budget, 4000);
       return response({
@@ -340,7 +345,7 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
     assert.doesNotMatch(detail.textContent, /v1|读取版本|版本比较|恢复此版本|更新内容/);
     assert.match(detail.textContent, /来源引用/);
   });
-  await t.test("new knowledge sends null version preconditions", async () => {
+  await t.test("new knowledge preserves preconditions and follows an uploaded file after closing the form", async () => {
     click("知识管理");
     await wait(() => document.querySelector("h1")?.textContent === "知识管理");
     assert.ok(document.body.textContent.includes("已发布知识"));
@@ -350,7 +355,7 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
     control("文档标题", modal).value = "发布手册";
     control("正文", modal).value = "Atlas 中文操作说明";
     modal.querySelector("form").requestSubmit();
-    await wait(() => modal.textContent.includes("completed"));
+    await wait(() => modal.textContent.includes("已发布 · v1"));
     assert.equal(writes.at(-1).title, "发布手册");
     assert.ok(modal.textContent.includes("查看内容"));
     click("关闭", modal);
@@ -363,11 +368,30 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
       value: [new File(["# 中文 🦀 手册"], "manual.md")],
     });
     file.dispatchEvent(new Event("change"));
+    fileUpload = Promise.withResolvers();
+    knowledgeSubmission = Promise.withResolvers();
+    jobState = "pending";
     upload.querySelector("form").requestSubmit();
-    await wait(() => upload.textContent.includes("completed"));
+    await wait(() => upload.textContent.includes("正在上传文件"));
+    assert.ok(upload.querySelector("progress:not([value])"));
+    fileUpload.resolve();
+    await wait(() => upload.textContent.includes("正在提交入库"));
+    knowledgeSubmission.resolve();
+    await wait(() => upload.textContent.includes("排队中"));
     assert.equal(writes.at(-1).file_id, ids.source);
     assert.equal(writes.at(-1).content, undefined);
     click("关闭", upload);
+    const tracked = () => [...document.querySelectorAll(".knowledge-import")]
+      .find(card => card.querySelector("h3")?.textContent === "上传手册");
+    await wait(() => tracked()?.textContent.includes("排队中"));
+    assert.equal(tracked().closest("section").hidden, false);
+    const requestsBeforePublication = catalogQueries.length;
+    jobState = "completed";
+    await wait(() => tracked()?.textContent.includes("已发布 · v1"), 600);
+    assert.equal(tracked().querySelector("progress"), null);
+    assert.ok(tracked().textContent.includes("查看内容"));
+    await wait(() => catalogQueries.length > requestsBeforePublication);
+    fileUpload = knowledgeSubmission = undefined;
   });
   await t.test("memory filters are server predicates and preserve empty-page continuation", async () => {
     click("记忆管理");
@@ -398,12 +422,17 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
     const ctx = { signal: lifetime.signal, role: "workspace", navigate() {} };
     const target = document.createElement("div");
     document.body.append(target);
-    for (const state of ["failed", "superseded"]) {
+    for (const [state, label] of [
+      ["failed", "处理失败"], ["superseded", "已被替代，未发布"], ["cancelled", "已取消"],
+    ]) {
       jobState = state;
-      await trackJob({job_id: ids.job, asset_id: ids.asset}, target, ctx);
+      await trackJob({job_id: ids.job, asset_id: ids.asset}, target, ctx, "/v1", { knowledge: "publication" });
+      assert.ok(target.textContent.includes(label));
+      assert.equal(target.querySelector("progress"), null);
+      assert.equal(target.textContent.includes("查看内容 →"), false);
       click("读取当前版本", target);
       await wait(() => target.textContent.includes("当前已发布 v1"));
-      assert.equal(target.textContent.includes("重试任务"), state === "failed");
+      assert.equal(target.textContent.includes("重试任务"), state !== "superseded");
       assert.equal(target.textContent.includes("取消任务"), false);
     }
     jobState = "completed";

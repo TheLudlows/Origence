@@ -861,6 +861,31 @@ dialog::backdrop {
   display: grid;
   gap: 12px;
 }
+.knowledge-stage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.knowledge-progress-bar {
+  flex: 1 1 9rem;
+  width: auto;
+  max-width: 18rem;
+}
+.knowledge-imports {
+  display: grid;
+  gap: 12px;
+}
+.knowledge-import {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: grid;
+  gap: 8px;
+}
+.knowledge-import + .knowledge-import {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
 .login {
   display: grid;
   place-items: center;

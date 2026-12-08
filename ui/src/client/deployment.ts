@@ -13,6 +13,7 @@ import { memoryCatalog } from "./memory-catalog.js";
 import { downloadSource } from "./source.js";
 import { knowledgeBaseControls } from "./knowledge-bases.js";
 import { deploymentKnowledgeReviews } from "./knowledge-review.js";
+import { knowledgeImports } from "./jobs.js";
 import { memoryPromotionReview } from "./memory-promotion.js";
 
 const prefix = "/admin/deployment/workspaces";
@@ -148,18 +149,20 @@ export function deploymentConsole(root: HTMLElement, account: string, signal: Ab
     });
     const assets = (kind: Asset["kind"]) => show(label(kind), (target, viewSignal) => {
       const bases = kind === "knowledge" ? knowledgeBaseControls(base, viewSignal, loadKnowledge) : undefined;
-      if (kind === "knowledge") target.append(el("div", "actions",
-        button(`新建${label(kind)}`, () => editor(kind, editContext(kind, viewSignal), undefined, base,
-          bases && { choices: bases.choices(), selected: bases.selected() }))));
       if (!bases) {
         const catalog = memoryCatalog(base, viewSignal, a => openAsset(kind, a.asset_id, a.version));
         target.append(catalog.root);
         void catalog.reload();
         return;
       }
+      const ctx = editContext(kind, viewSignal);
+      const imports = knowledgeImports(ctx, base, loadKnowledge);
       const list = el("div");
       let libraryRead: AbortController | undefined;
-      target.append(bases.root, list);
+      target.append(el("div", "actions", button("新建 / 上传知识",
+        () => editor(kind, ctx, undefined, base, {
+          choices: bases.choices(), selected: bases.selected(), track: imports.track,
+        }))), imports.root, bases.root, list);
       loadKnowledge();
 
       function loadKnowledge() {
