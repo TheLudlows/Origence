@@ -1,5 +1,6 @@
 //! HTTP protocol adapter for the local host.
 mod deployment;
+mod derived;
 mod foundation;
 mod global_knowledge;
 mod http;

@@ -107,11 +107,14 @@ async fn published_originals_and_derived_generations_have_independent_lifetimes(
     s.set_derived_policy(
         &r.admin,
         r.space,
+        "policy-Wiki0",
         r.library,
         DerivedKind::Wiki,
-        0,
-        true,
-        "synthetic-v1",
+        SetDerivedPolicy {
+            expected_revision: 0,
+            enabled: true,
+            recipe: "synthetic-v1".into(),
+        },
     )
     .await
     .unwrap();
@@ -119,11 +122,14 @@ async fn published_originals_and_derived_generations_have_independent_lifetimes(
     s.set_derived_policy(
         &r.admin,
         r.space,
+        "policy-Graph0",
         r.library,
         DerivedKind::Graph,
-        0,
-        true,
-        "missing-compiler",
+        SetDerivedPolicy {
+            expected_revision: 0,
+            enabled: true,
+            recipe: "missing-compiler".into(),
+        },
     )
     .await
     .unwrap();
@@ -224,22 +230,28 @@ async fn published_originals_and_derived_generations_have_independent_lifetimes(
     s.set_derived_policy(
         &admin,
         r.space,
+        "policy-Wiki1",
         r.library,
         DerivedKind::Wiki,
-        1,
-        false,
-        "synthetic-v1",
+        SetDerivedPolicy {
+            expected_revision: 1,
+            enabled: false,
+            recipe: "synthetic-v1".into(),
+        },
     )
     .await
     .unwrap();
     s.set_derived_policy(
         &admin,
         r.space,
+        "policy-Wiki2",
         r.library,
         DerivedKind::Wiki,
-        2,
-        true,
-        "synthetic-v1",
+        SetDerivedPolicy {
+            expected_revision: 2,
+            enabled: true,
+            recipe: "synthetic-v1".into(),
+        },
     )
     .await
     .unwrap();
@@ -259,5 +271,182 @@ async fn published_originals_and_derived_generations_have_independent_lifetimes(
         .await
         .is_err()
     );
+    s.engine.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn abandoned_claim_reopens_once_and_an_incomplete_restored_manifest_is_disabled() {
+    use origence::storage::JobQueue;
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(dir.path()).await;
+    let r = Room::create(&s).await;
+    let policy = SetDerivedPolicy {
+        enabled: true,
+        recipe: "synthetic-v1".into(),
+        expected_revision: 0,
+    };
+    for _ in 0..2 {
+        assert_eq!(
+            s.set_derived_policy(
+                &r.admin,
+                r.space,
+                "same-policy",
+                r.library,
+                DerivedKind::Wiki,
+                policy.clone()
+            )
+            .await
+            .unwrap()
+            .revision,
+            1
+        );
+    }
+    assert!(
+        s.set_derived_policy(
+            &r.token,
+            r.space,
+            "no-admin",
+            r.library,
+            DerivedKind::Wiki,
+            policy
+        )
+        .await
+        .is_err()
+    );
+    let receipt = save(&s, &r, "s", "stable original", None, None).await;
+    let asset = id(&receipt, "asset_id");
+    assert!(worker::process_next(&s).await.unwrap());
+    let claimed = s.engine.queue().claim_next().await.unwrap().unwrap();
+    assert_eq!(claimed.kind, "build_derived");
+    assert!(read(&s, &r, "self").await.is_empty());
+    s.engine.shutdown().await.unwrap();
+    drop(s);
+    // The durable processing claim is abandoned here, before its pointer swap.
+    let s = open(dir.path())
+        .await
+        .with_derived_compiler(DerivedKind::Wiki, Arc::new(SyntheticCompiler::default()));
+    assert!(worker::process_next(&s).await.unwrap());
+    assert!(!worker::process_next(&s).await.unwrap());
+    let ready = s
+        .derived_status(&r.auth, r.library, DerivedKind::Wiki, Some(asset))
+        .await
+        .unwrap();
+    assert_eq!(ready["state"], "ready");
+    assert_eq!(id(&ready, "generation"), claimed.job_id);
+    assert_eq!(
+        read(&s, &r, "self").await[0].sources[0].1,
+        "stable original"
+    );
+    s.engine.shutdown().await.unwrap();
+    drop(s);
+    // Restore fault in a disposable store: the immutable manifest survived, its lookup record did not.
+    let db = rusqlite::Connection::open(dir.path().join("context.db")).unwrap();
+    assert_eq!(
+        db.execute(
+            "DELETE FROM oc_derived_lookup WHERE generation=?",
+            [claimed.job_id.as_bytes().as_slice()]
+        )
+        .unwrap(),
+        1
+    );
+    drop(db);
+    let s = open(dir.path()).await;
+    assert!(read(&s, &r, "self").await.is_empty());
+    assert_eq!(
+        s.derived_status(&r.auth, r.library, DerivedKind::Wiki, Some(asset))
+            .await
+            .unwrap()["state"],
+        "degraded"
+    );
+    assert_eq!(
+        s.job(&r.auth, id(&receipt, "job_id")).await.unwrap()["outcome"],
+        "published"
+    );
+    let result = s
+        .search(
+            &r.auth,
+            serde_json::from_value(
+                json!({"query":"stable original","knowledge_base_id":r.library}),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result["hits"][0]["content"], "stable original");
+    s.engine.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn failed_switch_rolls_back_manifest_and_index_then_retry_activates_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(dir.path())
+        .await
+        .with_derived_compiler(DerivedKind::Wiki, Arc::new(SyntheticCompiler::default()));
+    let r = Room::create(&s).await;
+    s.set_derived_policy(
+        &r.admin,
+        r.space,
+        "switch-policy",
+        r.library,
+        DerivedKind::Wiki,
+        SetDerivedPolicy {
+            enabled: true,
+            recipe: "synthetic-v1".into(),
+            expected_revision: 0,
+        },
+    )
+    .await
+    .unwrap();
+    let receipt = save(&s, &r, "switch", "switch fixture", None, None).await;
+    let asset = id(&receipt, "asset_id");
+    assert!(worker::process_next(&s).await.unwrap());
+    let db = rusqlite::Connection::open(dir.path().join("context.db")).unwrap();
+    // Inject at the last write of activation, after manifest and candidate writes.
+    db.execute_batch("CREATE TRIGGER fixture_interrupt_switch BEFORE UPDATE OF active ON oc_derived_slots BEGIN SELECT RAISE(ABORT,'fixture interrupted'); END").unwrap();
+    assert!(worker::process_next(&s).await.unwrap());
+    let failed = s
+        .derived_status(&r.auth, r.library, DerivedKind::Wiki, Some(asset))
+        .await
+        .unwrap();
+    assert_eq!(failed["state"], "pending");
+    assert_eq!(
+        db.query_row(
+            "SELECT COUNT(*) FROM oc_derived_builds WHERE manifest IS NOT NULL",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM oc_derived_lookup", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert!(read(&s, &r, "self").await.is_empty());
+    assert_eq!(
+        s.job(&r.auth, id(&receipt, "job_id")).await.unwrap()["outcome"],
+        "published"
+    );
+    db.execute_batch("DROP TRIGGER fixture_interrupt_switch")
+        .unwrap();
+    let g = id(&failed, "job_id");
+    assert_eq!(s.job(&r.auth, g).await.unwrap()["state"], "retry_wait");
+    // Advance only the synthetic retry timestamp, retaining the real retry claim and generation.
+    assert_eq!(
+        db.execute(
+            "UPDATE oc_jobs SET next_retry_at=0 WHERE id=? AND state='retry_wait'",
+            [g.as_bytes().as_slice()]
+        )
+        .unwrap(),
+        1
+    );
+    assert!(worker::process_next(&s).await.unwrap());
+    assert!(!worker::process_next(&s).await.unwrap());
+    let unit = read(&s, &r, "self").await;
+    assert_eq!(unit.len(), 1);
+    assert_eq!(unit[0].generation, g);
+    drop(db);
     s.engine.shutdown().await.unwrap();
 }

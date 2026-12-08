@@ -77,6 +77,14 @@ pub struct CheckedUnit {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetDerivedPolicy {
+    pub enabled: bool,
+    pub expected_revision: i64,
+    pub recipe: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DerivedPolicy {
     pub enabled: bool,
     pub revision: i64,
@@ -181,26 +189,36 @@ impl Service {
         &self,
         token: &str,
         workspace: Uuid,
+        idempotency_key: &str,
         library: Uuid,
         kind: DerivedKind,
-        expected_revision: i64,
-        enabled: bool,
-        recipe: &str,
+        input: SetDerivedPolicy,
     ) -> Result<DerivedPolicy> {
-        if recipe.len() > 128 || (enabled && recipe.trim().is_empty()) {
-            return Err(AppError::Invalid("invalid derived recipe".into()));
-        }
         let auth = self
             .authorize_deployment_workspace(token, workspace)
             .await?;
-        let mut tx = self.write(&auth, Permission::Write).await?;
+        if input.recipe.len() > 128 || (input.enabled && input.recipe.trim().is_empty()) {
+            return Err(AppError::Invalid("invalid derived recipe".into()));
+        }
+        let (mut tx, receipt) = self
+            .command(
+                &auth,
+                Permission::Write,
+                &format!("derived/policy/{library}/{}", kind.token()),
+                idempotency_key,
+                &serde_json::json!(input),
+            )
+            .await?;
+        if let Some(receipt) = receipt {
+            return crate::service::decode(receipt);
+        }
         let mut policy = tx.derived_policy(library, kind).await?;
-        if policy.revision != expected_revision {
+        if policy.revision != input.expected_revision {
             return Err(AppError::Conflict("derived policy revision changed".into()));
         }
-        if policy.enabled != enabled || policy.recipe != recipe {
-            policy.enabled = enabled;
-            policy.recipe = recipe.to_owned();
+        if policy.enabled != input.enabled || policy.recipe != input.recipe {
+            policy.enabled = input.enabled;
+            policy.recipe = input.recipe;
             policy.revision = policy
                 .revision
                 .checked_add(1)
@@ -213,7 +231,7 @@ impl Service {
             )
             .await?;
         }
-        tx.commit().await?;
+        Self::finish(tx, serde_json::json!(policy)).await?;
         Ok(policy)
     }
 
