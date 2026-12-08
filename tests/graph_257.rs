@@ -84,7 +84,14 @@ async fn save(s: &Service, r: &Room, doc: &str) -> (Uuid, Uuid) {
     while worker::process_next(s).await.unwrap() {}
     let status = s.job(&r.auth, id(&response, "job_id")).await.unwrap();
     assert_eq!(status["outcome"], "published", "{status}");
-    (id(&response, "asset_id"), id(&status, "source_event_id"))
+    let published = s
+        .read_knowledge_review(&r.auth, draft, None, 0)
+        .await
+        .unwrap();
+    (
+        id(&response, "asset_id"),
+        id(&published, "published_source_event_id"),
+    )
 }
 
 async fn request(base: &str, token: &str, path: &str, input: Value, status: u16) -> Value {
