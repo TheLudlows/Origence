@@ -39,6 +39,8 @@ mod context;
 #[cfg(all(test, feature = "host"))]
 mod context_route_tests;
 mod deployment;
+#[cfg(feature = "host")]
+mod derived;
 mod domain;
 #[cfg(feature = "host")]
 mod full_text;

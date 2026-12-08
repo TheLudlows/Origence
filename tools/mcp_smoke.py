@@ -43,11 +43,13 @@ TOOL_FIELDS = {
     },
     "context_resolve": {
         "query": "string", "mode": "string", "budget_tokens": "integer",
+        "one_hop_graph": "boolean",
         "allow_partial": "boolean", "components": "object",
         "memory_identity": "object", "knowledge_base_id": "string", "applicability_labels": "object",
     },
     "context_bundle": {
         "query": "string", "mode": "string", "allow_partial": "boolean",
+        "one_hop_graph": "boolean",
         "budget": "integer", "routes": "array", "memory_identity": "object",
         "as_of_ms": "integer",
         "applicability_context": "array", "session_id": "string",

@@ -474,6 +474,7 @@ async fn keyword_empty_corpus_uses_three_authority_snapshots_and_no_index_schema
                 .unwrap(),
         )),
         models: crate::models::Models::disabled(),
+        derived_compilers: Default::default(),
         worker_running: Arc::new(AtomicBool::new(false)),
     };
     let store = service.engine.relational();

@@ -37,10 +37,10 @@ impl JobQueue for SqliteStore {
         )> = sqlite_db::query_as(
             "SELECT id, tenant_id, workspace_id, operation, payload, generation, run_token, \
                     created_by, asset_id, source_event_id \
-             FROM oc_jobs \
+             FROM oc_jobs INDEXED BY oc_jobs_derived_priority \
              WHERE state IN ('pending', 'retry_wait') AND NOT cancel_requested \
                AND (next_retry_at IS NULL OR next_retry_at <= ?) \
-             ORDER BY created_at LIMIT 1",
+             ORDER BY (operation IN ('build_derived','replan_derived')), created_at LIMIT 1",
         )
         .bind(now)
         .fetch_optional(&mut *tx)

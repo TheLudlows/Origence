@@ -8,6 +8,8 @@ AML evaluation-protocol HTTP endpoints and startup switches have been removed. M
 
 Claude Code and Codex passed cross-client reads of session records under the same key. Bidirectional Skill reuse worked on public synthetic tasks. The official pilot with unseen tasks and independent business sign-off remain open. [#87 Two-client integration](https://github.com/TheLudlows/Origence/issues/87) · [#91 Pilot and verification records](../evals/pilot/README.en.md)
 
+The isolated implementation includes per-library, default-off derived policies, the original publication transaction, the durable worker and final source authorization. See [derived lifecycle](design/derived-knowledge.md). Wiki, graph and rollout have separate acceptance criteria.
+
 | Area | Implemented | Pending |
 | --- | --- | --- |
 | Memory | Explicit writes and versioned corrections, identity conditions and exact filtering, controlled extraction, source references and withdrawal. Opposing extracted values become separate evidence. Explicit confirmation can update a published single value. See the [memory contract](contracts/memory.en.md). [Long-term memory](contracts/memory-consolidation.md) accepts fact and experience sources through one interface and recalls both together. | P0 real-task acceptance, consolidation quality with a real model |

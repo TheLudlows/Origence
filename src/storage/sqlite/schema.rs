@@ -14,6 +14,7 @@ pub(super) async fn schema_present(conn: &mut Connection) -> StorageResult<bool>
 pub(super) async fn exec_schema(conn: &mut Connection) -> StorageResult<()> {
     for schema in [
         SCHEMA,
+        include_str!("../derived-schema.sql"),
         semantics::SCHEMA,
         session::SCHEMA,
         private_archive::SCHEMA,
@@ -34,6 +35,7 @@ pub(super) async fn check_conn(conn: &mut Connection) -> StorageResult<()> {
         conn,
         &[
             SCHEMA,
+            include_str!("../derived-schema.sql"),
             semantics::SCHEMA,
             session::SCHEMA,
             private_archive::SCHEMA,

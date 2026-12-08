@@ -111,7 +111,7 @@ impl SqliteTx {
             .unwrap_or_default())
     }
 
-    async fn published_labels(
+    pub(super) async fn published_labels(
         &mut self,
         versions: impl IntoIterator<Item = ReviewedVersion>,
     ) -> StorageResult<HashMap<ReviewedVersion, ApplicabilityLabels>> {

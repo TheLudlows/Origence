@@ -209,6 +209,9 @@ fn keyword_mode() -> String {
 pub struct ResolveInput {
     #[serde(default, skip_serializing_if = "ApplicabilityLabels::is_empty")]
     pub applicability_labels: ApplicabilityLabels,
+    /// Request source-backed scoped graph evidence. Requires an enabled library.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub one_hop_graph: bool,
     #[serde(default, skip_serializing_if = "RetrievalComponents::is_default")]
     pub components: RetrievalComponents,
     #[serde(default)]

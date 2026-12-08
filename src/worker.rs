@@ -326,6 +326,30 @@ async fn process_claim(service: &Service, claim: &mut ClaimedJob) -> Result<()> 
         )
         .await?;
     let a = auth(claim);
+    if let JobPayload::ReplanDerived {
+        target,
+        id,
+        cause,
+        after,
+    } = payload
+    {
+        let mut tx = service.write(&a, Permission::Write).await?;
+        if !tx
+            .active_job(claim.job_id, claim.generation, claim.run_token)
+            .await?
+        {
+            return Err(AppError::Conflict("stale derived planner".into()));
+        }
+        tx.replan_derived(target, *id, *cause, after.as_ref())
+            .await?;
+        tx.settle_completed(claim.job_id, "planned", &json!({}))
+            .await?;
+        tx.commit().await?;
+        return Ok(());
+    }
+    if let JobPayload::BuildDerived { generation } = payload {
+        return Box::pin(service.run_derived(&a, claim, *generation)).await;
+    }
     let mut tx = service.read(&a, Permission::Write).await?;
     guard(&mut tx, claim, payload).await?;
     let profile = payload.embedding_profile().map(str::to_owned);
@@ -502,6 +526,8 @@ async fn process_claim(service: &Service, claim: &mut ClaimedJob) -> Result<()> 
             | JobPayload::Improve { .. }
             | JobPayload::ConsolidateMemory { .. }
             | JobPayload::MemoryPromotion { .. }
+            | JobPayload::ReplanDerived { .. }
+            | JobPayload::BuildDerived { .. }
             | JobPayload::PrepareKnowledgeReview { .. }
             | JobPayload::Cleanup { .. } => {
                 return Err(AppError::Invalid("invalid publication operation".into()));
@@ -1003,6 +1029,15 @@ async fn publish_prepared(
         }
         tx.update_asset_version(memory.asset, memory.version, payload.title())
             .await?;
+        if matches!(payload.kind(), JobKind::Ingest | JobKind::Restore) {
+            tx.queue_derived_publication(
+                memory.asset,
+                memory.version,
+                source.source_id,
+                claim.job_id,
+            )
+            .await?;
+        }
     }
     for entry in entries {
         if entry.key.surface == Surface::Graph {

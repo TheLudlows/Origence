@@ -87,6 +87,9 @@ pub struct EvidenceInput {
     /// Match any requested value within each dimension and require all requested dimensions.
     #[serde(default, skip_serializing_if = "ApplicabilityLabels::is_empty")]
     pub applicability_labels: ApplicabilityLabels,
+    /// Request source-backed one-hop evidence in the scoped knowledge route.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub one_hop_graph: bool,
     pub query: String,
     #[serde(default = "default_mode")]
     pub mode: String,
@@ -184,6 +187,11 @@ pub enum EvidenceProvenance {
         source_version: i32,
         version_root_source_event_id: Uuid,
         locator: Value,
+    },
+    OneHopRelation {
+        edge: Value,
+        generation: Uuid,
+        sources: Value,
     },
     GlobalKnowledge {
         publication_id: Uuid,
