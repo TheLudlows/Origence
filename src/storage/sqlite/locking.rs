@@ -1,6 +1,6 @@
 //! Process lock ownership, reentrant open serialization and maintenance exclusion.
 #[cfg(test)]
-use super::schema::check_conn;
+use super::schema::admit_schema;
 use super::*;
 use fs2::FileExt;
 use std::collections::HashMap;
@@ -23,10 +23,7 @@ pub(in crate::storage) async fn lock_for_maintenance(
     pool.hold_lifetime_guard(guard.clone());
     let outcome = async {
         let mut conn = pool.acquire().await.map_err(sqlite_err)?;
-        sqlite_db::check_format(&mut conn, "authority")
-            .await
-            .map_err(sqlite_err)?;
-        check_conn(&mut conn).await
+        admit_schema(&mut conn).await
     }
     .await;
     pool.close().await;

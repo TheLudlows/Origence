@@ -169,7 +169,7 @@ ollama 是本机服务的占位 key。上述命令配置当前 PowerShell 会话
 
 ## 记忆身份检查
 
-宿主启动时校验现有 SQLite 的完整同版本 schema。库调用方也可用 `SqliteStore::check_memory_identity(path)` 在独占锁下只读检查；该方法不创建或修复文件。
+宿主启动时严格校验现有 SQLite schema。当前结构和恰好缺少整套派生表及索引的上一结构均可启动，后者继续运行普通作业，派生 Wiki 和图谱不可用。部分安装派生结构或存在其他差异时拒绝启动，不执行迁移或修复。库调用方也可用 `SqliteStore::check_memory_identity(path)` 在独占锁下对两种受支持的结构做只读检查；该方法不创建或修复文件。
 
 ## 失败与恢复
 

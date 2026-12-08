@@ -1,6 +1,6 @@
 # Derived knowledge in an isolated library
 
-The original publication is authoritative. A named library may select a Wiki recipe and a graph recipe independently. Both start disabled. Registration of a trusted in-process compiler does not enable a library or replay old publications. This implementation targets fresh isolated data and same-version reopen. Opening an older database still uses the repository’s strict schema admission.
+The original publication is authoritative. A named library may select a Wiki recipe and a graph recipe independently. Both start disabled. Registration of a trusted in-process compiler does not enable a library or replay old publications. Derived features require the full derived schema. An existing instance whose schema differs only by the absence of all derived tables and indexes can start with its original database and continue serving originals and ordinary jobs. Its derived administration and status endpoints return 503, and derived retrieval yields no candidates. Startup performs no migration.
 
 | Operation | Authority and ordering |
 |---|---|

@@ -2,7 +2,7 @@
 
 **English** · [简体中文](STATUS.md)
 
-Updated 2026-12-07. The local implementation is based on main `98edfa4` and the current changes. Origence is the unified data foundation for AI agents, covering memory, knowledge, and Skills. See the [product roadmap](ROADMAP.en.md) and [architecture plan](design/agent-data-foundation.en.md) for first-release goals.
+Updated 2026-12-08. The local implementation is based on main `fc8ef00` and the current changes. Origence is the unified data foundation for AI agents, covering memory, knowledge, and Skills. See the [product roadmap](ROADMAP.en.md) and [architecture plan](design/agent-data-foundation.en.md) for first-release goals.
 
 AML evaluation-protocol HTTP endpoints and startup switches have been removed. Message batches remain available via the [common Rust library APIs](API.en.md#message-batch-rust-library-apis).
 
@@ -118,7 +118,7 @@ Freeze clients, models, and task materials under [#91](https://github.com/TheLud
 
 ## Scope and evidence
 
-Normal startup requires the current schema. Same-version durability, restart, retry, and [paired backup and restore](OPERATIONS.en.md#private-archive-and-paired-recovery) remain required. Original sessions and unpublished candidates are private to their logical key. A workspace can reuse published memory, knowledge, and Skills while supporting sources remain valid. Skill reviews show selected evidence and package files. Original session citations follow the [archive contract](API.en.md#session-archiving-and-idempotent-feedback). Enterprise identity and per-document ACLs are not implemented. The platform supports archiving and query without restoring a client's work environment. Publishing a Skill conveys no tool execution permission.
+Normal startup accepts the current schema and its exact predecessor without the derived tables and indexes. The predecessor continues running ordinary jobs with its original database, with derived Wiki and graph features unavailable. Same-version durability, restart, retry, and [paired backup and restore](OPERATIONS.en.md#private-archive-and-paired-recovery) remain required. Original sessions and unpublished candidates are private to their logical key. A workspace can reuse published memory, knowledge, and Skills while supporting sources remain valid. Skill reviews show selected evidence and package files. Original session citations follow the [archive contract](API.en.md#session-archiving-and-idempotent-feedback). Enterprise identity and per-document ACLs are not implemented. The platform supports archiving and query without restoring a client's work environment. Publishing a Skill conveys no tool execution permission.
 
 ## Local Windows development launcher
 
