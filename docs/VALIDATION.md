@@ -1,5 +1,24 @@
 # Origence · 当前验证
 
+## #257 隔离派生底座
+
+主干基线 `d8c5e99f7edda91b627490ef9f5c4f62b919a015`。隔离候选 `e720ac317664220ac53729c9a671c298df8b3b03` 在 Linux 嵌入式与独立 AnySeek 各通过 5 项。独立服务版本为 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。使用真实原文发布、队列、SQLite、AnySeek 和回环 HTTP，编译器使用合成确定性输入。
+
+| 专项 | 可观察结果 |
+|---|---|
+| 原文与派生独立 | 两路独立开启，无编译器或引文摘要错误的派生作业未激活，原文保持已发布。停队撤回一条来源后，必要证据不齐的结论消失，替代支持组和无关证据可读。 |
+| 切换与故障 | 指针写入处注入事务故障，清单和索引均无残留，正常重试仅切换一次。放弃 processing claim 后同库重开，以同一作业恢复。破坏索引后的重开显示 degraded，原文仍可检索；显式重建以新代恢复。 |
+| 权限、策略及竞态 | 成员不能修改库策略，跨空间及撤销 Key 被拒。HTTP 幂等策略更新、旧任务被新原文抢先并作废、已审多维标签、编译取原文后并发关闭策略均通过。 |
+
+```sh
+cargo test --locked --offline --test local -j 2 derived_lifecycle
+RUST_TEST_THREADS=1 python3 tools/anyseek_smoke.py --anyseek-binary "$ANYSEEK" --run cargo test --locked --offline --no-default-features --features host --test anyseek -j 2 derived_lifecycle
+cargo clippy --locked --offline --all-targets -j 2 -- -D warnings
+```
+
+独立部署沿用仓库的单服务串行夹具。让三个用例并发共享同一个服务时，早期基线有两项遇到可重试的依赖错误，该轮不计通过。以上范围不含 Windows 专项、进程强杀、正式容量、真实模型、Wiki/图谱质量门槛或生产灰度。
+
+
 本页收录 2026-12-01 起的验证。各节所列提交为对应的验证基线。
 较早的结果见[历史验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md)。当前能力与后续工作见 [STATUS](STATUS.md)。
 

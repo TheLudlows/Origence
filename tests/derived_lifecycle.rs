@@ -244,6 +244,25 @@ async fn published_originals_and_derived_generations_have_independent_lifetimes(
         .with_derived_compiler(DerivedKind::Wiki, compiler);
     assert_eq!(read(&s, &r, "either").await[0].generation, g);
     assert!(read(&s, &r, "joint").await.is_empty());
+    // The withdrawal planner schedules the dependent second shard. Its stale
+    // synthetic AND proof cannot replace the independently valid active group.
+    while worker::process_next(&s).await.unwrap() {}
+    let refreshed = s
+        .derived_status(
+            &r.auth,
+            r.library,
+            DerivedKind::Wiki,
+            Some(id(&second, "asset_id")),
+        )
+        .await
+        .unwrap();
+    assert_ne!(id(&refreshed, "desired_generation"), g);
+    assert_eq!(id(&refreshed, "generation"), g);
+    assert_eq!(refreshed["state"], "superseded");
+    assert_eq!(
+        read(&s, &r, "either").await[0].sources[0].1,
+        "second obligation"
+    );
     let updated = save(
         &s,
         &r,

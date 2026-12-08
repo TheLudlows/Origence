@@ -369,6 +369,12 @@ impl Service {
             return Err(AppError::Conflict("derived claim mismatch".into()));
         }
         let mut tx = self.read(a, Permission::Read).await?;
+        if !tx
+            .active_job(claim.job_id, claim.generation, claim.run_token)
+            .await?
+        {
+            return Err(AppError::Conflict("stale derived job".into()));
+        }
         let input = tx.derived_task(generation).await?;
         tx.commit().await?;
         let compiler = self
