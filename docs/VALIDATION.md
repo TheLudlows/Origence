@@ -1,5 +1,16 @@
 # Origence · 当前验证
 
+## 派生功能引入前的实例启动
+
+2026-12-08，基于 `fc8ef00` 的本地修改，在 Windows 和 Rust 1.98.0 上验证。运行 `cargo +1.98.0 fmt --all -- --check`、`cargo +1.98.0 clippy --locked --all-targets -- -D warnings` 和 `git diff --check`，均退出 0。
+
+```powershell
+cargo +1.98.0 test --locked --test local -- pre_derivation_instance_starts_without_schema_changes workspace_schema_rejection knowledge_review::derived_lifecycle local_transactions_versions_retraction_and_idempotency cli_loads_dotenv_and_preserves_data_directory_precedence_on_restart --test-threads=1
+cargo +1.98.0 test --locked --test local -- knowledge_review::wiki_derived knowledge_review::graph_257 --test-threads=1
+```
+
+两次测试分别通过 12 项和 2 项。隔离旧库夹具通过库接口、CLI 就绪检查、既有原文召回、HTTP 上传入库、检索和撤回。部分派生结构及其他不兼容结构仍被拒绝。随后按仓库 `.env` 启动现有实例，API 就绪、控制台首页和代理后的就绪接口均返回 HTTP 200。对现有 SQLite 的 `sqlite_master` 做启动前后只读对比，所有应用对象定义一致。Linux 未复验，本机没有可用于此构建的 Linux 环境。
+
 ## #257 隔离派生底座
 
 主干基线 `d8c5e99f7edda91b627490ef9f5c4f62b919a015`。隔离候选 `e720ac317664220ac53729c9a671c298df8b3b03` 在 Linux 嵌入式与独立 AnySeek 各通过 5 项。独立服务版本为 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。使用真实原文发布、队列、SQLite、AnySeek 和回环 HTTP，编译器使用合成确定性输入。

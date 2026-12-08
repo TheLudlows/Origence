@@ -543,6 +543,9 @@ impl SqliteStore {
     /// active manifests per transaction. Never scan the original documents or
     /// select an older output to replace an unavailable generation.
     pub(crate) async fn recover_derived_manifests(&self) -> StorageResult<()> {
+        if !self.has_derived_schema() {
+            return Ok(());
+        }
         let mut cursor = 0_i64;
         loop {
             let mut tx = self

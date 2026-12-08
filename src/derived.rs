@@ -204,6 +204,15 @@ fn check_units(units: &[DerivedUnit]) -> Result<String> {
 }
 
 impl Service {
+    fn require_derived_schema(&self) -> Result<()> {
+        if !self.engine.relational().has_derived_schema() {
+            return Err(AppError::Unavailable(
+                "derived knowledge is unavailable for this database".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Installs a trusted in-process compiler in this service instance. A library
     /// still needs an explicit policy and a subsequent publication to start work.
     pub fn with_derived_compiler(
@@ -226,6 +235,7 @@ impl Service {
         let auth = self
             .authorize_deployment_workspace(token, workspace)
             .await?;
+        self.require_derived_schema()?;
         if input.recipe.len() > 128 || (input.enabled && input.recipe.trim().is_empty()) {
             return Err(AppError::Invalid("invalid derived recipe".into()));
         }
@@ -290,6 +300,7 @@ impl Service {
         source: Uuid,
     ) -> Result<Vec<SourcePassage>> {
         let mut tx = self.read(a, Permission::Read).await?;
+        self.require_derived_schema()?;
         let task = tx.derived_task(input.generation).await?;
         if &task != input {
             return Err(AppError::Conflict("derived source cut changed".into()));
@@ -459,6 +470,11 @@ impl Service {
             return Err(AppError::Invalid("derived query exceeds bounds".into()));
         }
         let mut tx = self.read(a, Permission::Read).await?;
+        if !self.engine.relational().has_derived_schema() {
+            tx.require_knowledge_base(Some(library)).await?;
+            tx.commit().await?;
+            return Ok(Vec::new());
+        }
         let candidates = tx
             .derived_candidates(library, kind, lookup_keys, 32)
             .await?;
@@ -544,6 +560,7 @@ impl Service {
         asset: Option<Uuid>,
     ) -> Result<Value> {
         let mut tx = self.read(auth, Permission::Read).await?;
+        self.require_derived_schema()?;
         let result = if let Some(asset) = asset {
             tx.derived_shard_status(library, kind, asset).await?
         } else {
@@ -569,6 +586,7 @@ impl Service {
         let auth = self
             .authorize_deployment_workspace(token, workspace)
             .await?;
+        self.require_derived_schema()?;
         let (mut tx, cached) = self
             .command(
                 &auth,

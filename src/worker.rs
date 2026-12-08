@@ -1029,7 +1029,9 @@ async fn publish_prepared(
         }
         tx.update_asset_version(memory.asset, memory.version, payload.title())
             .await?;
-        if matches!(payload.kind(), JobKind::Ingest | JobKind::Restore) {
+        if matches!(payload.kind(), JobKind::Ingest | JobKind::Restore)
+            && service.engine.relational().has_derived_schema()
+        {
             tx.queue_derived_publication(
                 memory.asset,
                 memory.version,
