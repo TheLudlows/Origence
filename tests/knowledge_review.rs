@@ -1,6 +1,8 @@
 //! Synthetic review authority and actual AnySeek lifecycle tests.
 #[path = "derived_lifecycle.rs"]
 mod derived_lifecycle;
+#[path = "graph_257.rs"]
+mod graph_257;
 use origence::{
     error::AppError,
     knowledge_review::{

@@ -236,9 +236,32 @@ impl Service {
                 Err(error) => return Err(error.into()),
             }
         }
-        render(&mut bundle, items);
-        // Rechecks live role; source checks and rendering share this snapshot.
         tx.commit().await?;
+        if let Some(library) = input.knowledge_base_id
+            && input.one_hop_graph
+            && query.effective_mode == "hybrid"
+            && input.as_of_ms.is_none()
+            && let Some(route) = bundle
+                .routes
+                .iter_mut()
+                .find(|r| r.route == EvidenceRoute::Knowledge)
+            && input.budget > 0
+            && route.max_bytes > 0
+        {
+            // A separate optional, checked branch; the native ranking and raw
+            // fallback do not acquire a dependency on the derived compiler.
+            let graph = Box::pin(self.graph_bundle_items(
+                auth,
+                library,
+                &input.query,
+                &input.applicability_labels,
+                route.candidate_limit,
+            ))
+            .await?;
+            route.candidates += graph.len();
+            items.splice(0..0, graph);
+        }
+        render(&mut bundle, items);
         Ok(bundle)
     }
 }

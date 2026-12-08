@@ -1,242 +1,335 @@
-//! Exact source spans for one-hop relation evidence. A projection is not an
-//! authorization: the caller supplies only hydrated, currently readable hits
-//! from the selected library, checked in the final authority snapshot.
-use super::{entity_id, relation_id};
-use crate::{storage::hash, types::SearchHit};
+//! Scoped one-hop evidence. SQLite/AnySeek source checks belong to the shared
+//! derived lifecycle. This adapter never manufactures an edge from endpoints.
+use crate::{
+    derived::{BuildInput, CheckedUnit, DerivedCompiler, DerivedKind, DerivedUnit, SourceProof},
+    error::{AppError, Result},
+    evidence::{EvidenceItem, EvidenceProvenance, EvidenceRoute},
+    service::Service,
+    storage::hash,
+    types::{ApplicabilityLabels, AuthContext},
+};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    future::Future,
+    pin::Pin,
+};
 use uuid::Uuid;
 
-/// Byte offsets are local to the immutable chunk, including for paginated PDF.
-/// The chunk's original locator is kept separately; it is never rewritten.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+const PREFIX: &str = "@relation ";
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RelationSupport {
-    pub asset_id: Uuid,
-    pub version: i32,
-    pub source_event_id: Uuid,
-    pub chunk_id: Uuid,
-    pub locator: Value,
-    pub start: usize,
-    pub end: usize,
-    pub chunk_sha256: String,
-    pub quote_sha256: String,
+pub struct Endpoint {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
 }
 
-/// An edge must come from an actual directed candidate. Endpoints are not
-/// interchangeable and neither a path nor entity-name co-occurrence is an edge.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct DirectedRelation<'a> {
-    pub library_id: Uuid,
-    pub relation_id: Uuid,
-    pub from: &'a str,
-    pub predicate: &'a str,
-    pub to: &'a str,
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Edge {
+    pub from: Endpoint,
+    pub predicate: String,
+    pub to: Endpoint,
 }
 
-#[derive(Clone, Debug, Serialize)]
-pub struct CitedQuote<'a> {
-    #[serde(flatten)]
-    pub source: &'a RelationSupport,
-    pub quote: &'a str,
+fn token(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
 }
 
-#[derive(Clone, Debug, Serialize)]
-pub struct RelationEvidence<'a> {
-    edge: DirectedRelation<'a>,
-    witnesses: Vec<CitedQuote<'a>>,
+fn key(s: &str) -> String {
+    s.trim().to_lowercase()
 }
 
-impl RelationSupport {
-    /// Build-time only. This freezes *where* an independently grounded claim
-    /// was supported; merely finding these bytes does not prove its semantics.
-    pub fn pin(hit: &SearchHit, start: usize, end: usize) -> Option<Self> {
-        let quote = hit.content.get(start..end)?;
-        if hit.kind != "knowledge" || quote.trim().is_empty() {
-            return None;
-        }
-        Some(Self {
-            asset_id: hit.asset_id,
-            version: hit.version,
-            source_event_id: hit.source_event_id,
-            chunk_id: hit.chunk_id,
-            locator: hit.locator.clone(),
-            start,
-            end,
-            chunk_sha256: hash(&hit.content),
-            quote_sha256: hash(quote),
-        })
+impl Edge {
+    fn valid(&self) -> bool {
+        token(&self.predicate)
+            && [&self.from, &self.to].iter().all(|e| {
+                token(&e.id)
+                    && token(&e.kind)
+                    && !key(&e.name).is_empty()
+                    && key(&e.name).len() <= 256
+                    && !e.name.chars().any(char::is_control)
+            })
+            && (self.from.id != self.to.id || self.from == self.to)
     }
 
-    fn check<'a>(&'a self, hit: &'a SearchHit) -> Option<CitedQuote<'a>> {
-        if hit.kind != "knowledge"
-            || (hit.asset_id, hit.version, hit.source_event_id, hit.chunk_id)
-                != (
-                    self.asset_id,
-                    self.version,
-                    self.source_event_id,
-                    self.chunk_id,
+    fn unit_key(&self) -> String {
+        hash(
+            json!([
+                self.from.kind,
+                self.from.id,
+                self.predicate,
+                self.to.kind,
+                self.to.id
+            ])
+            .to_string(),
+        )
+    }
+
+    /// A trusted compiler must set these from independently verified structured
+    /// declarations; display names alone never define an identity.
+    pub fn checked_manifest_unit(
+        &self,
+        support_groups: Vec<Vec<SourceProof>>,
+    ) -> Option<DerivedUnit> {
+        if !self.valid() || support_groups.is_empty() {
+            return None;
+        }
+        let lookup_keys = [&self.from, &self.to]
+            .into_iter()
+            .map(|endpoint| key(&endpoint.name))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        Some(DerivedUnit {
+            key: self.unit_key(),
+            text: format!("{} —{}→ {}", self.from.name, self.predicate, self.to.name),
+            lookup_keys,
+            data: json!(self),
+            support_groups,
+        })
+    }
+}
+
+/// Opt-in declaration compiler for bounded isolated workloads. No inference,
+/// model call, cross-asset join, or new storage service.
+#[derive(Default)]
+pub struct DeclaredOneHop;
+
+impl DerivedCompiler for DeclaredOneHop {
+    fn recipe(&self) -> &'static str {
+        "declared-one-hop-v1"
+    }
+
+    fn compile<'a>(
+        &'a self,
+        service: &'a Service,
+        auth: &'a AuthContext,
+        input: &'a BuildInput,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<DerivedUnit>>> + Send + 'a>> {
+        Box::pin(async move {
+            let passages = service
+                .derived_input_passages(
+                    auth,
+                    input,
+                    input.asset,
+                    input.version,
+                    input.source_event_id,
                 )
-            || hit.locator != self.locator
-            || hash(&hit.content) != self.chunk_sha256
-        {
-            return None;
-        }
-        let quote = hit.content.get(self.start..self.end)?;
-        (!quote.trim().is_empty() && hash(quote) == self.quote_sha256).then_some(CitedQuote {
-            source: self,
-            quote,
+                .await?;
+            let mut units = BTreeMap::new();
+            for passage in passages {
+                let mut start = 0;
+                for line in passage.text.split_inclusive('\n') {
+                    let end = start + line.len();
+                    let quote = line.trim_end_matches(['\r', '\n']);
+                    if let Some(encoded) = quote.strip_prefix(PREFIX)
+                        && encoded.len() <= 2048
+                        && let Ok(edge) = serde_json::from_str::<Edge>(encoded)
+                    {
+                        let mut proof = passage.proof.clone();
+                        proof.start = start;
+                        proof.end = start + quote.len();
+                        proof.excerpt_digest = hash(quote);
+                        if let Some(unit) = edge.checked_manifest_unit(vec![vec![proof]]) {
+                            if units
+                                .get(&unit.key)
+                                .is_some_and(|old: &DerivedUnit| old.data != unit.data)
+                            {
+                                return Err(AppError::Invalid(
+                                    "ambiguous declaration for one graph identity".into(),
+                                ));
+                            }
+                            units.entry(unit.key.clone()).or_insert(unit);
+                            if units.len() > 32 {
+                                return Err(AppError::Invalid(
+                                    "graph declaration count exceeds bound".into(),
+                                ));
+                            }
+                        }
+                    }
+                    start = end;
+                }
+            }
+            Ok(units.into_values().collect())
         })
     }
 }
 
-impl<'a> DirectedRelation<'a> {
-    /// Check exactly one support group. The caller may try a separately
-    /// sufficient group, but never mix surviving fragments of partial groups.
-    pub fn prove(
-        self,
-        selected_library: Uuid,
-        direct_seed: (Uuid, &RelationSupport),
-        supports: &'a [RelationSupport],
-        current_authorized_hits: &'a [SearchHit],
-    ) -> Option<RelationEvidence<'a>> {
-        if self.library_id != selected_library || supports.is_empty() || supports.len() > 20 {
-            return None;
-        }
-        let (from, to) = (entity_id(self.from), entity_id(self.to));
-        // A normalized name hash from another document is not an identity proof.
-        // The queried seed must itself have a binding in this complete support group.
-        if !supports.contains(direct_seed.1)
-            || (direct_seed.0 != from && direct_seed.0 != to)
-            || relation_id(from, self.predicate, to) != self.relation_id
-            || [self.from, self.predicate, self.to]
-                .iter()
-                .any(|s| s.trim().is_empty() || s.len() > 256 || s.chars().any(char::is_control))
-        {
-            return None;
-        }
-        let witnesses = supports
-            .iter()
-            .map(|s| {
-                let hit = current_authorized_hits
-                    .iter()
-                    .find(|h| h.chunk_id == s.chunk_id)?;
-                s.check(hit)
-            })
-            .collect::<Option<Vec<_>>>()?;
-        Some(RelationEvidence {
-            edge: self,
-            witnesses,
-        })
-    }
+#[derive(Clone, Debug, Serialize)]
+struct Witness {
+    edge: Edge,
+    generation: Uuid,
+    sources: Vec<(SourceProof, String)>,
 }
 
-impl RelationEvidence<'_> {
-    /// A body block includes direction, predicate, exact source locations and
-    /// all original quotations. Do not emit metadata when the body cannot fit.
-    pub fn render(&self, budget_bytes: usize) -> Option<String> {
-        let serialized = serde_json::to_string(self).ok()?;
-        let text = format!("[relation:{}] {}\n", self.edge.relation_id, serialized);
-        (text.len() <= budget_bytes).then_some(text)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn hit(i: u128, content: &str) -> SearchHit {
-        serde_json::from_value(json!({
-            "asset_id":Uuid::from_u128(i),"chunk_id":Uuid::from_u128(i+10),
-            "source_event_id":Uuid::from_u128(i+20),"version":1,"kind":"knowledge",
-            "title":"Manual","content":content,"locator":{"page":2,"byte_start":19},"score":1.
-        }))
-        .unwrap()
-    }
-
-    #[test]
-    fn all_required_quotes_direction_and_citations_share_one_utf8_budget() {
-        let fixture: Value =
-            serde_json::from_str(include_str!("../../tests/fixtures/graph/one-hop.json")).unwrap();
-        let documents = fixture["documents"].as_array().unwrap();
-        let route = hit(1, documents[0]["v1"].as_str().unwrap());
-        let identity = hit(2, documents[1]["v1"].as_str().unwrap());
-        let raw = [route, identity];
-        let quotes = [
-            "Atlas routes_to Birch.",
-            "Atlas is the service registered as AT-17.",
-        ];
-        let refs = raw
-            .iter()
-            .zip(quotes)
-            .map(|(h, q)| {
-                let start = h.content.find(q).unwrap();
-                RelationSupport::pin(h, start, start + q.len()).unwrap()
-            })
+impl Service {
+    async fn one_hop_witnesses(
+        &self,
+        auth: &AuthContext,
+        library: Uuid,
+        query: &str,
+        labels: &ApplicabilityLabels,
+    ) -> Result<Vec<Witness>> {
+        let terms = key(query);
+        // Full display-name match plus a bounded set of exact word matches.
+        // Neighbor endpoints are never used as follow-up lookup keys.
+        let keys = std::iter::once(terms.as_str())
+            .chain(terms.split(|c: char| !c.is_alphanumeric() && !matches!(c, '-' | '_')))
+            .filter(|s| !s.is_empty() && s.len() <= 256)
+            .take(8)
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
             .collect::<Vec<_>>();
-        let library = Uuid::from_u128(33);
-        let rel = DirectedRelation {
-            library_id: library,
-            relation_id: relation_id(entity_id("AT-17"), "routes_to", entity_id("Birch")),
-            from: "AT-17",
-            predicate: "routes_to",
-            to: "Birch",
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let checked = match self
+            .derived_evidence(auth, library, DerivedKind::Graph, &keys, labels, 16)
+            .await
+        {
+            Ok(v) => v,
+            Err(AppError::Unavailable(_) | AppError::RetryableUnavailable(_)) => {
+                return Ok(Vec::new());
+            }
+            Err(e) => return Err(e),
         };
-        let seed = (entity_id("AT-17"), &refs[1]);
-        let verified = rel.clone().prove(library, seed, &refs, &raw).unwrap();
-        let body = verified.render(4096).unwrap();
-        assert!(body.contains(r#""from":"AT-17","predicate":"routes_to","to":"Birch""#));
-        for q in quotes {
-            assert!(body.contains(q));
+        // Do not suppress a namesake merely because it fell after the returned
+        // window. A filled inspection window is not reliable disambiguation.
+        if checked.len() == 16 {
+            return Ok(Vec::new());
         }
-        for hit in &raw {
-            assert!(body.contains(&hit.source_event_id.to_string()));
-        }
-        assert!(verified.render(body.len() - 1).is_none());
-        assert_eq!(verified.render(body.len()).unwrap(), body);
-        // Withdrawal of either required source invalidates the entire edge.
-        assert!(rel.clone().prove(library, seed, &refs, &raw[..1]).is_none());
-        assert!(rel.clone().prove(library, seed, &refs, &raw[1..]).is_none());
-        // The same name in another library and a second hop cannot become seeds.
-        assert!(
-            rel.clone()
-                .prove(Uuid::from_u128(34), seed, &refs, &raw)
-                .is_none()
-        );
-        assert!(
-            rel.clone()
-                .prove(library, (entity_id("Cedar"), &refs[0]), &refs, &raw)
-                .is_none()
-        );
-        // Even within this library a same-name seed from a different document
-        // is not interchangeable with the explicitly supported identity.
-        let other = hit(3, "AT-17 is a contact.");
-        let unrelated_seed = RelationSupport::pin(&other, 0, 5).unwrap();
-        assert!(
-            rel.clone()
-                .prove(library, (seed.0, &unrelated_seed), &refs, &raw)
-                .is_none()
-        );
-        let mut reversed = rel.clone();
-        std::mem::swap(&mut reversed.from, &mut reversed.to);
-        assert!(reversed.prove(library, seed, &refs, &raw).is_none());
-        let mut stale = raw.clone();
-        stale[0].version += 1;
-        assert!(rel.clone().prove(library, seed, &refs, &stale).is_none());
-        let mut wrong_locator = raw.clone();
-        wrong_locator[1].locator = json!({"page":3});
-        assert!(
-            rel.clone()
-                .prove(library, seed, &refs, &wrong_locator)
-                .is_none()
-        );
-        let mut changed_elsewhere = raw.clone();
-        changed_elsewhere[0].content.push('!');
-        assert!(
-            rel.prove(library, seed, &refs, &changed_elsewhere)
-                .is_none()
-        );
-        assert!(RelationSupport::pin(&raw[0], 1, 3).is_none()); // inside UTF-8 code point
+        Ok(select_edges(checked, &keys))
     }
+
+    pub(crate) async fn graph_resolve_blocks(
+        &self,
+        auth: &AuthContext,
+        library: Uuid,
+        query: &str,
+        labels: &ApplicabilityLabels,
+        budget: usize,
+    ) -> Result<(String, Vec<Value>)> {
+        let mut body = String::new();
+        let mut sources = Vec::new();
+        for witness in self
+            .one_hop_witnesses(auth, library, query, labels)
+            .await?
+            .into_iter()
+            .take(4)
+        {
+            let marker = format!("[relation:{}]", witness.edge.unit_key());
+            let block = format!("{marker} {}\n\n", json!(witness));
+            if block.len() <= budget.saturating_sub(body.len()) {
+                body.push_str(&block);
+                sources
+                    .push(json!({"citation":marker,"type":"one_hop_relation","relation":witness}));
+            }
+        }
+        Ok((body, sources))
+    }
+
+    pub(crate) async fn graph_bundle_items(
+        &self,
+        auth: &AuthContext,
+        library: Uuid,
+        query: &str,
+        labels: &ApplicabilityLabels,
+        limit: usize,
+    ) -> Result<Vec<EvidenceItem>> {
+        Ok(self
+            .one_hop_witnesses(auth, library, query, labels)
+            .await?
+            .into_iter()
+            .take(limit.min(4))
+            .map(|w| {
+                let id = w.edge.unit_key();
+                let title = format!(
+                    "{} —{}→ {}",
+                    w.edge.from.name, w.edge.predicate, w.edge.to.name
+                );
+                // Raw excerpts are JSON-escaped, and are delivered alongside,
+                // not instead of, their original locators in the same item.
+                let content =
+                    json!(w.sources.iter().map(|(_, quote)| quote).collect::<Vec<_>>()).to_string();
+                EvidenceItem {
+                    applicability_labels: Default::default(),
+                    evidence_id: format!("relation:{id}"),
+                    route: EvidenceRoute::Knowledge,
+                    retrieval_routes: vec!["one_hop_graph".into()],
+                    title,
+                    content,
+                    provenance: EvidenceProvenance::OneHopRelation {
+                        edge: json!(w.edge),
+                        generation: w.generation,
+                        sources: json!(w.sources.into_iter().map(|(p, _)| p).collect::<Vec<_>>()),
+                    },
+                    identity: None,
+                    normalization_status: "not_applicable".into(),
+                    semantic_status: None,
+                    semantic_value: None,
+                    conditions: Vec::new(),
+                    learning: None,
+                    applicability: "checked_current_approved_source_filter".into(),
+                    score: 0.,
+                    score_kind: "direct_relation_not_ranked".into(),
+                    conflict_id: None,
+                    archive_roundtrip: "cite_original_support_chunks".into(),
+                    single_valued: false,
+                }
+            })
+            .collect())
+    }
+}
+
+fn select_edges(checked: Vec<CheckedUnit>, keys: &[String]) -> Vec<Witness> {
+    let mut matches = BTreeMap::<String, BTreeSet<(String, String)>>::new();
+    let mut candidates = Vec::new();
+    for unit in checked {
+        let Ok(edge) = serde_json::from_value::<Edge>(unit.data) else {
+            continue;
+        };
+        if !edge.valid() || unit.key != edge.unit_key() || unit.sources.is_empty() {
+            continue;
+        }
+        let exact: Vec<_> = [&edge.from, &edge.to]
+            .into_iter()
+            .filter_map(|endpoint| {
+                let name = key(&endpoint.name);
+                if !keys.contains(&name) {
+                    return None;
+                }
+                matches
+                    .entry(name.clone())
+                    .or_default()
+                    .insert((endpoint.kind.clone(), endpoint.id.clone()));
+                Some(name)
+            })
+            .collect();
+        if !exact.is_empty() {
+            candidates.push((
+                unit.key,
+                exact,
+                Witness {
+                    edge,
+                    generation: unit.generation,
+                    sources: unit.sources,
+                },
+            ));
+        }
+    }
+    let mut emitted = BTreeSet::new();
+    candidates
+        .into_iter()
+        .filter_map(|(id, seeds, w)| {
+            (seeds.iter().all(|s| matches[s].len() == 1) && emitted.insert(id)).then_some(w)
+        })
+        .collect()
 }

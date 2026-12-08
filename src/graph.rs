@@ -1,3 +1,4 @@
+#[cfg(feature = "host")]
 pub mod witness;
 
 use crate::{
