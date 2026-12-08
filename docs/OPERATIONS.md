@@ -206,11 +206,74 @@ SQLite 随程序编译，无需安装 SQLite 服务或客户端库。可写连�
 已经发出的 COMMIT 可能完成但未确认，重试必须沿用原命令幂等键核对结果。
 元数据精简、格式与只读 WAL 检查边界见[存储契约](contracts/storage.md#sqlite-与最小元数据)。
 
-1. 正常停止宿主，确认进程结束且无离线客户端持有数据目录。
-2. 将**整个** `OC_DATA_DIR` 复制到备份位置，包含 SQLite 及其 WAL、AnySeek 绑定、blobs 和关联文件；记录二进制版本和非敏感模型配置。使用嵌入式模式时一并保存其中的 `anyseek/`。独立部署时按 AnySeek 操作指南另存对应 collection 的同版本备份。
-3. 恢复到独立目录，先用同版本离线工具检查，再启动并检查 ready、样本 get/search 和 job 状态。
+1. 正常停止宿主，确认进程结束且无离线客户端持有数据目录。在整个备份窗口阻止其他写入者写入 SQLite、Blob 和 AnySeek。
+2. 将**整个** `OC_DATA_DIR` 复制到备份位置，包含 SQLite 及其 WAL、AnySeek 绑定、blobs 和关联文件。记录同一停写窗口的备份标识、文件校验值、二进制版本和非敏感模型配置。嵌入式模式一并保存其中的 `anyseek/`。独立模式按 AnySeek 指南保存同一窗口的服务归档，并将其备份 ID 与 Origence 目录一起登记。
+3. 在新目录恢复已登记的配套备份。先核对备份标识、文件完整性和原绑定，再用同版本离线工具检查。启动后检查 ready，并复验样本精确版本、来源、原文件、权限、撤回和作业状态。
 
-不要在线分别复制数据库或只备份 context.db；当前没有在线跨库快照协议。历史专用测试库曾完成停机整库备份恢复，生产备份恢复及断电仍待独立验收。逻辑删除保留原文，备份也包含原文。
+`/health/ready` 只报告当前依赖的就绪状态，SQLite、AnySeek 与附件是否来自同一切点须由停写窗口和备份记录核对。当前没有在线跨库快照协议。逻辑删除的原文也在备份保管范围内。
+
+### 同版本演练
+
+[#251 第 12 项](https://github.com/TheLudlows/Origence/issues/251) 的 Linux 合成夹具使用同一构建做同形态恢复。它核对两个固定版本、发布作业状态、下载的原文件字节、来源事件和检索定位，以及其他工作区、轮换前的 Key 和已撤回来源的拒绝行为。缺少配套 AnySeek 时验证拒绝原因，配套完整时验证就绪。恢复时用不同的管理员启动凭据，复验只有原部署管理员能访问管理员接口。
+
+```sh
+cargo build --locked --bin origence
+python3 tools/private_archive_smoke.py --paired-backup --binary target/debug/origence
+
+python3 tools/private_archive_smoke.py --paired-backup --binary target/debug/origence \
+  --anyseek-binary /path/to/pinned/anyseek_server
+```
+
+独立服务按 [AnySeek 固定版本的备份接口](https://github.com/TheLudlows/anyseek/blob/8b535a7e8d305b1b6c3fbe81070b7c4589690eba/anyseek/src/server/README.md#备份与恢复) 操作。停止 Origence 后，在已隔离写入的本地 AnySeek 上依次调用 `POST /api/v1/service-backups` 和 `POST /api/v1/service-restores`。记录备份 ID 与每次操作的 `operation_id`。若结果未知，沿用原 ID 和请求体确认。恢复接口生成尚未启动的根目录。关闭原 AnySeek，再将该根目录用于原绑定的 endpoint 并启动 Origence 副本。演练中原 AnySeek 服务根保留并用于恢复 API。原服务根丢失后的灾备还需单独演练。正式备份需另存完整的 AnySeek 服务归档和配套 Origence 目录。服务凭据单独管理。
+
+Windows 手工复验先用 [原生构建入口](WINDOWS-DEV.md#启动-api-与嵌入式-anyseek) 构建。在干净检出的 PowerShell 中启动合成库。
+
+```powershell
+$root = Join-Path $env:TEMP ("origence-backup-" + [guid]::NewGuid())
+$env:OC_DATA_DIR = "$root\source"
+$env:OC_ENABLE_MODELS = "false"
+.\target\debug\origence.exe serve --local
+```
+
+从另一个终端通过 [HTTP API](API.md) 上传两个带不同修订标记的同文档原文件，等作业完成并记录文件哈希、版本和检索来源。用第二个工作区 Key 验证拒绝，轮换原 Key，另发布并撤回一个文档来源。保留合成库的原部署管理员 Key 供复验。回到启动宿主的终端，用 Ctrl+C 正常退出并确认进程结束。
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    function Get-TreeManifest([string]$directory) {
+        $base = (Get-Item -LiteralPath $directory).FullName
+        $entries = Get-ChildItem -LiteralPath $base -Recurse -Force -File | ForEach-Object {
+            $relative = $_.FullName.Substring($base.Length + 1)
+            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+            "$hash  $relative"
+        } | Sort-Object
+        return ($entries -join [Environment]::NewLine)
+    }
+
+    foreach ($destination in @("$root\backup", "$root\restored")) {
+        if (Test-Path -LiteralPath $destination) { throw "Destination already exists: $destination" }
+    }
+    if (-not (Test-Path -LiteralPath "$root\source\context.db" -PathType Leaf)) {
+        throw 'Source database missing'
+    }
+    $manifest = Get-TreeManifest "$root\source"
+    Copy-Item -LiteralPath "$root\source" -Destination "$root\backup" -Recurse -Force
+    if ((Get-TreeManifest "$root\backup") -cne $manifest) { throw 'Backup files differ from source' }
+    Copy-Item -LiteralPath "$root\backup" -Destination "$root\restored" -Recurse -Force
+    if ((Get-TreeManifest "$root\restored") -cne $manifest) { throw 'Restored files differ from source' }
+    $env:OC_DATA_DIR = "$root\restored"
+    $env:OC_DEPLOYMENT_ADMIN_KEY = 'oc_admin_' + [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+    .\target\debug\origence.exe serve --local
+}
+```
+
+用 `/health/ready`、原文件下载及 `Get-FileHash`、精确版本和同一组允许/拒绝请求比较恢复结果。`GET /admin/deployment/me` 应接受原管理员 Key，并以 401 拒绝新启动 Key 和工作区 Key。独立模式使用固定版本的 `anyseek_server.exe` 和上面的服务归档接口，在原绑定地址上启动恢复根后运行 `origence.exe serve`。本次夹具以 [验证记录](VALIDATION.md#251-第-12-项同版本配套备份恢复) 为准。Windows 手工复验、生产环境、S3、在线跨库快照和断电恢复仍待验收。
+
+### 跨部署形态
+
+本地 Catalog 绑定进程内 SDK，独立部署绑定原 AnySeek endpoint、租户/工作区路由及 embedding 配置。同形态恢复保留 `full-text-backend.json` 和配套数据，启动会拒绝绑定不符或缺失的配套数据。若恢复失败，保留源和备份，停掉失败目标，从同一组备份在新路径重试。目标验证通过前，回到原配置和原目录恢复服务。
+
+跨形态迁移需单独实现并验收。最小协议应在停写后固化切点清单，绑定 Origence/AnySeek 版本、SQLite 和 Blob 哈希、AnySeek 集合及提交切点。目标环境需要可核验的导入入口，保留租户、工作区、逻辑 Key、文档版本、来源字节与定位、撤回记录、索引组及 embedding 配置。在隔离目标核对清单、授权和引用后切流，失败时沿用源配置。当前缺少跨形态导入和重绑定的协调流程。
 
 ## 通用消息批次
 
