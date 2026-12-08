@@ -66,3 +66,8 @@ extern crate self as origence;
 #[cfg(all(test, feature = "sqlite"))]
 #[path = "../tests/support/fixture_keys.rs"]
 mod fixture_keys;
+
+#[cfg(feature = "host")]
+mod wiki_compile;
+#[cfg(feature = "host")]
+pub mod wiki_derived;

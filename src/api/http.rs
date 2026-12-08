@@ -99,6 +99,7 @@ pub fn router_with_mcp(service: Service, config: super::McpHttpConfig) -> Router
         .merge(super::foundation::routes())
         .merge(super::deployment::routes())
         .merge(super::derived::routes())
+        .merge(super::wiki::routes())
         .layer(DefaultBodyLimit::max(crate::parsing::MAX_FILE))
         .with_state(service)
         .merge(mcp)

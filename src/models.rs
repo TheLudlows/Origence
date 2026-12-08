@@ -699,3 +699,6 @@ mod tests {
         assert_eq!(split.summarize("sample").await.unwrap(), "fixture summary");
     }
 }
+
+#[cfg(feature = "host")]
+mod wiki;
