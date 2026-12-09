@@ -63,11 +63,6 @@ export class HttpStatus extends Error {
   }
 }
 
-export function archiveDeliverySignal(event) {
-  // Client shutdown can cut SessionEnd short. Leave the queue available for the next prompt.
-  return AbortSignal.timeout(event === "SessionEnd" ? 2000 : 8000);
-}
-
 export function host(base, token, workspace, signal) {
   return {
     withWorkspace: scope => host(base, token, scope, signal),

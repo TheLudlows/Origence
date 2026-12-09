@@ -19,7 +19,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
@@ -189,6 +189,20 @@ impl Plugin<'_> {
     }
 }
 
+async fn wait_for_delivery(plugin: &Plugin<'_>) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let state: Value = serde_json::from_str(&plugin.saved()).unwrap();
+            if state["pending"].as_array().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("background worker did not confirm the archive");
+}
+
 fn uuid(value: &Value, field: &str) -> Uuid {
     serde_json::from_value(value[field].clone()).unwrap()
 }
@@ -310,10 +324,7 @@ async fn turn_sync_pairs_both_clients_and_replays_lost_receipts_without_leaking_
         "final answer\nAuthorization: Bearer PRIVATE_REPLY",
     );
     wire.unavailable.store(true, Ordering::SeqCst);
-    assert!(
-        String::from_utf8_lossy(&codex.invoke(stop.clone(), true).await.stderr)
-            .contains("delivery deferred")
-    );
+    assert!(codex.invoke(stop.clone(), true).await.stderr.is_empty());
     assert!(wire.posts.lock().unwrap().is_empty());
     let waiting = codex.saved();
     assert!(waiting.contains("final answer"));
@@ -327,7 +338,6 @@ async fn turn_sync_pairs_both_clients_and_replays_lost_receipts_without_leaking_
         assert!(!waiting.contains(secret));
     }
 
-    wire.unavailable.store(false, Ordering::SeqCst);
     let different_workspace = Plugin {
         workspace: adjacent.workspace_id,
         ..codex.clone()
@@ -340,19 +350,16 @@ async fn turn_sync_pairs_both_clients_and_replays_lost_receipts_without_leaking_
     different_key.invoke(stop.clone(), true).await;
     assert!(wire.posts.lock().unwrap().is_empty());
     assert_eq!(codex.saved(), waiting);
-    wire.lost_receipt.store(true, Ordering::SeqCst);
-    assert!(
-        String::from_utf8_lossy(&codex.invoke(stop.clone(), true).await.stderr)
-            .contains("delivery deferred")
-    );
-    assert_eq!(codex.saved(), waiting);
     let mut reopened = codex.open("turn-1", "First question in the reopened client");
     reopened["session_id"] = json!("reopened-native-session");
     codex.invoke(reopened.clone(), false).await;
     different_workspace.invoke(reopened.clone(), true).await;
     different_key.invoke(reopened.clone(), true).await;
-    assert_eq!(wire.posts.lock().unwrap().len(), 1);
+    assert!(wire.posts.lock().unwrap().is_empty());
     assert_eq!(codex.saved(), waiting);
+    wire.lost_receipt.store(true, Ordering::SeqCst);
+    wire.unavailable.store(false, Ordering::SeqCst);
+    wait_for_delivery(&codex).await;
     assert!(codex.invoke(reopened, true).await.stderr.is_empty());
     let first = {
         let posts = wire.posts.lock().unwrap();
@@ -397,6 +404,7 @@ async fn turn_sync_pairs_both_clients_and_replays_lost_receipts_without_leaking_
             .stderr
             .is_empty()
     );
+    wait_for_delivery(&claude).await;
     let second: Value = serde_json::from_slice(&wire.posts.lock().unwrap()[2].body).unwrap();
     assert_ne!(first["turn_id"], second["turn_id"]);
     claude
@@ -491,6 +499,7 @@ async fn turn_sync_pairs_both_clients_and_replays_lost_receipts_without_leaking_
         assert!(codex.invoke(reply, true).await.stderr.is_empty());
     }
 
+    wait_for_delivery(&codex).await;
     let threads = service
         .session_threads(&owner_auth, Uuid::nil(), 10)
         .await

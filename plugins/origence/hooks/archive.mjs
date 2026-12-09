@@ -1,17 +1,20 @@
 import { realpathSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import {
-  archiveDeliverySignal, clientId, digest, host, HttpStatus, identify, pathBytes, rawUuid, scopedId, uuid,
+  clientId, digest, host, HttpStatus, identify, pathBytes, rawUuid, scopedId, uuid,
 } from "./protocol.mjs";
 import { spool, spoolDirectory } from "./spool.mjs";
 
 const TEXT_LIMIT = 64 * 1024;
 const TURN_LIMIT = 16;
 const RECEIPT_LIMIT = 256;
+const REJECTIONS = { 404: "archive source unavailable", 409: "archived turn conflict" };
 const initial = () => ({ target: null, prompts: [], pending: [], recent: [] });
 const valid = state => Array.isArray(state?.prompts) && state.prompts.length <= TURN_LIMIT &&
   Array.isArray(state.pending) && state.pending.length <= TURN_LIMIT &&
-  Array.isArray(state.recent) && state.recent.length <= RECEIPT_LIMIT;
+  Array.isArray(state.recent) && state.recent.length <= RECEIPT_LIMIT &&
+  (state.deliveryNotice === undefined || Object.values(REJECTIONS).includes(state.deliveryNotice));
 const answerHash = text => [...digest("origence-private-turn-sync-answer-v1", text)];
 const sameHash = (a, b) => Array.isArray(a) && a.length === b.length && a.every((value, i) => value === b[i]);
 const sameTarget = (a, b) => a?.tenant === b.tenant && a.workspace === b.workspace &&
@@ -130,47 +133,44 @@ function scopedHost({ base, token, workspace }, signal) {
   return host(base, token, workspace, signal);
 }
 
-async function deliver(queue, context, target, kind) {
-  return queue.send(async () => {
-    if (!queue.read().pending.length) return;
-    const identity = await identify(scopedHost(context, archiveDeliverySignal(kind)), context.workspace);
-    if (!sameTarget(identity.target, target)) throw new Error("archive scope changed");
-    const path = "/v1/sessions/" + target.session + "/turns";
-    let notice;
-    for (let index = 0; index < 4; index++) {
-      const input = queue.read().pending[0];
-      if (!input) break;
-      const turn = uuid(input.turn_id);
-      if (!turn || typeof input.question !== "string" || typeof input.answer !== "string" ||
-          !input.question.trim() || !input.answer.trim() ||
-          Buffer.byteLength(input.question) > TEXT_LIMIT || Buffer.byteLength(input.answer) > TEXT_LIMIT)
-        throw new Error("invalid queued archive turn");
-      const clientThread = input.client_thread;
-      if (clientThread !== undefined &&
-          (!uuid(clientThread?.thread_id) ||
-          clientThread.client !== (context.client === "codex" ? "codex" : "claude_code")))
-        throw new Error("invalid queued archive thread");
-      try {
-        const receipt = await identity.host.call(path, {
-          turn_id: turn, question: input.question, answer: input.answer,
-          used_evidence: [], evidence_use: "unknown", client_thread: clientThread,
-        }, "turn-sync-" + turn);
-        if (receipt.state !== "archived" || receipt.session_id !== target.session ||
-            receipt.turn_id !== turn || !uuid(receipt.source_event_id)) throw new Error("invalid archive receipt");
-      } catch (error) {
-        if (!(error instanceof HttpStatus) || ![404, 409].includes(error.status)) throw error;
-        notice = error.status === 409 ? "archived turn conflict" : "archive source unavailable";
-      }
-      queue.update(state => {
-        if (state.pending[0]?.turn_id !== turn) throw new Error("archive spool changed");
-        finish(state, turn, answerHash(state.pending.shift().answer));
-      });
+async function deliverBatch(queue, context, target) {
+  const identity = await identify(scopedHost(context, AbortSignal.timeout(8000)), context.workspace);
+  if (!sameTarget(identity.target, target)) throw new Error("archive scope changed");
+  const path = "/v1/sessions/" + target.session + "/turns";
+  for (let index = 0; index < 4; index++) {
+    const input = queue.read().pending[0];
+    if (!input) break;
+    const turn = uuid(input.turn_id);
+    if (!turn || typeof input.question !== "string" || typeof input.answer !== "string" ||
+        !input.question.trim() || !input.answer.trim() ||
+        Buffer.byteLength(input.question) > TEXT_LIMIT || Buffer.byteLength(input.answer) > TEXT_LIMIT)
+      throw new Error("invalid queued archive turn");
+    const clientThread = input.client_thread;
+    if (clientThread !== undefined &&
+        (!uuid(clientThread?.thread_id) ||
+        clientThread.client !== (context.client === "codex" ? "codex" : "claude_code")))
+      throw new Error("invalid queued archive thread");
+    let rejection;
+    try {
+      const receipt = await identity.host.call(path, {
+        turn_id: turn, question: input.question, answer: input.answer,
+        used_evidence: [], evidence_use: "unknown", client_thread: clientThread,
+      }, "turn-sync-" + turn);
+      if (receipt.state !== "archived" || receipt.session_id !== target.session ||
+          receipt.turn_id !== turn || !uuid(receipt.source_event_id)) throw new Error("invalid archive receipt");
+    } catch (error) {
+      if (!(error instanceof HttpStatus) || !Object.hasOwn(REJECTIONS, error.status)) throw error;
+      rejection = REJECTIONS[error.status];
     }
-    return notice;
-  });
+    queue.update(state => {
+      if (state.pending[0]?.turn_id !== turn) throw new Error("archive spool changed");
+      finish(state, turn, answerHash(state.pending.shift().answer));
+      if (rejection) state.deliveryNotice = rejection;
+    });
+  }
 }
 
-export async function syncArchive(context, input, configured) {
+function archiveQueue(context, configured) {
   if (!configured) return;
   const allProjects = configured === "*";
   if (!allProjects) {
@@ -178,38 +178,72 @@ export async function syncArchive(context, input, configured) {
     if (realpathSync.native(configured) !== context.project) return;
   }
   const { client, token, data, project, base, workspace } = context;
-  const event = archiveEvent(input, client, token);
-  if (!event) return;
   const scope = scopedId("origence-private-turn-sync-scope-v1",
     client, pathBytes(project), base, rawUuid(workspace ?? undefined), token);
   const directory = spoolDirectory(data, project, "turns-" + scope + ".queue", { allProjects });
-  const queue = spool(directory, "turns-v1.json", 16 * 1024 * 1024, initial, valid);
+  return spool(directory, "turns-v1.json", 16 * 1024 * 1024, initial, valid);
+}
+
+export async function uploadArchive(context, configured) {
+  const queue = archiveQueue(context, configured);
+  if (!queue) return;
+  const retryDelays = [250, 1000, 4000, 15000, 30000];
+  await queue.send(async releaseIfIdle => {
+    let failures = 0;
+    for (;;) {
+      try {
+        if (releaseIfIdle(state => state.pending.length === 0)) return;
+        const { target } = queue.read();
+        checkTarget(target, context.workspace);
+        await deliverBatch(queue, context, target);
+        failures = 0;
+      } catch (error) {
+        if (error instanceof HttpStatus && error.status < 500 &&
+            error.status !== 408 && error.status !== 429) return;
+        if (failures === retryDelays.length) return;
+        await delay(retryDelays[failures++]);
+      }
+    }
+  });
+}
+
+function checkTarget(target, workspace) {
+  if (!uuid(target?.tenant) || !uuid(target.workspace) || !uuid(target.logical_key) ||
+      !uuid(target.session) || workspace && target.workspace !== workspace)
+    throw new Error("invalid archive target");
+}
+
+export async function syncArchive(context, input, configured, wakeUploader) {
+  if (!configured) return;
+  const { client, token, workspace } = context;
+  const event = archiveEvent(input, client, token);
+  if (!event) return;
+  const queue = archiveQueue(context, configured);
+  if (!queue) return;
   const snapshot = queue.read();
   let target = snapshot.target;
   if (!target) {
     if (event.kind !== "UserPromptSubmit" || !event.text) return;
     target = (await identify(scopedHost(context, AbortSignal.timeout(2000)), workspace)).target;
   }
-  if (!uuid(target.tenant) || !uuid(target.workspace) || !uuid(target.logical_key) || !uuid(target.session) ||
-      workspace && target.workspace !== workspace) throw new Error("invalid archive target");
+  checkTarget(target, workspace);
   let notice;
-  // A completed session only needs to flush pending turns. Avoid contending
-  // for the state writer when another sender is already persisting a receipt.
-  if (event.kind !== "SessionEnd" || snapshot.prompts.some(prompt => prompt.session === event.sessionKey)) {
+  let pending = snapshot.pending.length;
+  if (event.kind !== "SessionEnd" ||
+      snapshot.deliveryNotice || snapshot.prompts.some(prompt => prompt.session === event.sessionKey)) {
     try {
-      notice = queue.update(state => {
+      ({ notice, pending } = queue.update(state => {
         if (state.target && !sameTarget(state.target, target)) throw new Error("archive scope changed");
         state.target = target;
-        return observe(state, event, client);
-      });
+        const observed = observe(state, event, client);
+        const deliveryNotice = state.deliveryNotice;
+        if (!observed) delete state.deliveryNotice;
+        return { notice: observed ?? deliveryNotice, pending: state.pending.length };
+      }));
     } catch {
       notice = "a turn could not be recorded";
     }
   }
-  // A new native session can flush completed turns left by an earlier process.
-  const shouldDeliver = ["Stop", "SessionEnd"].includes(event.kind) ||
-    event.kind === "UserPromptSubmit" && snapshot.pending.length > 0;
-  if (!shouldDeliver) return notice;
-  const delivered = await deliver(queue, context, target, event.kind).catch(() => "delivery deferred");
-  return notice ?? delivered;
+  if (pending) await wakeUploader();
+  return notice;
 }

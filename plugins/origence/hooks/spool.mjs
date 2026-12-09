@@ -120,7 +120,27 @@ export function spool(directory, filename, limit, initial, valid) {
   async function send(deliver) {
     const guard = lock(directory, "sender", 0);
     if (!guard) return;
-    try { return await deliver(); } finally { guard.close(); }
+    let held = true;
+    function release() {
+      if (held) {
+        guard.close();
+        held = false;
+      }
+    }
+    function releaseIfIdle(idle) {
+      const stateGuard = lock(directory, "state", 75);
+      if (!stateGuard) throw new Error("spool busy");
+      try {
+        if (!idle(read())) return false;
+        // A hook either enqueues before this read or can start its sender
+        // after this release. It cannot enqueue between the two.
+        release();
+        return true;
+      } finally {
+        stateGuard.close();
+      }
+    }
+    try { return await deliver(releaseIfIdle); } finally { release(); }
   }
 
   return { read, update, send };

@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { redact, syncArchive } from "../plugins/origence/hooks/archive.mjs";
-import { host, HttpStatus } from "../plugins/origence/hooks/protocol.mjs";
+import { host, HttpStatus, origin } from "../plugins/origence/hooks/protocol.mjs";
 import { spool } from "../plugins/origence/hooks/spool.mjs";
 
 const initial = () => ({ pending: [] });
@@ -38,13 +39,13 @@ test("private spool serializes senders and recovers after a killed process", asy
     await queue.send(() => { entered = true; });
     assert.equal(entered, false);
     queue.update(state => state.pending.push("while sending"));
-    child.kill();
+    child.kill("SIGKILL");
     await exited;
     await queue.send(() => { entered = true; });
     assert.equal(entered, true);
     assert.deepEqual(queue.read(), { pending: ["kept", "while sending"] });
   } finally {
-    if (child.exitCode === null && child.signalCode === null) child.kill();
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     await exited;
     rmSync(data, { recursive: true, force: true });
   }
@@ -108,31 +109,11 @@ test("all-directory archiving accepts private plugin data under the home directo
   const session = "ccbf6f29-3baa-417f-be31-cd22cf3cdb8d";
   const key = "6018ceee-51e1-4d40-8740-e9289f2a9258";
   const tenant = "c683dc0c-b5a3-4f0f-b6f9-2b0e3e012546";
-  const saved = [];
-  const nonArchiveRequests = [];
-  let loseReceipt = false;
-  let requests = 0;
-  const server = createServer(async (req, res) => {
-    requests++;
+  const requests = [];
+  const server = createServer((req, res) => {
+    requests.push(req.url);
     res.setHeader("Content-Type", "application/json");
-    if (req.url === "/v1/session") {
-      res.end(JSON.stringify({ tenant_id: tenant, workspace_id: workspace, key_id: key, session_id: session }));
-    } else if (req.method === "POST" && req.url === `/v1/sessions/${session}/turns`) {
-      let body = "";
-      for await (const bytes of req) body += bytes.toString("utf8");
-      const turn = JSON.parse(body);
-      saved.push(turn);
-      if (loseReceipt) {
-        res.writeHead(503);
-        res.end("{}");
-        return;
-      }
-      res.end(JSON.stringify({ state: "archived", session_id: session, turn_id: turn.turn_id, source_event_id: key }));
-    } else {
-      nonArchiveRequests.push(req.url);
-      res.writeHead(404);
-      res.end("{}");
-    }
+    res.end(JSON.stringify({ tenant_id: tenant, workspace_id: workspace, key_id: key, session_id: session }));
   });
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));
@@ -149,74 +130,180 @@ test("all-directory archiving accepts private plugin data under the home directo
   const stop = { ...turn, hook_event_name: "Stop", last_assistant_message: "Answer from home" };
 
   await syncArchive(context, prompt, project);
-  assert.equal(requests, 0);
+  assert.deepEqual(requests, []);
   await assert.rejects(syncArchive({ ...context, data: repoData }, prompt, "*"), /storage inside project/);
-  assert.equal(requests, 0);
+  assert.deepEqual(requests, []);
 
-  assert.equal(await syncArchive(context, prompt, "*"), undefined);
-  assert.equal(requests, 1);
-  assert.equal(await syncArchive(context, stop, "*"), undefined);
-  assert.equal(saved.length, 1);
-  assert.equal(saved[0].question, "Question from home");
-  assert.equal(saved[0].answer, "Answer from home");
+  await syncArchive(context, prompt, "*");
+  assert.deepEqual(requests, ["/v1/session"]);
+  let woke = false;
+  await syncArchive(context, stop, "*", () => { woke = true; });
+  assert.equal(woke, true);
+  const [directory] = readdirSync(data);
+  const queue = spool(join(data, directory), "turns-v1.json", 16 * 1024 * 1024, initial, valid);
+  assert.equal(queue.read().pending[0].question, "Question from home");
+  assert.equal(queue.read().pending[0].answer, "Answer from home");
 
-  const retry = { ...turn, prompt_id: "prompt-to-retry" };
-  await syncArchive(context, { ...prompt, ...retry }, "*");
-  loseReceipt = true;
-  assert.equal(await syncArchive(context, { ...stop, ...retry }, "*"), "delivery deferred");
-  loseReceipt = false;
-  const queues = readdirSync(data);
-  assert.equal(queues.length, 1);
-  const queue = spool(join(data, queues[0]), "turns-v1.json", 16 * 1024 * 1024, initial, valid);
-  const end = { ...turn, hook_event_name: "SessionEnd" };
-  let duplicate;
-  await queue.send(async () => {
-    queue.update(() => {
-      duplicate = syncArchive(context, end, "*");
-    });
-    assert.equal(await duplicate, undefined);
-  });
-  assert.equal(saved.length, 2);
-  assert.equal(await syncArchive(context, end, "*"), undefined);
-  assert.equal(saved.length, 3);
-  assert.deepEqual(saved[1], saved[2]);
-
-  await syncArchive(context, { ...prompt, prompt_id: "unfinished" }, "*");
+  await syncArchive(context, { ...prompt, prompt_id: "unfinished" }, "*", () => {});
   assert.equal(queue.read().prompts.length, 1);
-  assert.equal(await syncArchive(context, end, "*"), undefined);
+  await syncArchive(context, { ...turn, hook_event_name: "SessionEnd" }, "*", () => {});
   assert.equal(queue.read().prompts.length, 0);
+  assert.deepEqual(requests, ["/v1/session"]);
+});
 
-  for (const client of ["codex", "claude-code"]) {
-    const native = {
-      session_id: "entry-session",
-      [client === "codex" ? "turn_id" : "prompt_id"]: "entry-turn",
-    };
-    const entry = new URL("../plugins/origence/hooks/entry.mjs", import.meta.url);
-    const before = requests;
-    async function invoke(event, enabled = true) {
-      const env = { ...process.env, OC_API_KEY: "archive-fixture", OC_SERVER_URL: context.base,
-        OC_WORKSPACE_ID: workspace, PLUGIN_DATA: data, CLAUDE_PLUGIN_DATA: data };
+async function waitFor(check) {
+  const deadline = Date.now() + 5000;
+  do {
+    if (check()) return;
+    await delay(15);
+  } while (Date.now() < deadline);
+  assert.fail("background upload did not reach its expected state");
+}
+
+test("both real hook processes return before the archive receipt and retry it in the background",
+  { timeout: 20000 }, async t => {
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "origence upload ")));
+    const workspaceA = "e32b3270-155d-4e09-bf00-288601fe1516";
+    const workspaceB = "db2d3a32-b4c4-4c5c-94a9-5aee9c868c84";
+    const key = "6018ceee-51e1-4d40-8740-e9289f2a9258";
+    const tenant = "c683dc0c-b5a3-4f0f-b6f9-2b0e3e012546";
+    const session = "ccbf6f29-3baa-417f-be31-cd22cf3cdb8d";
+    const attempts = [];
+    const committed = new Map();
+    let hold;
+    let loseNextReceipt = false;
+    const server = createServer(async (req, res) => {
+      const token = req.headers.authorization;
+      const workspace = token === "Bearer fixture-b" ? workspaceB : workspaceA;
+      res.setHeader("Content-Type", "application/json");
+      if (req.url === "/v1/session") {
+        return res.end(JSON.stringify({ tenant_id: tenant, workspace_id: workspace, key_id: key, session_id: session }));
+      }
+      if (req.url !== `/v1/sessions/${session}/turns`) return res.writeHead(404).end("{}");
+      let body = "";
+      for await (const bytes of req) body += bytes.toString("utf8");
+      const turn = JSON.parse(body);
+      const idempotency = req.headers["idempotency-key"];
+      const attempt = { token, workspace, sentWorkspace: req.headers["x-origence-workspace"], idempotency, turn };
+      attempts.push(attempt);
+      const archiveKey = JSON.stringify([workspace, token, idempotency]);
+      const previous = committed.get(archiveKey);
+      if (previous && JSON.stringify(previous) !== JSON.stringify(attempt))
+        return res.writeHead(409).end("{}");
+      committed.set(archiveKey, attempt);
+      if (hold) await hold;
+      if (loseNextReceipt && token === "Bearer fixture-a") {
+        loseNextReceipt = false;
+        return res.destroy();
+      }
+      res.end(JSON.stringify({ state: "archived", session_id: session, turn_id: turn.turn_id, source_event_id: key }));
+    });
+    t.after(async () => {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+      rmSync(home, { recursive: true, force: true });
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const entry = fileURLToPath(new URL("../plugins/origence/hooks/entry.mjs", import.meta.url));
+    const base = `http://127.0.0.1:${server.address().port}`;
+
+    function start(client, data, token, input, upload = false) {
+      const env = { ...process.env, OC_API_KEY: token, OC_SERVER_URL: base,
+        PLUGIN_DATA: data, CLAUDE_PLUGIN_DATA: data };
+      delete env.OC_WORKSPACE_ID;
       delete env.OC_TURN_SYNC_PROJECT;
-      if (enabled) env.OC_TURN_SYNC_PROJECT = "*";
-      const child = spawn(process.execPath, [fileURLToPath(entry), client], {
-        cwd: home, env, stdio: ["pipe", "pipe", "inherit"],
-      });
+      if (input !== false) env.OC_TURN_SYNC_PROJECT = "*";
+      const child = spawn(process.execPath,
+        ["--disable-warning=ExperimentalWarning", entry, client, ...(upload ? ["--upload"] : [])],
+        { cwd: home, env, stdio: ["pipe", "pipe", "inherit"] });
       let response = "";
       child.stdout.setEncoding("utf8").on("data", chunk => { response += chunk; });
-      const closed = once(child, "close");
-      child.stdin.end(JSON.stringify({ ...native, ...event }));
-      assert.equal((await closed)[0], 0);
-      assert.equal(response, "{}\n");
+      const closed = once(child, "close").then(([code, signal]) => ({ code, signal, response }));
+      child.stdin.end(input && !upload ? JSON.stringify(input) : undefined);
+      return { child, closed };
     }
-    await invoke({ hook_event_name: "UserPromptSubmit", prompt: "Not enabled" }, false);
-    await invoke({ hook_event_name: "PostToolUse", tool_name: "Bash", tool_response: "Not collected" });
-    assert.equal(requests, before);
-    const index = saved.length;
-    await invoke({ hook_event_name: "UserPromptSubmit", prompt: "Hook question" });
-    await invoke({ hook_event_name: "Stop", last_assistant_message: "Hook answer" });
-    assert.equal(saved.length, index + 1);
-    assert.equal(saved[index].answer, "Hook answer");
-    assert.equal(saved[index].question, "Hook question");
-  }
-  assert.deepEqual(nonArchiveRequests, []);
-});
+
+    for (const client of ["codex", "claude-code"]) {
+      const data = join(home, client);
+      const native = { session_id: `session-${client}`,
+        [client === "codex" ? "turn_id" : "prompt_id"]: "entry-turn" };
+      const prompt = { ...native, hook_event_name: "UserPromptSubmit", prompt: "Hook question" };
+      const stop = { ...native, hook_event_name: "Stop", last_assistant_message: "Hook answer" };
+      const invoke = async (event, token = "fixture-a") => {
+        const result = await start(client, data, token, event).closed;
+        assert.deepEqual(result, { code: 0, signal: null, response: "{}\n" });
+      };
+      const before = attempts.length;
+      await invoke(false);
+      await invoke({ ...native, hook_event_name: "PostToolUse", tool_response: "Not collected" });
+      await invoke(prompt);
+      const [directory] = readdirSync(data);
+      const state = () => JSON.parse(readFileSync(join(data, directory, "turns-v1.json"), "utf8"));
+
+      let release;
+      hold = new Promise(resolve => { release = resolve; });
+      try {
+        loseNextReceipt = true;
+        const startedAt = performance.now();
+        await invoke(stop);
+        const hookMs = performance.now() - startedAt;
+        await waitFor(() => attempts.length === before + 1);
+        assert.equal(state().pending.length, 1);
+        assert.equal(attempts[before].turn.answer, "Hook answer");
+        assert.equal(attempts[before].turn.question, "Hook question");
+        assert.equal(attempts[before].sentWorkspace, workspaceA);
+        t.diagnostic(`${client} Stop process returned in ${Math.round(hookMs)} ms with the receipt withheld`);
+        // Switch scope while A's sender is still waiting. A remains queued;
+        // completing B must use its own credentials and turn.
+        if (client === "claude-code") {
+          await invoke({ ...prompt, prompt: "Question in B" }, "fixture-b");
+          await invoke({ ...stop, last_assistant_message: "Answer in B" }, "fixture-b");
+          await waitFor(() => attempts.length === before + 2);
+          assert.equal(attempts[before + 1].sentWorkspace, workspaceB);
+          assert.equal(attempts[before + 1].token, "Bearer fixture-b");
+          assert.equal(attempts[before + 1].turn.question, "Question in B");
+          assert.equal(state().pending.length, 1);
+        }
+      } finally {
+        hold = undefined;
+        release();
+      }
+      const count = client === "claude-code" ? 3 : 2;
+      await waitFor(() => state().pending.length === 0 && attempts.length === before + count);
+      const first = attempts[before];
+      const replay = attempts.at(-1);
+      assert.deepEqual(replay, first);
+      assert.equal([...committed.values()].filter(attempt =>
+        attempt.workspace === workspaceA && attempt.idempotency === first.idempotency).length, 1);
+      if (client === "claude-code") {
+        const otherDirectory = readdirSync(data).find(name => name !== directory);
+        await waitFor(() => JSON.parse(readFileSync(
+          join(data, otherDirectory, "turns-v1.json"), "utf8")).pending.length === 0);
+      }
+
+      // Model a completed local write for which its hook never launched a
+      // worker, then kill an actual uploader while the response is held.
+      const context = { client, token: "fixture-a", project: home, data, base: origin(base) };
+      const later = { ...native, session_id: `later-${client}` };
+      await syncArchive(context, { ...prompt, ...later }, "*", () => {});
+      await syncArchive(context, { ...stop, ...later }, "*", () => {});
+      assert.equal(state().pending.length, 1);
+      const interruptedAt = attempts.length;
+      hold = new Promise(resolve => { release = resolve; });
+      const uploader = start(client, data, "fixture-a", {}, true);
+      try {
+        await waitFor(() => attempts.length === interruptedAt + 1);
+        assert.equal(uploader.child.kill("SIGKILL"), true);
+        assert.notEqual((await uploader.closed).code, 0);
+        assert.equal(state().pending.length, 1);
+      } finally {
+        hold = undefined;
+        release();
+      }
+      await invoke({ ...prompt, session_id: `new-process-${client}` });
+      await waitFor(() => state().pending.length === 0);
+      assert.deepEqual(attempts.at(-1), attempts[interruptedAt]);
+      assert.equal(attempts.length, interruptedAt + 2);
+    }
+  });

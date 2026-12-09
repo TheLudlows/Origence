@@ -145,14 +145,19 @@ Use a writable `OC_API_KEY` and reuse the MCP settings for `OC_SERVER_URL` and `
 Project-scoped archiving supports Git subdirectories.
 All-directory mode uses the client's private plugin data directory. The queue can live under the home directory and is rejected inside Git working trees.
 
-The plugin removes private spans, the current Origence credential, and common credential forms locally.
-It stages paired main-session questions and answers observed after archiving is enabled. Transcripts, tool arguments,
-and output stay out of collection. Initial staging requires a confirmed host identity. Later turns can
-queue offline. The next user prompt retries paired turns still waiting for an archive receipt, even after the original client process exits.
-Retries keep the same project, server, workspace, credential, turn ID, and idempotency key. A receipt confirms delivery, and temporary failures leave turns in the queue.
-Windows uses the plugin data directory’s inherited ACL. To pause an installer-managed configuration, run `origence-setup install --no-turn-sync`
+The plugin filters private spans, the current Origence credential and common credentials locally.
+It stages only paired main-session question and answer text observed through hook events after archiving is enabled.
+The first turn in a queue requires online identity verification. Later turns can queue offline.
+
+At the end of the turn, the hook saves the pair to the local queue and starts background upload so the client can continue.
+The uploader confirms delivery after it validates the archive receipt. It retries temporary failures, and a later
+prompt can resume uploads after the original client process exits. Retries keep the original project, server,
+workspace, credential, turn ID and idempotency key. Windows uses the plugin data directory's inherited ACL.
+
+To pause an installer-managed configuration, run `origence-setup install --no-turn-sync`
 with the original `--agent` selection, then restart the terminal and client. With a manual installation,
-clear the variable and restart the client. Staged turns can retry if the same configuration is enabled again.
+clear the variable and restart the client. A running uploader can still send from its original queue.
+Enabling the same configuration again resumes pending deliveries.
 
 With the 0.6.0 plugin and corresponding server, **Sessions** lists archived Codex and Claude Code threads. Select a thread to read its questions and answers. The hook derives a grouping ID from the native session ID. The private `session` route of
 `context_bundle` can recall synced turns from the same workspace and logical key. They carry unknown

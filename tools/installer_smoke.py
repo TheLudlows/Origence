@@ -7,6 +7,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 from urllib.request import Request, urlopen
 import uuid
 
@@ -163,31 +164,27 @@ def check_hook(project, env, credentials, archive_project):
                                env=hook_env, input=json.dumps(payload), text=True, capture_output=True,
                                timeout=20, check=True)
         sanitized(child.stdout + child.stderr, [credentials["token"], credentials["deployment_admin_key"]])
-        return "Origence turn sync: delivery deferred" in child.stderr.splitlines()
+        require("Origence turn sync:" not in child.stderr, "The archive Hook reported a local queue failure")
 
     prompt_id = str(uuid.uuid4())
     question, answer = "Installer synthetic question", "Installer synthetic answer"
     invoke_hook("UserPromptSubmit", prompt_id=prompt_id, prompt=question)
-    deferred = invoke_hook("Stop", prompt_id=prompt_id, last_assistant_message=answer)
+    invoke_hook("Stop", prompt_id=prompt_id, last_assistant_message=answer)
     request(ui + "/api/console/session", headers=dict(headers, Origin=ui), method="DELETE")
     api = credentials["endpoint"]
     auth = {"Authorization": "Bearer " + credentials["token"], "X-Origence-Workspace": workspace}
     session, _ = request(api + "/v1/session", headers=auth)
     turns_url = api + "/v1/sessions/" + session["session_id"] + "/turns"
-    page, _ = request(turns_url, headers=auth)
-    replayed = deferred and not page["turns"]
-    if replayed:
-        # First-use indexing can outlast the Hook's HTTP budget. A new Hook
-        # process must recover the queued turn without receiving its text again.
-        invoke_hook("SessionEnd", reason="other")
+    deadline = time.monotonic() + 35
+    while True:
         page, _ = request(turns_url, headers=auth)
+        if page["turns"] or time.monotonic() >= deadline:
+            break
+        time.sleep(0.1)
     require(len(page["turns"]) == 1,
-            f"Expected one archived private turn, found {len(page['turns'])} "
-            f"(initial delivery deferred: {deferred}; replay attempted: {replayed})")
+            f"Expected one background-archived private turn, found {len(page['turns'])}")
     turn = page["turns"][0]
     require(turn["question"] == question and turn["answer"] == answer, "The archived turn did not round-trip")
-    if replayed:
-        print("PASS deferred private turn delivered by a subsequent Hook process")
     return {"question": question, "answer": answer}
 
 

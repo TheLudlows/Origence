@@ -1,5 +1,13 @@
 # Origence · 当前验证
 
+## 2026-12-09 · 客户端会话后台投递
+
+基于主干 `edae199b85681cab6270cdaaf53a1c32489670e3`，Linux x86_64、Node.js 24.22.3、Rust 1.98.0、嵌入式 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。只使用合成问答和回环 HTTP。
+
+- `node --disable-warning=ExperimentalWarning --test tools/plugin-hook.test.mjs tools/knowledge-upload.test.mjs` 通过 7 项。回环服务扣住回执时，Codex 和 Claude Code 的轮末 Hook 进程分别在 86 和 88 毫秒返回。该样本包含启动 Hook 进程的时间。故意丢失回执后，后台按原正文和幂等键重传。强杀正在等待回执的上传进程后，下一条提示恢复同一队列。两个工作区用同一组原生轮次标识分别投递，凭据、工作区头和正文对应各自队列。
+- `CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked --offline --test local -j 3 turn_sync:: -- --nocapture` 通过 1 项。真实 Origence HTTP 服务先模拟不可用，再丢弃一次已归档回执。恢复后后台自行补投，服务端两次返回的回执一致，只有一轮持久归档。测试继续验证隔离、脱敏、原文回读及重开。
+- Rust 1.98.0 的 `cargo fmt --all -- --check`、`cargo clippy --locked --offline --all-targets -j 3 -- -D warnings`，以及 `python3 -B tools/installer_smoke.py --help` 和 `git diff --check` 均退出 0。Windows 原生客户端安装及退出、生产网络和端到端延迟分布尚待验证。
+
 ## 会话问答 Markdown 排版
 
 2026-12-08，在 Windows、Node.js 24.15.0 和本机 Chrome 上验证。`npm --prefix ui test` 通过 30 项，覆盖会话里的加粗、段内换行、标题、列表、代码块，以及内嵌 HTML 作为文本且图片不加载。设置 `CHROMIUM` 为本机 Chrome、`NODE_PATH` 为 Playwright 所在的 `node_modules` 后，`node ui/scripts/check-console-session-browser.cjs` 和 `node ui/scripts/check-asset-tabs-browser.cjs` 使用合成 HTTP 夹具通过，覆盖 375 像素视口下的会话排版和知识详情的 Markdown／原文切换。运行中的控制台已返回新版 JavaScript 和 CSS，代理就绪接口仍返回 HTTP 200。`cargo +1.98.0 fmt --all -- --check` 与 `cargo +1.98.0 clippy --locked --all-targets -- -D warnings` 均通过。
