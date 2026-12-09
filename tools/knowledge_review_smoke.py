@@ -181,7 +181,7 @@ def exercise(host, admin, temp):
         result=f.publish(update,waiting['revision'])
         assert f.job(result)['result']['version']==2
         assert [x['version'] for x in reader.tool("context_search",query)['hits']]==[2]
-        bundle=reader.tool("context_bundle",{**query,"routes":[{"route":"knowledge"}]})
+        bundle=reader.tool("recall",{**query,"routes":[{"route":"knowledge"}]})
         assert '80 units' in bundle['rendered_context'] and '100 units' not in bundle['rendered_context']
         old=reader.tool("context_get",{"asset_id":asset,"version":1})
         assert '100 units' in old['content']
@@ -362,7 +362,7 @@ def exercise_applicability(host, admin):
     client = Mcp(host.base, f.reader, host.forbidden)
     client.initialize("2025-11-25", "2025-11-25")
     selected = {"query": query, "knowledge_base_id": f.library, "applicability_labels": {"environment": ["test"], "region": ["cn"]}}
-    for name, field in (("context_search", "hits"), ("context_resolve", "sources"), ("context_bundle", "items")):
+    for name, field in (("context_search", "hits"), ("context_resolve", "sources"), ("recall", "items")):
         items = client.tool(name, selected)[field]
         assert len(items) == 1 and items[0]["applicability_labels"] == {"environment": ["test"], "region": ["cn"]}
         filters = {"environment": ["staging", "test"], "region": ["cn", "us"]}
@@ -452,7 +452,7 @@ def exercise_applicability_ranking(binary):
                 for name, extra, field in (
                     ("context_search", {"limit": 1}, "hits"),
                     ("context_resolve", {"budget_tokens": 4096}, "sources"),
-                    ("context_bundle", {"routes": [{"route": "knowledge", "limit": 1}]}, "items"),
+                    ("recall", {"routes": [{"route": "knowledge", "limit": 1}]}, "items"),
                 ):
                     for environment, asset in (("production", target), ("staging", staging), ("test", None)):
                         result = client.tool(name, {**query_args, **extra, "applicability_labels": {"environment": [environment], "region": ["cn"]}})

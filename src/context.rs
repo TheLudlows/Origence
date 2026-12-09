@@ -2,9 +2,10 @@
 //! one fresh relational snapshot after all embedding/native retrieval IO.
 use crate::{
     consolidation::{ConclusionState, MemoryView, effective_date_at},
-    context_retrieval::{ContextCandidate, ContextLimit, ContextRoute, ContextSessionTurn},
+    context_retrieval::{ContextCandidate, ContextRoute, ContextSessionTurn},
     error::{AppError, Result},
     evidence::*,
+    member_memory::MemberMemory,
     service::Service,
     storage::{DomainTx, Permission, StorageError, sqlite::now_ms},
     types::AuthContext,
@@ -102,7 +103,7 @@ impl Service {
                             input
                                 .knowledge_base_id
                                 .filter(|_| kind == ContextRoute::Knowledge),
-                            ContextLimit::Chunks(route.limit),
+                            route.limit,
                         ),
                     )
                     .await?;
@@ -194,6 +195,33 @@ impl Service {
             .iter()
             .filter_map(|item| item.identity.clone())
             .collect();
+        if let Some(accounting) = memory_accounting.as_deref_mut()
+            && input.as_of_ms.is_none()
+            && accounting.candidates < accounting.candidate_limit
+        {
+            // Current private versions have no declared business-time range.
+            let authored = tx
+                .authored_memory_matches(
+                    &query.terms,
+                    accounting.candidate_limit - accounting.candidates,
+                    input.memory_identity.as_ref(),
+                )
+                .await?;
+            if authored.scanned > 0 {
+                *accounting.scanned.get_or_insert(0) += authored.scanned;
+                *accounting.scan_exhausted.get_or_insert(false) |= authored.exhausted;
+            }
+            if authored.exhausted {
+                bundle.warnings.push("Private authored memory recall reached its scan limit; other matching memories may exist.".into());
+            }
+            accounting.candidates += authored.ranked.len();
+            items.extend(
+                authored
+                    .ranked
+                    .into_iter()
+                    .map(|(memory, score)| authored_item(memory, score)),
+            );
+        }
         for candidate in assets {
             let accounting = if candidate.route == ContextRoute::Memory {
                 memory_accounting.as_deref_mut()
@@ -345,6 +373,36 @@ fn asset_item(
         archive_roundtrip: "chunk_supported".into(),
         single_valued: candidate.single_valued,
     })
+}
+
+fn authored_item(memory: MemberMemory, score: usize) -> EvidenceItem {
+    EvidenceItem {
+        applicability_labels: Default::default(),
+        evidence_id: format!("authored_memory:{}:v{}", memory.memory_id, memory.version),
+        route: EvidenceRoute::Memory,
+        retrieval_routes: vec!["authored_lexical_overlap".into()],
+        title: format!(
+            "{} · {}",
+            memory.identity.subject.stable_id, memory.identity.predicate
+        ),
+        content: memory.content,
+        provenance: EvidenceProvenance::AuthoredMemory {
+            memory_id: memory.memory_id,
+            version: memory.version,
+        },
+        identity: Some(memory.identity),
+        normalization_status: "explicit_identity".into(),
+        semantic_status: None,
+        semantic_value: None,
+        conditions: Vec::new(),
+        learning: None,
+        applicability: "unverified".into(),
+        score: score as f64,
+        score_kind: "authored_lexical_overlap".into(),
+        conflict_id: None,
+        archive_roundtrip: "unsupported_authored_memory_reference".into(),
+        single_valued: false,
+    }
 }
 
 fn session_item(turn: ContextSessionTurn, mode: &str) -> EvidenceItem {

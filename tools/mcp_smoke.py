@@ -47,7 +47,7 @@ TOOL_FIELDS = {
         "allow_partial": "boolean", "components": "object",
         "memory_identity": "object", "knowledge_base_id": "string", "applicability_labels": "object",
     },
-    "context_bundle": {
+    "recall": {
         "query": "string", "mode": "string", "allow_partial": "boolean",
         "one_hop_graph": "boolean",
         "budget": "integer", "routes": "array", "memory_identity": "object",
@@ -60,15 +60,11 @@ TOOL_FIELDS = {
         "content": "string", "experience": None, "archive_candidate": "object",
         "idempotency_key": "string",
     },
-    "context_memory_recall": {
-        "query": "string", "identity": "object", "version": "integer", "as_of_ms": "integer",
-        "limit": "integer", "applicability_context": "array",
-    },
+    "context_memory_recall": {"identity": "object", "version": "integer", "as_of_ms": "integer"},
     "context_private_memory_save": {
         "identity": "object", "content": "string",
         "expected_version": "integer", "idempotency_key": "string",
     },
-    "context_private_memory_recall": {"query": "string", "limit": "integer"},
     "context_session": {},
     "context_turn_get": {"turn_id": "string", "include_memory_status": "boolean"},
     "context_turn_archive": {"turn": "object"},
@@ -404,7 +400,7 @@ def check_tools(mcp):
         required = {
             "context_get": ["asset_id"], "context_session": [],
             "context_memory_retain": ["idempotency_key"],
-            "context_memory_recall": [],
+            "context_memory_recall": ["identity"],
             "context_private_memory_save": ["identity", "content", "expected_version", "idempotency_key"],
             "context_turn_get": ["turn_id"], "context_turn_archive": ["turn"],
         }.get(name, ["query"])
@@ -412,9 +408,6 @@ def check_tools(mcp):
                                    closed=name != "context_get")
         if name == "context_private_memory_save":
             memory_identity_schema(root, properties["identity"])
-            continue
-        if name == "context_private_memory_recall":
-            require(nullable(root, properties["limit"]), "private recall limit must be optional")
             continue
         if name == "context_session":
             continue
@@ -452,10 +445,8 @@ def check_tools(mcp):
                           ["job_id", "candidate_id"])
             continue
         if name == "context_memory_recall":
-            require(all(nullable(root, properties[field])
-                        for field in ("query", "identity", "version", "as_of_ms", "limit")),
-                    "long-term recall optional fields no longer accept null")
-            schema_type(root, properties["applicability_context"]["items"], "string")
+            require(all(nullable(root, properties[field]) for field in ("version", "as_of_ms")),
+                    "fact lookup version and business time must be optional")
             memory_identity_schema(root, properties["identity"])
             continue
         require(nullable(root, properties["memory_identity"]), "memory identity no longer accepts null")
@@ -488,7 +479,8 @@ def check_tools(mcp):
                     "bundle per-route defaults changed")
             require(properties["routes"].get("default") == [
                 {"route": route, "limit": 20, "max_bytes": 4000}
-                for route in ("memory", "knowledge", "learning")], "default bundle routes changed")
+                for route in ("memory", "knowledge", "learning", "session")],
+                    "default recall routes changed")
             schema_type(root, properties["applicability_context"]["items"], "string")
     return schemas
 
@@ -510,13 +502,15 @@ def exercise(mcp, asset_id, workspace_id):
     require(resolved["sources"][0]["asset_id"] == asset_id, "MCP resolve cited the wrong asset")
     require(resolved["count"] == len(resolved["rendered_context"].encode("utf-8")) <= 4000,
             "MCP resolve byte budget changed")
-    bundle = mcp.tool("context_bundle", {"query": QUERY, "budget": 4000})
+    bundle = mcp.tool("recall", {"query": QUERY, "budget": 4000})
     require(bundle["workspace_id"] == workspace_id and CONTENT in bundle["rendered_context"],
             "MCP bundle lost workspace scope or content")
     require(len(bundle["items"]) == 1 and bundle["items"][0]["route"] == "memory",
             "MCP bundle returned wrong evidence routes")
-    require(bundle["items"][0]["provenance"]["asset_id"] == asset_id,
-            "MCP bundle cited the wrong asset")
+    provenance = bundle["items"][0]["provenance"]
+    require(provenance["type"] == "asset_chunk" and provenance["asset_id"] == asset_id and
+            provenance["asset_version"] == 2 and provenance["chunk_id"] == hit["chunk_id"],
+            "MCP recall lost the current asset version or cited chunk")
     require(bundle["used_bytes"] == len(bundle["rendered_context"].encode("utf-8")) <= 4000,
             "MCP bundle byte budget changed")
     current = mcp.tool("context_get", {"asset_id": asset_id})
@@ -529,16 +523,6 @@ def exercise(mcp, asset_id, workspace_id):
             "MCP get's explicit workspace scope changed the default lookup")
     empty = mcp.tool("context_search", {"query": "MCPDEFINITELYABSENT"})
     require(empty["hits"] == [], "missing query unexpectedly produced search hits")
-    long_term = mcp.tool("context_memory_recall", {"query": QUERY})
-    require(len(long_term["memories"]) == 1 and
-            long_term["fact_scan_exhausted"] is False and
-            long_term["authored_scan_exhausted"] is False,
-            "unified recall did not return the saved memory")
-    memory = long_term["memories"][0]
-    require(memory["kind"] == "evidence" and memory["memory_id"] == asset_id and
-            memory["version"] == 2 and memory["content"] == CONTENT and
-            memory["citation"]["chunk_id"] == hit["chunk_id"],
-            "unified recall lost the current memory or its citation")
     mcp.error("context_get", {"asset_id": BAD_INPUT}, -32602, "asset_id must be a UUID")
     mcp.error("context_get", {"asset_id": str(uuid.uuid4())}, -32600,
               "NOT_FOUND: resource not found")
@@ -550,7 +534,7 @@ def exercise(mcp, asset_id, workspace_id):
               "INVALID_ARGUMENT: query, mode or limit invalid")
     mcp.error("context_resolve", {"query": QUERY, "budget_tokens": 32001}, -32600,
               "INVALID_ARGUMENT: budget_tokens must be <=32000")
-    mcp.error("context_bundle", {"query": QUERY, "mode": BAD_INPUT}, -32600,
+    mcp.error("recall", {"query": QUERY, "mode": BAD_INPUT}, -32600,
               "INVALID_ARGUMENT: mode or budget invalid")
     mcp.error("context_memory_retain", {"idempotency_key": "missing-source"}, -32600,
               "INVALID_ARGUMENT: submit exactly one of content, experience or archive_candidate")
@@ -560,7 +544,7 @@ def exercise(mcp, asset_id, workspace_id):
     mcp.invalid_arguments("context_search", {"query": QUERY, "unknown_flag": False})
     mcp.invalid_arguments("context_search", {"query": QUERY, "applicability_labels": {"region": []}})
     mcp.invalid_arguments("context_resolve", {"query": 42})
-    mcp.invalid_arguments("context_bundle", {"query": QUERY, "budget": "wrong-type"})
+    mcp.invalid_arguments("recall", {"query": QUERY, "budget": "wrong-type"})
     mcp.invalid_arguments("context_get", {"asset_id": asset_id, "version": "wrong-type"})
     # The same live connection must remain usable after errors.
     require(mcp.tool("context_get", {"asset_id": asset_id})["content"] == CONTENT,
@@ -587,14 +571,14 @@ def exercise_knowledge_bases(host, mcp, other, memory_id):
         require(content in resolved["rendered_context"] and
                 [ref["asset_id"] for ref in resolved["sources"]] == [asset_id],
                 "MCP resolve did not restrict its content and citations to the selected base")
-        bundle = mcp.tool("context_bundle", query)
+        bundle = mcp.tool("recall", query)
         items = [(item["route"], item["provenance"]["asset_id"]) for item in bundle["items"]]
         require(content in bundle["rendered_context"] and len(items) == 2 and
                 set(items) == {("memory", memory_id), ("knowledge", asset_id)},
                 "MCP bundle did not scope knowledge independently of memory")
 
     foreign_query = {"query": QUERY, "knowledge_base_id": next(iter(libraries))}
-    for name in ("context_search", "context_resolve", "context_bundle"):
+    for name in ("context_search", "context_resolve", "recall"):
         other.error(name, foreign_query, -32600, "NOT_FOUND: resource not found")
 
 
@@ -622,7 +606,7 @@ def exercise_global_knowledge(host, mcp, other, admin):
                 "Default Search included another workspace's knowledge")
         require(not other.tool("context_resolve", {**query, "budget_tokens": 4000})["sources"],
                 "Default Resolve cited another workspace's knowledge")
-        require(not other.tool("context_bundle", query)["items"],
+        require(not other.tool("recall", query)["items"],
                 "Default Context Bundle included another workspace's knowledge")
         mcp.error("context_get", {**args, "version": 2}, -32600, "NOT_FOUND: resource not found")
         host.request(review_path, {"decision": "withdraw"})

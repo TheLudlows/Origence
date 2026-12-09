@@ -1,13 +1,11 @@
 //! Explicit member-authored long-term memories.
 use crate::{
     error::{AppError, Result},
-    long_term_memory::{
-        FACT_SCAN_LIMIT, MAX_RECALL_PER_KIND, fact_query_terms, matched_fact_terms,
-    },
+    long_term_memory::{FACT_SCAN_LIMIT, fact_query_terms, matched_fact_terms},
     memory_identity::MemoryIdentity,
     parsing,
     service::{ReadAccess, Service},
-    storage::{Permission, traits::DomainTx},
+    storage::{Permission, sqlite::SqliteTx, traits::DomainTx},
     types::AuthContext,
 };
 use serde::{Deserialize, Serialize};
@@ -22,13 +20,6 @@ pub struct MemberMemoryInput {
     pub identity: MemoryIdentity,
     pub content: String,
     pub expected_version: i32,
-}
-
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct MemberMemoryQuery {
-    pub query: String,
-    pub limit: Option<usize>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -46,10 +37,10 @@ pub struct MemberMemory {
     pub content: String,
 }
 
-#[derive(Debug, Serialize)]
-pub struct MemberMemoryRecall {
-    pub memories: Vec<MemberMemory>,
-    pub scan_exhausted: bool,
+pub(crate) struct AuthoredMemoryMatches {
+    pub(crate) ranked: Vec<(MemberMemory, usize)>,
+    pub(crate) scanned: usize,
+    pub(crate) exhausted: bool,
 }
 
 impl Service {
@@ -188,39 +179,23 @@ impl Service {
         tx.commit().await?;
         Ok(json!({"items":items,"next_after":next}))
     }
+}
 
-    pub async fn recall_member_memories(
-        &self,
-        auth: &AuthContext,
-        input: MemberMemoryQuery,
-    ) -> Result<MemberMemoryRecall> {
-        self.recall_authored_memories(auth, input, None).await
-    }
-
-    pub(crate) async fn recall_authored_memories(
-        &self,
-        auth: &AuthContext,
-        input: MemberMemoryQuery,
+impl SqliteTx {
+    pub(crate) async fn authored_memory_matches(
+        &mut self,
+        lexical: &str,
+        limit: usize,
         identity: Option<&MemoryIdentity>,
-    ) -> Result<MemberMemoryRecall> {
-        let limit = input.limit.unwrap_or(10);
-        if input.query.trim().is_empty()
-            || input.query.len() > MAX_CONTENT_BYTES
-            || !(1..=MAX_RECALL_PER_KIND).contains(&limit)
-        {
-            return Err(AppError::Invalid(
-                "invalid member memory query or limit".into(),
-            ));
-        }
-        let mut tx = self.read(auth, Permission::Read).await?;
-        let owner = tx.private_key_id().await?;
-        let mut candidates = tx
+    ) -> Result<AuthoredMemoryMatches> {
+        let owner = self.private_key_id().await?;
+        let mut candidates = self
             .member_memory_terms(owner, FACT_SCAN_LIMIT + 1, identity)
             .await?;
-        let scan_exhausted = candidates.len() > FACT_SCAN_LIMIT;
+        let exhausted = candidates.len() > FACT_SCAN_LIMIT;
         candidates.truncate(FACT_SCAN_LIMIT);
-        let lexical = parsing::lexical(&input.query);
-        let terms = fact_query_terms(&lexical);
+        let scanned = candidates.len();
+        let terms = fact_query_terms(lexical);
         let mut ranked: Vec<_> = candidates
             .into_iter()
             .filter_map(|(id, body)| {
@@ -229,14 +204,14 @@ impl Service {
             })
             .collect();
         ranked.sort_by(|(a, left), (b, right)| right.cmp(left).then(a.cmp(b)));
-        let mut memories = Vec::new();
-        for (id, _) in ranked.into_iter().take(limit) {
-            memories.push(tx.member_memory(id, Some(owner), None).await?);
+        let mut matches = Vec::new();
+        for (id, score) in ranked.into_iter().take(limit) {
+            matches.push((self.member_memory(id, Some(owner), None).await?, score));
         }
-        tx.commit().await?;
-        Ok(MemberMemoryRecall {
-            memories,
-            scan_exhausted,
+        Ok(AuthoredMemoryMatches {
+            ranked: matches,
+            scanned,
+            exhausted,
         })
     }
 }

@@ -64,7 +64,7 @@ export async function workspaceName(endpoint, token, workspace) {
 }
 
 const requiredTools = [
-  "context_search", "context_resolve", "context_bundle", "context_get",
+  "context_search", "context_resolve", "recall", "context_get",
   "context_session", "context_turn_get", "context_turn_archive",
 ];
 

@@ -310,7 +310,7 @@ async fn graph_257_actual_http_direction_budget_scope_and_paused_withdrawal() {
     );
     for (tool, mut input, body) in [
         ("context_resolve", resolve(8192), &r),
-        ("context_bundle", bundle(8192, 8192), &b),
+        ("recall", bundle(8192, 8192), &b),
     ] {
         let same = mcp(&base, &room.token, tool, input.clone()).await;
         assert_eq!(same["rendered_context"], body["rendered_context"]);
