@@ -87,10 +87,13 @@ same key to confirm the workspace UUID. Use `context_search` in `keyword` mode
 to find a known published item. Pass the hit's `asset_id` and `version` to
 `context_get`. Both clients can run these three checks.
 
-Use `context_resolve` to prepare context for an Agent. Hybrid retrieval can rerank hits using one-hop graph relationships. Use `context_search` for a hit list and `context_bundle` for an evidence bundle with pinned sources and versions.
+Use `recall` for everyday Agent context with pinned sources and versions. With omitted `routes` it searches memory, knowledge,
+Learning, and archived turns owned by the current logical key. The memory route includes current memories explicitly saved by the member.
+Supply `routes` to choose sources. Use `context_search` for hits or `context_resolve` for cited excerpts. Hybrid resolve can rerank hits
+using one-hop graph relationships.
 
-Use `context_private_memory_save` to explicitly save or correct a long-term memory for your member account. Use
-`context_private_memory_recall` to ask a question about your authored private memories. Unified `context_memory_recall` also includes those memories alongside your facts, experiences, and saved evidence. Other keys cannot recall them. [Private memory tool contract](API.en.md#private-member-long-term-memory)
+Use `context_private_memory_save` to save or correct a private memory, then use `recall` to retrieve it by question. Use
+`context_memory_recall` when you know the complete fact identity, with an optional version or business time. [Private memory tool contract](API.en.md#private-member-long-term-memory)
 
 Call `context_skill_discover` explicitly to find published Skills by name or task description. After choosing a hit, use the
 same workspace Key to request its pinned download path. [Skill discovery contract](API.en.md#private-sessions-and-skills)
@@ -155,7 +158,7 @@ with the original `--agent` selection, then restart the terminal and client. Wit
 clear the variable and restart the client. Staged turns can retry if the same configuration is enabled again.
 
 With the 0.6.0 plugin and corresponding server, **Sessions** lists archived Codex and Claude Code threads. Select a thread to read its questions and answers. The hook derives a grouping ID from the native session ID. The private `session` route of
-`context_bundle` can recall synced turns from the same workspace and logical key. They carry unknown
+`recall` can recall synced turns from the same workspace and logical key. They carry unknown
 evidence use. See the [session API](API.en.md#session-archiving-and-idempotent-feedback).
 
 ## Manual MCP setup

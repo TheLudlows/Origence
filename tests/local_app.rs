@@ -1170,11 +1170,10 @@ async fn local_host_http_mcp_models_and_recovery() {
     assert_eq!(
         tool_names,
         std::collections::BTreeSet::from([
-            "context_bundle",
+            "recall",
             "context_get",
             "context_memory_recall",
             "context_memory_retain",
-            "context_private_memory_recall",
             "context_private_memory_save",
             "context_resolve",
             "context_search",
@@ -1227,7 +1226,7 @@ async fn local_host_http_mcp_models_and_recovery() {
         .await
         .unwrap();
     let via_mcp = peer
-        .call(token, None, "context_bundle", context_request.clone())
+        .call(token, None, "recall", context_request.clone())
         .await
         .unwrap();
     assert_eq!(
@@ -1259,8 +1258,7 @@ async fn local_host_http_mcp_models_and_recovery() {
         Err(json!({"http_status":401}))
     );
     assert_eq!(
-        peer.call(token, None, "context_bundle", context_request)
-            .await,
+        peer.call(token, None, "recall", context_request).await,
         Err(json!({"http_status":401}))
     );
     stop(&mut host).await;

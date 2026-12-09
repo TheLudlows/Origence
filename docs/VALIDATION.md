@@ -1,5 +1,47 @@
 # Origence · 当前验证
 
+## 记忆按问题统一召回与精确回读
+
+2026-12-09，在 #263 初始提交 `be1db847a487a1b809914b0bdfebff2096538e34` 上核对旧召回路径和 Rust 调用。仓库内命中为 HTTP/MCP 注册和实现、回归测试、`tools/mcp_smoke.py` 与文档。控制台使用 `/v1/context` 和按 ID 回读，Rust `HostClient` 只提供通用请求，插件没有调用旧路径。此次盘点未使用生产日志或仓库外集成。
+
+用 Linux x86-64、Rust 1.98.0、嵌入式 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` 和新建合成库。真实 HTTP 与 Streamable HTTP MCP 验证了统一召回、两个旧 POST 返回 405、独立 Key 与工作区隔离、轮换和撤销、私有记忆更正及撤回，以及按私有记忆 ID/版本、事实 ID/版本和完整事实身份回读。业务时点与冲突测试显式用相同路由比较 HTTP/MCP，另验证 MCP 默认能同时交付有权读取的会话原文。HTTP 召回含 `Cache-Control: no-store`。
+
+定向 `local` 测试 46/46，事实归纳测试 7/7，MCP schema 单测 3/3。真实进程 MCP 与私有归档两条冒烟通过。使用 `CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0`，复跑命令如下。
+
+```sh
+cargo fmt --all -- --check
+cargo test --locked --offline --test local -j 2 -- mcp_http:: workspace_access:: learning_loop:: evidence_bundle:: local_app::local_host_http_mcp_models_and_recovery --test-threads=1
+cargo test --locked --offline --test memory-consolidation -j 2 -- --test-threads=1
+cargo build --locked --offline --bin origence -j 2
+python3 tools/mcp_smoke.py --local --binary target/debug/origence
+python3 tools/private_archive_smoke.py --binary target/debug/origence
+PYTHONPATH=tools python3 -m unittest tools/test_mcp_schema.py
+cargo clippy --locked --offline --all-targets -j 2 -- -D warnings
+cargo clippy --locked --offline --no-default-features --features host --bin origence -j 2 -- -D warnings
+```
+
+使用外置 `CARGO_TARGET_DIR` 时，将冒烟脚本的二进制参数指向该目录。Windows、独立 AnySeek 服务运行和原生模型客户端专项未跑。
+
+## 日常 MCP recall 与显式保存的私有记忆
+
+2026-12-09，基于主干 `edae199b85681cab6270cdaaf53a1c32489670e3`，用 Linux x86-64、Rust 1.98.0 和嵌入式 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` 的新建合成库验证。实际 Streamable HTTP MCP 的工具列表及默认路由通过，同一 `recall` 请求返回归档问答、已发布记忆和成员显式保存的私有记忆。覆盖同空间其他 Key、跨空间、Key 轮换与撤销、私有记忆更正和撤回、固定版本 HTTP 回读、知识和业务时点限定、预算，以及公用 Rust 接口。
+
+使用 `CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0`。下列命令通过。
+
+```sh
+cargo build --locked --offline --bin origence -j 2
+python3 tools/mcp_smoke.py --local --binary target/debug/origence
+python3 tools/private_archive_smoke.py --binary target/debug/origence
+cargo test --locked --offline --test local mcp_http:: -j 2 -- --test-threads=1
+cargo test --locked --offline --test local evidence_bundle:: -j 2 -- --test-threads=1
+cargo clippy --locked --offline --bin origence -j 2 -- -D warnings
+cargo clippy --locked --offline --no-default-features --features host --bin origence -j 2 -- -D warnings
+cargo fmt --all -- --check
+node --check tools/installer/protocol.mjs
+```
+
+定向 Rust 检查为 MCP 4/4、证据包 12/12。若设置了 `CARGO_TARGET_DIR`，使用该目录下构建出的二进制复跑两条 Python 命令。独立 AnySeek 仅通过 host 编译检查，独立服务运行、Windows 和原生 Agent 模型未验证。
+
 ## 会话问答 Markdown 排版
 
 2026-12-08，在 Windows、Node.js 24.15.0 和本机 Chrome 上验证。`npm --prefix ui test` 通过 30 项，覆盖会话里的加粗、段内换行、标题、列表、代码块，以及内嵌 HTML 作为文本且图片不加载。设置 `CHROMIUM` 为本机 Chrome、`NODE_PATH` 为 Playwright 所在的 `node_modules` 后，`node ui/scripts/check-console-session-browser.cjs` 和 `node ui/scripts/check-asset-tabs-browser.cjs` 使用合成 HTTP 夹具通过，覆盖 375 像素视口下的会话排版和知识详情的 Markdown／原文切换。运行中的控制台已返回新版 JavaScript 和 CSS，代理就绪接口仍返回 HTTP 200。`cargo +1.98.0 fmt --all -- --check` 与 `cargo +1.98.0 clippy --locked --all-targets -- -D warnings` 均通过。

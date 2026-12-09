@@ -4,7 +4,7 @@
 
 ## 范围
 
-本契约定义从记忆、知识、Learning 和显式启用的私有会话轮次只读组装上下文的规则。Skill 包遵循独立读取契约。`Service::evidence_bundle`、HTTP `POST /v1/context` 和 MCP `context_bundle` 使用同一请求和响应。Search/resolve 保留独立契约。Guidance 仍属外部证据，无独立发布生命周期。按 AGENTS.md 的约束，当前面向新建数据库。
+本契约定义从记忆、知识、Learning 和有权读取的私有会话轮次只读组装上下文的规则。Skill 包遵循独立读取契约。`Service::evidence_bundle`、HTTP `POST /v1/context` 和 MCP `recall` 共用请求字段和响应结构。省略 `routes` 时的入口默认值见 [API 说明](../API.md#evidencebundle统一上下文)。Search/resolve 保留独立契约。Guidance 仍属外部证据，无独立发布生命周期。按 AGENTS.md 的约束，当前面向新建数据库。
 
 工程覆盖与 Agent 效果分别验收。夹具只验证测试框架行为。在运行环境、来源绑定和任何必要的供应商、数据或费用授权核实前，真实模型运行标为 **NOT_RUN**。
 
@@ -14,7 +14,8 @@
 
 可选精确记忆身份只约束记忆，包括具有有效来源的同身份冲突证据。历史内容条目版本不会成为当前检索候选。会话引用仍保留归档时实际使用的精确历史版本。
 
-日常上下文的 memory 路由也召回已归纳的事实主题。普通问句复用[长期记忆词项召回](memory-consolidation.md#统一召回)，取最多 32 个查询词项并扫描工作区内最多 512 条事实，返回 `scanned` 和 `scan_exhausted`。提供 `memory_identity` 时按精确身份读取，跳过该扫描。归纳主题优先使用 memory 路由候选名额，剩余名额供原始分块使用。已召回的归纳主题会排除同一完整身份的原始分块，冲突、未知或预算省略时也适用。其他身份仍可参与召回。词项查找独立于原生检索模式。最终授权快照读取各主题的最新版本，核对全部来源，并确认用于匹配的来源仍属于该版本。
+日常上下文的 memory 路由也召回已归纳的事实主题。普通问句复用[长期记忆词项召回](memory-consolidation.md#统一召回)，取最多 32 个查询词项并扫描工作区内最多 512 条事实，返回 `scanned` 和 `scan_exhausted`。提供 `memory_identity` 时按精确身份读取，跳过该扫描。归纳主题优先使用 memory 路由候选名额。省略 `as_of_ms` 时，剩余名额先供匹配词项的当前私有记忆，再供原始分块。
+私有记忆在最终读取快照按逻辑 Key 和可选精确身份匹配，复用最多 512 项的私有记忆扫描，`scanned` 和 `scan_exhausted` 汇总两类扫描。已召回的归纳主题会排除同一完整身份的原始分块，冲突、未知或预算省略时也适用。其他身份仍可参与召回。词项查找独立于原生检索模式。最终授权快照读取各主题的最新版本，核对全部来源，并确认用于匹配的来源仍属于该版本。
 
 [会话归档 API](../API.md#会话归档与幂等反馈) 定义私有检索、权限与覆盖范围。
 
@@ -27,11 +28,13 @@
 `as_of_ms` 指定业务时点（Unix 毫秒，默认当前时间）。`long_term_memory` 来源包含 `memory_id`、`version`、`as_of_ms`、`effective_from_ms`、该时点的 `state`、记录结论变化的 `timeline` 和 `citations`。每条引用含 `source_event_id`、事实生效时点 `effective_at_ms`，以及含原文引文与 UTF-8 半开字节区间的 `statement`。无日期基线和 `unknown` 的 `effective_from_ms` 为 `null`。`current` 提供单值，`conflicting` 和 `unknown` 无选定值。无可见匹配主题时不返回归纳条目。词项命中标为 `unverified`，调用方提供精确身份时标为 `caller_identity_exact_match`。
 
 控制台用工作区 Key 重新读取来源事件，核对原文引文与字节区间后高亮。每次打开均检查当前来源权限与可见性。
+显式保存的私有记忆以 `authored_memory` 引用返回正文、`memory_id` 和 `version`。固定版本用
+`GET /v1/memories/private/{id}?version=N` 回读，由服务端再次核验逻辑 Key 与撤回状态。
 
 已发布的 Learning 提供结论、理由和精确适用条件。原始问答和私有支持记录只对所属逻辑 Key 开放。条件同时保留于正文、条目元数据和引用来源。按调用方上下文精确匹配每个字符串条件，`caller_context_exact_match` 只代表调用方提供了这些字符串。否则适用性明确为 `unverified`。模型不解释、扩大或推断适用条件。
 
 当前归档 API 的 `used_evidence` 只接受 chunk/entity/relation。内容引用可映射为精确分块引用，会话轮次引用无法原样写回。响应、保留会话块和 API 文档明确披露此限制。调用方不能伪造分块 ID 或声称归档覆盖完整。
-归纳事实引用带 `unsupported_long_term_memory_reference` 标记。带日期的记忆查询使用独立上下文入口。
+归纳事实和显式保存记忆分别带 `unsupported_long_term_memory_reference` 和 `unsupported_authored_memory_reference` 标记。带日期的记忆查询使用独立上下文入口。
 
 ## 冲突与预算契约
 

@@ -1,4 +1,4 @@
-//! Member-owned admission and recall for factual and experiential memories.
+//! Long-term memory admission and scoped fact candidate selection.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,26 +8,18 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    consolidation::{ConclusionState, MemoryView, RETAIN_SOURCE_KIND, effective_date_at},
-    context_retrieval::{ContextLimit, ContextRoute},
+    consolidation::{MemoryView, RETAIN_SOURCE_KIND},
     error::{AppError, Result},
-    evidence::{conditions_match, validate_applicability_context},
     jobs::JobPayload,
-    learning::{DirectExperienceInput, ExperiencePublication, ImproveInput, LearningCandidate},
-    memory_identity::MemoryIdentity,
+    learning::{DirectExperienceInput, ImproveInput, LearningCandidate},
     parsing,
     service::{Service, decode},
-    session::{EvidenceKind, UsedEvidence},
-    storage::{
-        DomainTx, Permission, StorageError, WorkItem,
-        sqlite::{SqliteTx, now_ms},
-    },
+    storage::{DomainTx, Permission, StorageError, WorkItem, sqlite::SqliteTx},
     types::{AuthContext, CaptureInput},
 };
 
 pub(crate) const FACT_SCAN_LIMIT: usize = 512;
 const MAX_FACT_QUERY_TERMS: usize = 32;
-pub(crate) const MAX_RECALL_PER_KIND: usize = 20;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged, deny_unknown_fields)]
@@ -62,80 +54,6 @@ pub struct LongTermRetainInput {
     pub content: Option<String>,
     pub experience: Option<ExperienceSource>,
     pub archive_candidate: Option<ArchiveCandidateSelection>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LongTermRecallInput {
-    pub query: String,
-    pub identity: Option<MemoryIdentity>,
-    pub as_of_ms: Option<i64>,
-    pub limit: Option<usize>,
-    #[serde(default)]
-    pub applicability_context: Vec<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Applicability {
-    CallerIdentityExactMatch,
-    CallerContextExactMatch,
-    Unverified,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct FactCitation {
-    pub source_event_id: Uuid,
-    pub byte_start: usize,
-    pub byte_end: usize,
-    pub effective_at_ms: Option<i64>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum RecalledMemory {
-    Evidence {
-        memory_id: Uuid,
-        version: i32,
-        content: String,
-        citation: UsedEvidence,
-    },
-    Authored {
-        memory_id: Uuid,
-        version: i32,
-        identity: MemoryIdentity,
-        content: String,
-    },
-    Fact {
-        memory_id: Uuid,
-        version: i32,
-        identity: MemoryIdentity,
-        state: ConclusionState,
-        applicability: Applicability,
-        citations: Vec<FactCitation>,
-    },
-    Experience {
-        /// The stable ID of the published Learning.
-        memory_id: Uuid,
-        version: i32,
-        statement: String,
-        why: String,
-        conditions: Vec<String>,
-        applicability: Applicability,
-        /// A reference to the published workspace chunk.
-        citation: UsedEvidence,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        publication: Option<ExperiencePublication>,
-    },
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct LongTermRecall {
-    pub as_of_ms: i64,
-    pub memories: Vec<RecalledMemory>,
-    /// The scoped fact scan ended at its limit and more evidence rows exist.
-    pub fact_scan_exhausted: bool,
-    pub authored_scan_exhausted: bool,
 }
 
 pub(crate) struct FactSearchRow {
@@ -207,34 +125,6 @@ fn rank_facts(rows: Vec<FactSearchRow>, terms: &str) -> Vec<(Uuid, FactMatch)> {
         right.score.cmp(&left.score).then(left_id.cmp(right_id))
     });
     ranked
-}
-
-fn recalled_fact(view: MemoryView, as_of_ms: i64, applicability: Applicability) -> RecalledMemory {
-    let date = effective_date_at(
-        view.evidence
-            .iter()
-            .map(|evidence| evidence.effective_at_ms),
-        as_of_ms,
-    );
-    let citations = view
-        .evidence
-        .into_iter()
-        .filter(|evidence| Some(evidence.effective_at_ms) == date)
-        .map(|evidence| FactCitation {
-            source_event_id: evidence.source_event_id,
-            byte_start: evidence.statement.byte_start,
-            byte_end: evidence.statement.byte_end,
-            effective_at_ms: evidence.effective_at_ms,
-        })
-        .collect();
-    RecalledMemory::Fact {
-        memory_id: view.memory_id,
-        version: view.version,
-        identity: view.identity,
-        state: view.state,
-        applicability,
-        citations,
-    }
 }
 
 impl Service {
@@ -437,167 +327,5 @@ impl Service {
         )
         .await?;
         Ok((asset, source, job))
-    }
-
-    /// Retrieve both memory kinds with one query and one final authorized
-    /// snapshot. Text matches discover candidates; only caller conditions can
-    /// establish exact applicability matches.
-    pub async fn recall_long_term_memories(
-        &self,
-        auth: &AuthContext,
-        input: LongTermRecallInput,
-    ) -> Result<LongTermRecall> {
-        let limit = input.limit.unwrap_or(10);
-        if !(1..=MAX_RECALL_PER_KIND).contains(&limit) {
-            return Err(AppError::Invalid(
-                "memory recall limit must be 1 to 20".into(),
-            ));
-        }
-        validate_applicability_context(&input.applicability_context)
-            .map_err(|error| AppError::Invalid(error.into()))?;
-        if let Some(identity) = &input.identity {
-            identity
-                .validate()
-                .map_err(|_| AppError::Invalid("invalid memory identity".into()))?;
-        }
-        let as_of_ms = input.as_of_ms.unwrap_or_else(now_ms);
-        let query = self
-            .prepare_context_query(auth, &input.query, "keyword", false)
-            .await?;
-        let facts = if input.identity.is_none() {
-            self.search_long_term_facts(auth, &query.terms).await?
-        } else {
-            FactSearch::default()
-        };
-        let experiences = self
-            .context_candidates(
-                auth,
-                &query,
-                ContextRoute::Learning,
-                None,
-                None,
-                ContextLimit::Assets(limit),
-            )
-            .await?;
-        let evidence = self
-            .context_candidates(
-                auth,
-                &query,
-                ContextRoute::Memory,
-                input.identity.as_ref(),
-                None,
-                ContextLimit::Assets(limit),
-            )
-            .await?;
-        let authored = self
-            .recall_authored_memories(
-                auth,
-                crate::member_memory::MemberMemoryQuery {
-                    query: input.query.clone(),
-                    limit: Some(limit),
-                },
-                input.identity.as_ref(),
-            )
-            .await?;
-        let mut tx = self.read(auth, Permission::Read).await?;
-        tx.verify_native_candidates(&experiences.ranked_native)
-            .await?;
-        tx.verify_native_candidates(&evidence.ranked_native).await?;
-        let mut memories = Vec::new();
-        if let Some(identity) = &input.identity {
-            if let Some(view) = tx.long_term_memory(identity, None, as_of_ms).await? {
-                memories.push(recalled_fact(
-                    view,
-                    as_of_ms,
-                    Applicability::CallerIdentityExactMatch,
-                ));
-            }
-        } else {
-            for (id, matched) in facts.ranked {
-                if let Some(view) = tx.refresh_long_term_fact(id, &matched, as_of_ms).await? {
-                    memories.push(recalled_fact(view, as_of_ms, Applicability::Unverified));
-                    if memories.len() == limit {
-                        break;
-                    }
-                }
-            }
-        }
-        for candidate in experiences.candidates {
-            let fresh = tx.refresh_context_candidate(candidate, None).await?;
-            let learning = fresh
-                .learning
-                .ok_or_else(|| AppError::Conflict("experience metadata unavailable".into()))?;
-            let applicability =
-                if conditions_match(&learning.conditions, &input.applicability_context) {
-                    Applicability::CallerContextExactMatch
-                } else {
-                    Applicability::Unverified
-                };
-            memories.push(RecalledMemory::Experience {
-                memory_id: learning.learning_id,
-                version: fresh.hit.version,
-                statement: learning.statement,
-                why: learning.why,
-                conditions: learning.conditions,
-                applicability,
-                publication: learning.publication,
-                citation: UsedEvidence {
-                    kind: EvidenceKind::Chunk,
-                    id: fresh.hit.chunk_id,
-                    asset_id: fresh.hit.asset_id,
-                    asset_version: fresh.hit.version,
-                    chunk_id: fresh.hit.chunk_id,
-                },
-            });
-        }
-        for candidate in evidence.candidates {
-            let fresh = tx
-                .refresh_context_candidate(candidate, input.identity.as_ref())
-                .await?;
-            if fresh.hit.identity.as_ref().is_some_and(|identity| memories.iter().any(|memory| matches!(memory, RecalledMemory::Fact { identity: fact, .. } if fact == identity))) { continue; }
-            memories.push(RecalledMemory::Evidence {
-                memory_id: fresh.hit.asset_id,
-                version: fresh.hit.version,
-                content: fresh.hit.content,
-                citation: UsedEvidence {
-                    kind: EvidenceKind::Chunk,
-                    id: fresh.hit.chunk_id,
-                    asset_id: fresh.hit.asset_id,
-                    asset_version: fresh.hit.version,
-                    chunk_id: fresh.hit.chunk_id,
-                },
-            });
-        }
-        let owner = tx.private_key_id().await?;
-        for memory in authored.memories {
-            if input
-                .identity
-                .as_ref()
-                .is_some_and(|identity| identity != &memory.identity)
-            {
-                continue;
-            }
-            let current = match tx.member_memory(memory.memory_id, Some(owner), None).await {
-                Ok(current) => current,
-                Err(crate::storage::StorageError::NotFound) => continue,
-                Err(error) => return Err(error.into()),
-            };
-            if current.version != memory.version {
-                continue;
-            }
-            memories.push(RecalledMemory::Authored {
-                memory_id: current.memory_id,
-                version: current.version,
-                identity: current.identity,
-                content: current.content,
-            });
-        }
-        tx.commit().await?;
-        Ok(LongTermRecall {
-            as_of_ms,
-            memories,
-            fact_scan_exhausted: facts.exhausted,
-            authored_scan_exhausted: authored.scan_exhausted,
-        })
     }
 }

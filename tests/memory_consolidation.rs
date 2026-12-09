@@ -290,7 +290,7 @@ async fn ordinary_context_recall_keeps_dated_conclusions_and_citations_together(
                 .unwrap()
         }
     };
-    let mcp_ask = |time, budget| {
+    let mcp_ask = |arguments: Value| {
         let request = client
             .post(format!("{base}/mcp"))
             .bearer_auth(&fixture.token)
@@ -298,7 +298,7 @@ async fn ordinary_context_recall_keeps_dated_conclusions_and_citations_together(
             .header("MCP-Protocol-Version", "2025-11-25")
             .json(
                 &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
-                    "name":"context_bundle","arguments":args(time, budget)
+                    "name":"recall","arguments":arguments
                 }}),
             );
         async move {
@@ -314,6 +314,12 @@ async fn ordinary_context_recall_keeps_dated_conclusions_and_citations_together(
             serde_json::from_str::<Value>(reply["result"]["content"][0]["text"].as_str().unwrap())
                 .unwrap()
         }
+    };
+    let mcp_http_scope = |time, budget| {
+        let mut arguments = args(time, budget);
+        arguments["routes"] =
+            json!([{"route":"memory"},{"route":"knowledge"},{"route":"learning"}]);
+        mcp_ask(arguments)
     };
     let nothing = ask(&fixture.token, DECEMBER_START, 4000).await;
     assert_eq!(nothing["items"], json!([]));
@@ -403,7 +409,7 @@ async fn ordinary_context_recall_keeps_dated_conclusions_and_citations_together(
         (END_OF_NOVEMBER, &before),
         (DECEMBER_START, &after),
     ] {
-        assert_eq!(mcp_ask(time, 4000).await["items"], bundle["items"]);
+        assert_eq!(mcp_http_scope(time, 4000).await["items"], bundle["items"]);
         assert_eq!(bundle["items"].as_array().unwrap().len(), 1);
         assert!(!bundle.to_string().contains("160元"));
     }
@@ -429,6 +435,13 @@ async fn ordinary_context_recall_keeps_dated_conclusions_and_citations_together(
         .await
         .unwrap();
     assert_eq!(archive.status(), 200);
+    let mcp_default = mcp_ask(args(DECEMBER_START, 8000)).await;
+    assert_eq!(mcp_default["items"].as_array().unwrap().len(), 2);
+    assert_current(&mcp_default["items"][0]["provenance"], "80 元");
+    assert_eq!(
+        mcp_default["items"][1]["provenance"]["turn_id"],
+        json!(turn_id)
+    );
     for (date, expected) in [(END_OF_NOVEMBER, "100 元"), (DECEMBER_START, "80 元")] {
         let mut mixed = args(date, 8000);
         mixed["routes"] = json!([{"route":"memory"},{"route":"session"}]);
@@ -488,7 +501,7 @@ async fn ordinary_context_recall_keeps_dated_conclusions_and_citations_together(
         json!([conflicting["items"][0]["evidence_id"]])
     );
     assert_eq!(conflicting["omitted_conflict_groups"], 0);
-    let mcp_conflict = mcp_ask(DECEMBER_START, 4000).await;
+    let mcp_conflict = mcp_http_scope(DECEMBER_START, 4000).await;
     assert_eq!(mcp_conflict["items"], conflicting["items"]);
     assert_eq!(mcp_conflict["conflicts"], conflicting["conflicts"]);
     assert_eq!(
@@ -508,7 +521,7 @@ async fn ordinary_context_recall_keeps_dated_conclusions_and_citations_together(
     assert_eq!(omitted["rendered_context"], "");
     assert_eq!(omitted["conflicts"], json!([]));
     assert_eq!(omitted["omitted_conflict_groups"], 1);
-    let mcp_omitted = mcp_ask(DECEMBER_START, legacy_bytes).await;
+    let mcp_omitted = mcp_http_scope(DECEMBER_START, legacy_bytes).await;
     assert_eq!(mcp_omitted["items"], omitted["items"]);
     assert_eq!(mcp_omitted["omitted_conflict_groups"], 1);
 
