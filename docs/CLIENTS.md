@@ -88,7 +88,9 @@ codex mcp add origence --url "$env:OC_SERVER_URL/mcp" --bearer-token-env-var OC_
 需要按名称或任务描述查找已发布 Skill 时，显式调用 `context_skill_discover`。选定命中项后，使用同一工作区 Key
 请求该项的固定版本下载路径。[Skill 发现合同](API.md#私有会话与-skill)
 
-给 Agent 准备上下文用 `context_resolve`。混合检索可用一跳图调整候选排序。需要候选列表用 `context_search`，需要固定来源和版本的证据包用 `context_bundle`。
+给日常 Agent 准备可追溯上下文时用 `recall`。省略 `routes` 时一起查记忆、知识、Learning 和当前 Key
+有权读取的会话原文。`memory` 包含成员显式保存的当前私有记忆。显式指定 `routes` 可限定来源。
+需要候选列表用 `context_search`，需要带引用的检索摘录用 `context_resolve`，其混合检索可用一跳图调整候选排序。
 
 需要为自己的 Key 保留明确选定的事实或经验时，调用 `context_memory_retain`。提交会话反馈提炼经验时，提供自己的私有会话 ID、稳定的 `improve_id` 和明确适用条件。重试沿用原 `idempotency_key` 及负载。记录反馈后，提炼须单独发起。统一召回同时包括自己的归纳事实、经验、已保存的原始记忆和明确保存的私有记忆。[长期记忆契约](contracts/memory-consolidation.md)
 
@@ -136,7 +138,7 @@ Windows 使用插件数据目录继承的 ACL。
 安装器配置可用 `origence-setup install --no-turn-sync` 暂停（传入原来的 `--agent` 选项），然后重启终端和客户端。
 手工配置可清空变量并重启客户端。已暂存的问答会在同一配置再次启用时重试。
 
-使用 0.6.0 插件与对应版本的服务端，控制台按 Codex 或 Claude Code 聊天线程列出已归档会话，点开可查看问答。Hook 从原生会话标识派生分组 ID。已保存的问答仍可由同一工作区和逻辑 Key 通过 `context_bundle` 的私有 `session` 路线召回。
+使用 0.6.0 插件与对应版本的服务端，控制台按 Codex 或 Claude Code 聊天线程列出已归档会话，点开可查看问答。Hook 从原生会话标识派生分组 ID。已保存的问答仍可由同一工作区和逻辑 Key 通过 `recall` 的私有 `session` 路线召回。
 同步问答的证据使用状态为 `unknown`。见[归档契约](API.md#会话归档与幂等反馈)。
 
 ## 手工 MCP 接入

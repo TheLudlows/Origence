@@ -298,7 +298,7 @@ async fn ordinary_context_recall_keeps_dated_conclusions_and_citations_together(
             .header("MCP-Protocol-Version", "2025-11-25")
             .json(
                 &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
-                    "name":"context_bundle","arguments":args(time, budget)
+                    "name":"recall","arguments":args(time, budget)
                 }}),
             );
         async move {

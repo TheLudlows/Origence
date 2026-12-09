@@ -47,7 +47,7 @@ TOOL_FIELDS = {
         "allow_partial": "boolean", "components": "object",
         "memory_identity": "object", "knowledge_base_id": "string", "applicability_labels": "object",
     },
-    "context_bundle": {
+    "recall": {
         "query": "string", "mode": "string", "allow_partial": "boolean",
         "one_hop_graph": "boolean",
         "budget": "integer", "routes": "array", "memory_identity": "object",
@@ -488,7 +488,8 @@ def check_tools(mcp):
                     "bundle per-route defaults changed")
             require(properties["routes"].get("default") == [
                 {"route": route, "limit": 20, "max_bytes": 4000}
-                for route in ("memory", "knowledge", "learning")], "default bundle routes changed")
+                for route in ("memory", "knowledge", "learning", "session")],
+                    "default recall routes changed")
             schema_type(root, properties["applicability_context"]["items"], "string")
     return schemas
 
@@ -510,7 +511,7 @@ def exercise(mcp, asset_id, workspace_id):
     require(resolved["sources"][0]["asset_id"] == asset_id, "MCP resolve cited the wrong asset")
     require(resolved["count"] == len(resolved["rendered_context"].encode("utf-8")) <= 4000,
             "MCP resolve byte budget changed")
-    bundle = mcp.tool("context_bundle", {"query": QUERY, "budget": 4000})
+    bundle = mcp.tool("recall", {"query": QUERY, "budget": 4000})
     require(bundle["workspace_id"] == workspace_id and CONTENT in bundle["rendered_context"],
             "MCP bundle lost workspace scope or content")
     require(len(bundle["items"]) == 1 and bundle["items"][0]["route"] == "memory",
@@ -550,7 +551,7 @@ def exercise(mcp, asset_id, workspace_id):
               "INVALID_ARGUMENT: query, mode or limit invalid")
     mcp.error("context_resolve", {"query": QUERY, "budget_tokens": 32001}, -32600,
               "INVALID_ARGUMENT: budget_tokens must be <=32000")
-    mcp.error("context_bundle", {"query": QUERY, "mode": BAD_INPUT}, -32600,
+    mcp.error("recall", {"query": QUERY, "mode": BAD_INPUT}, -32600,
               "INVALID_ARGUMENT: mode or budget invalid")
     mcp.error("context_memory_retain", {"idempotency_key": "missing-source"}, -32600,
               "INVALID_ARGUMENT: submit exactly one of content, experience or archive_candidate")
@@ -560,7 +561,7 @@ def exercise(mcp, asset_id, workspace_id):
     mcp.invalid_arguments("context_search", {"query": QUERY, "unknown_flag": False})
     mcp.invalid_arguments("context_search", {"query": QUERY, "applicability_labels": {"region": []}})
     mcp.invalid_arguments("context_resolve", {"query": 42})
-    mcp.invalid_arguments("context_bundle", {"query": QUERY, "budget": "wrong-type"})
+    mcp.invalid_arguments("recall", {"query": QUERY, "budget": "wrong-type"})
     mcp.invalid_arguments("context_get", {"asset_id": asset_id, "version": "wrong-type"})
     # The same live connection must remain usable after errors.
     require(mcp.tool("context_get", {"asset_id": asset_id})["content"] == CONTENT,
@@ -587,14 +588,14 @@ def exercise_knowledge_bases(host, mcp, other, memory_id):
         require(content in resolved["rendered_context"] and
                 [ref["asset_id"] for ref in resolved["sources"]] == [asset_id],
                 "MCP resolve did not restrict its content and citations to the selected base")
-        bundle = mcp.tool("context_bundle", query)
+        bundle = mcp.tool("recall", query)
         items = [(item["route"], item["provenance"]["asset_id"]) for item in bundle["items"]]
         require(content in bundle["rendered_context"] and len(items) == 2 and
                 set(items) == {("memory", memory_id), ("knowledge", asset_id)},
                 "MCP bundle did not scope knowledge independently of memory")
 
     foreign_query = {"query": QUERY, "knowledge_base_id": next(iter(libraries))}
-    for name in ("context_search", "context_resolve", "context_bundle"):
+    for name in ("context_search", "context_resolve", "recall"):
         other.error(name, foreign_query, -32600, "NOT_FOUND: resource not found")
 
 
@@ -622,7 +623,7 @@ def exercise_global_knowledge(host, mcp, other, admin):
                 "Default Search included another workspace's knowledge")
         require(not other.tool("context_resolve", {**query, "budget_tokens": 4000})["sources"],
                 "Default Resolve cited another workspace's knowledge")
-        require(not other.tool("context_bundle", query)["items"],
+        require(not other.tool("recall", query)["items"],
                 "Default Context Bundle included another workspace's knowledge")
         mcp.error("context_get", {**args, "version": 2}, -32600, "NOT_FOUND: resource not found")
         host.request(review_path, {"decision": "withdraw"})

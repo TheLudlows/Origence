@@ -195,7 +195,7 @@ async fn streamable_http_negotiates_and_checks_auth_host_origin_method_and_size(
         "context_memory_retain",
         "context_memory_recall",
         "context_get",
-        "context_bundle",
+        "recall",
     ] {
         assert!(
             tools["result"]["tools"]
@@ -346,17 +346,62 @@ async fn private_memory_tools_use_only_the_authenticated_member_and_current_vers
         .unwrap();
     assert_ne!(other_receipt["memory_id"], receipt["memory_id"]);
 
-    for (tool, field) in [
-        ("context_search", "hits"),
-        ("context_resolve", "sources"),
-        ("context_bundle", "items"),
-    ] {
+    for (tool, field) in [("context_search", "hits"), ("context_resolve", "sources")] {
         let ordinary = peer
             .call(&owner.token, None, tool, json!({"query":"Atlas briefing"}))
             .await
             .unwrap();
         assert_eq!(ordinary[field], json!([]), "{tool}");
     }
+    let daily_query = json!({"query":"Atlas briefing"});
+    let daily = peer
+        .call(&owner.token, None, "recall", daily_query.clone())
+        .await
+        .unwrap();
+    assert_eq!(daily["items"].as_array().unwrap().len(), 1);
+    assert_eq!(daily["items"][0]["content"], create["content"]);
+    assert_eq!(
+        daily["items"][0]["provenance"],
+        json!({
+            "type":"authored_memory","memory_id":receipt["memory_id"],"version":1
+        })
+    );
+
+    let auth = service.auth(&owner.token).await.unwrap();
+    let library = service
+        .evidence_bundle(&auth, serde_json::from_value(daily_query.clone()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(serde_json::to_value(library.items).unwrap(), daily["items"]);
+
+    for (key, expected) in [
+        (&member, Some(&other_receipt["memory_id"])),
+        (&outsider, None),
+    ] {
+        let own = peer
+            .call(&key.token, None, "recall", daily_query.clone())
+            .await
+            .unwrap();
+        let items = own["items"].as_array().unwrap();
+        assert_eq!(items.len(), usize::from(expected.is_some()));
+        assert_eq!(
+            items.first().map(|item| &item["provenance"]["memory_id"]),
+            expected,
+        );
+    }
+    for scoped in [
+        json!({"query":"Atlas briefing","routes":[{"route":"knowledge"}]}),
+        json!({"query":"Atlas briefing","as_of_ms":0}),
+        json!({"query":"Atlas briefing","budget":1}),
+    ] {
+        let result = peer
+            .call(&owner.token, None, "recall", scoped)
+            .await
+            .unwrap();
+        assert_eq!(result["items"], json!([]));
+        assert_eq!(result["rendered_context"], "");
+    }
+
     let unified = peer
         .call(
             &owner.token,
@@ -450,6 +495,85 @@ async fn private_memory_tools_use_only_the_authenticated_member_and_current_vers
     assert_eq!(exact["memories"].as_array().unwrap().len(), 1);
     assert_eq!(exact["memories"][0]["memory_id"], receipt["memory_id"]);
     assert_eq!(exact["memories"][0]["version"], 2);
+
+    let exact_daily = json!({
+        "query":"Atlas briefing extra",
+        "routes":[{"route":"memory","limit":1}],
+        "memory_identity":update["identity"],
+    });
+    let latest = peer
+        .call(token, None, "recall", exact_daily.clone())
+        .await
+        .unwrap();
+    assert_eq!(latest["items"].as_array().unwrap().len(), 1);
+    assert_eq!(latest["items"][0]["content"], update["content"]);
+    assert_eq!(
+        latest["items"][0]["provenance"],
+        json!({
+            "type":"authored_memory","memory_id":receipt["memory_id"],"version":2
+        })
+    );
+    assert!(
+        !latest["rendered_context"]
+            .as_str()
+            .unwrap()
+            .contains("morning")
+    );
+
+    let memory_url = format!(
+        "{}/v1/memories/private/{}",
+        peer.url.trim_end_matches("/mcp"),
+        receipt["memory_id"].as_str().unwrap(),
+    );
+    let fixed: Value = peer
+        .client
+        .get(&memory_url)
+        .query(&[("version", 1)])
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(fixed["version"], 1);
+    assert_eq!(fixed["content"], "Atlas briefing is in the morning.");
+    assert_eq!(
+        peer.client
+            .get(&memory_url)
+            .query(&[("version", 1)])
+            .bearer_auth(&member.token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND,
+    );
+    peer.client
+        .delete(&memory_url)
+        .header("Idempotency-Key", "atlas-withdraw")
+        .bearer_auth(token)
+        .json(&json!({"expected_version":2}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let withdrawn = peer.call(token, None, "recall", exact_daily).await.unwrap();
+    assert_eq!(withdrawn["items"], json!([]));
+    assert_eq!(
+        peer.client
+            .get(&memory_url)
+            .query(&[("version", 1)])
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND,
+    );
 
     let administrator = store.rotate_deployment_admin().await.unwrap();
     service

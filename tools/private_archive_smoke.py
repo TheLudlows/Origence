@@ -307,6 +307,24 @@ def run_contract(binary, root, model, anyseek):
             mcp.initialize("2025-11-25", "2025-11-25")
             assert mcp.tool("context_turn_get", {"turn_id": turn["turn_id"]})["answer"] == ANSWER
             assert mcp.tool("context_turn_archive", {"turn": turn}) == saved[0]
+            ordinary_query = {"query": MARKER}
+            ordinary_bundle = mcp.tool("recall", ordinary_query)
+            assert [r["route"] for r in ordinary_bundle["routes"]] == [
+                "memory", "knowledge", "learning", "session",
+            ]
+            assert len(ordinary_bundle["items"]) == 1 and ANSWER in ordinary_bundle["rendered_context"]
+            provenance = ordinary_bundle["items"][0]["provenance"]
+            assert (provenance["type"], provenance["session_id"], provenance["turn_id"],
+                    provenance["source_event_id"]) == (
+                "session_turn", session, turn["turn_id"], saved[0]["source_event_id"],
+            )
+            assert host.request("/v1/context", ordinary_query)["items"] == []
+            explicit_memory = dict(ordinary_query, routes=[{"route": "memory"}])
+            assert mcp.tool("recall", explicit_memory)["items"] == []
+            for other_key in (peer_key, foreign["token"]):
+                other_mcp = Mcp(host.base, other_key, forbidden)
+                other_mcp.initialize("2025-11-25", "2025-11-25")
+                assert other_mcp.tool("recall", ordinary_query)["items"] == []
             expect(request(host.base, route, "POST", token, dict(turn, answer="Changed synthetic answer")), 409)
             source = uuid.UUID(saved[0]["source_event_id"]).bytes
             with database(directory) as db:
@@ -328,6 +346,23 @@ def run_contract(binary, root, model, anyseek):
             })
             wait_for(lambda: host.request(f"/v1/jobs/{shared['job_id']}")["state"] == "completed")
             assert host.request("/v1/search", {"query": "banana"})["hits"]
+            saved_memory = mcp.tool("context_private_memory_save", {
+                "idempotency_key": "authored-in-recall", "expected_version": 0,
+                "identity": {"subject": {"kind": "service", "stable_id": "archive-smoke"},
+                             "predicate": "fixture.preference"},
+                "content": "Café synthetic private preference.",
+            })
+            mixed_default = mcp.tool("recall", {"query": "Café"})
+            assert {item["provenance"]["type"] for item in mixed_default["items"]} == {
+                "asset_chunk", "authored_memory", "session_turn",
+            }
+            selected = mcp.tool("recall", {
+                "query": "Café", "applicability_labels": {"environment": ["production"]},
+            })
+            assert [r["route"] for r in selected["routes"]] == ["knowledge"]
+            assert selected["items"] == []
+            host.request(f"/v1/memories/private/{saved_memory['memory_id']}",
+                         {"expected_version": saved_memory["version"]}, method="DELETE")
             empty = host.request("/v1/search", {"query": MARKER})
             assert empty["hits"] == []
             expect(request(host.base, route + "/" + turn["turn_id"], token=foreign["token"]), 404)

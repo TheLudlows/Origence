@@ -842,7 +842,7 @@ async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
         .call(
             &token,
             None,
-            "context_bundle",
+            "recall",
             json!({"query":"parsers","as_of_ms":1796083200000_i64,"budget":32000,
                 "routes":[{"route":"memory"},{"route":"learning","max_bytes":32000},{"route":"session"}]}),
         )
