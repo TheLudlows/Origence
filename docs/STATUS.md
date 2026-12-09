@@ -74,7 +74,7 @@ SQLite 保存不可变经验候选。私有会话正文从 AnySeek 读取。
 
 Claude Code 和 Codex 插件通过 Origence 服务端的 `/mcp` 检索和调用工具。检索无需安装本地 Origence。服务端按请求校验凭据和工作区权限，未指定工作区时使用凭据的默认工作区。
 `recall` 省略 `routes` 时也查同一逻辑 Key 的原始会话。当前显式保存的私有记忆在 `memory` 路由按版本交付。
-两个插件共用 Node.js Hook，只负责可选的私有问答归档。见[客户端接入](CLIENTS.md#直连-http-mcp)与[验证](VALIDATION.md)。
+两个插件共用 Node.js Hook 执行可选的私有问答归档。启用项目级查证后，可显式请求私有历史或当前发布来源，选择只看来源时在模型生成前结束本轮。见[客户端接入](CLIENTS.md#直连-http-mcp)与[验证](VALIDATION.md)。
 
 
 ## 客户端会话归档
