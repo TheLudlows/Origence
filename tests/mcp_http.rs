@@ -229,7 +229,7 @@ async fn private_memory_tools_use_only_the_authenticated_member_and_current_vers
     let peer = Peer::start(service.clone(), McpHttpConfig::default()).await;
 
     let save = "context_private_memory_save";
-    let recall = "context_private_memory_recall";
+    let recall = "recall";
     let listing: Value = peer
         .post(rpc("tools/list", json!({})))
         .bearer_auth(&owner.token)
@@ -247,7 +247,11 @@ async fn private_memory_tools_use_only_the_authenticated_member_and_current_vers
             &["content", "expected_version", "idempotency_key", "identity"][..],
             &["content", "expected_version", "idempotency_key", "identity"][..],
         ),
-        (recall, &["limit", "query"][..], &["query"][..]),
+        (
+            "context_memory_recall",
+            &["as_of_ms", "identity", "version"][..],
+            &["identity"][..],
+        ),
     ] {
         let schema = &listing["result"]["tools"]
             .as_array()
@@ -276,7 +280,10 @@ async fn private_memory_tools_use_only_the_authenticated_member_and_current_vers
         );
     }
 
-    let question = json!({"query":"When is the Atlas briefing?", "limit":1});
+    let question = json!({
+        "query":"When is the Atlas briefing?",
+        "routes":[{"route":"memory","limit":1}]
+    });
     let create = json!({
         "idempotency_key":"atlas-v1", "expected_version":0,
         "identity":{"subject":{"kind":"service","stable_id":"atlas"},"predicate":"briefing.time"},
@@ -295,6 +302,7 @@ async fn private_memory_tools_use_only_the_authenticated_member_and_current_vers
         (save, foreign_owner),
         (save, inferred_owner),
         (save, incomplete),
+        ("context_memory_recall", json!({"query":"Atlas briefing"})),
         (
             recall,
             json!({"query":"Atlas briefing","owner_logical_key_id":owner.key_id}),
@@ -316,18 +324,18 @@ async fn private_memory_tools_use_only_the_authenticated_member_and_current_vers
         .call(&owner.token, None, recall, question.clone())
         .await
         .unwrap();
-    assert_eq!(found["memories"][0]["memory_id"], receipt["memory_id"]);
+    assert_eq!(found["items"].as_array().unwrap().len(), 1);
     assert_eq!(
-        found["memories"][0]["owner_logical_key_id"],
-        json!(owner.key_id)
+        found["items"][0]["provenance"],
+        json!({"type":"authored_memory","memory_id":receipt["memory_id"],"version":1})
     );
-    assert_eq!(found["memories"][0]["content"], create["content"]);
+    assert_eq!(found["items"][0]["content"], create["content"]);
     for key in [&member, &outsider] {
         let result = peer
             .call(&key.token, None, recall, question.clone())
             .await
             .unwrap();
-        assert_eq!(result["memories"], json!([]));
+        assert_eq!(result["items"], json!([]));
     }
     assert_eq!(
         peer.call(
@@ -402,33 +410,6 @@ async fn private_memory_tools_use_only_the_authenticated_member_and_current_vers
         assert_eq!(result["rendered_context"], "");
     }
 
-    let unified = peer
-        .call(
-            &owner.token,
-            None,
-            "context_memory_recall",
-            json!({"query":"Atlas briefing"}),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        unified["memories"],
-        json!([{"kind":"authored","memory_id":receipt["memory_id"],"version":1,"identity":{"subject":{"kind":"service","stable_id":"atlas"},"predicate":"briefing.time","context":{}},"content":"Atlas briefing is in the morning."}])
-    );
-    let member_unified = peer
-        .call(
-            &member.token,
-            None,
-            "context_memory_recall",
-            json!({"query":"Atlas briefing"}),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        member_unified["memories"][0]["memory_id"],
-        other_receipt["memory_id"]
-    );
-
     let replacement = store
         .rotate_workspace_key(scope, owner.key_id)
         .await
@@ -477,25 +458,16 @@ async fn private_memory_tools_use_only_the_authenticated_member_and_current_vers
         .call(token, None, recall, question.clone())
         .await
         .unwrap();
-    assert_eq!(recalled["memories"][0]["version"], 2);
-    assert_eq!(recalled["memories"][0]["content"], update["content"]);
     assert_eq!(
-        recalled["memories"][0]["owner_logical_key_id"],
-        json!(owner.key_id)
+        recalled["items"][0]["provenance"],
+        json!({"type":"authored_memory","memory_id":receipt["memory_id"],"version":2})
     );
+    assert_eq!(recalled["items"][0]["content"], update["content"]);
     peer.call(token, None, save, json!({
         "idempotency_key":"atlas-distractor", "expected_version":0,
         "identity":{"subject":{"kind":"service","stable_id":"atlas-distractor"},"predicate":"briefing.time"},
         "content":"Atlas briefing extra"
     })).await.unwrap();
-    let exact = peer.call(token, None, "context_memory_recall", json!({
-        "query":"Atlas briefing extra", "limit":1,
-        "identity":{"subject":{"kind":"service","stable_id":"atlas"},"predicate":"briefing.time"}
-    })).await.unwrap();
-    assert_eq!(exact["memories"].as_array().unwrap().len(), 1);
-    assert_eq!(exact["memories"][0]["memory_id"], receipt["memory_id"]);
-    assert_eq!(exact["memories"][0]["version"], 2);
-
     let exact_daily = json!({
         "query":"Atlas briefing extra",
         "routes":[{"route":"memory","limit":1}],
@@ -589,7 +561,7 @@ async fn private_memory_tools_use_only_the_authenticated_member_and_current_vers
     assert_eq!(
         peer.call(&member.token, None, recall, question)
             .await
-            .unwrap()["memories"][0]["memory_id"],
+            .unwrap()["items"][0]["provenance"]["memory_id"],
         other_receipt["memory_id"]
     );
     service.engine.shutdown().await.unwrap();

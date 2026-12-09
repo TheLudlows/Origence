@@ -92,8 +92,8 @@ Learning, and archived turns owned by the current logical key. The memory route 
 Supply `routes` to choose sources. Use `context_search` for hits or `context_resolve` for cited excerpts. Hybrid resolve can rerank hits
 using one-hop graph relationships.
 
-Use `context_private_memory_save` to explicitly save or correct a long-term memory for your member account. Use
-`context_private_memory_recall` to ask a question about your authored private memories. Unified `context_memory_recall` also includes those memories alongside your facts, experiences, and saved evidence. Other keys cannot recall them. [Private memory tool contract](API.en.md#private-member-long-term-memory)
+Use `context_private_memory_save` to save or correct a private memory, then use `recall` to retrieve it by question. Use
+`context_memory_recall` when you know the complete fact identity, with an optional version or business time. [Private memory tool contract](API.en.md#private-member-long-term-memory)
 
 Call `context_skill_discover` explicitly to find published Skills by name or task description. After choosing a hit, use the
 same workspace Key to request its pinned download path. [Skill discovery contract](API.en.md#private-sessions-and-skills)

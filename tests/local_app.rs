@@ -1174,7 +1174,6 @@ async fn local_host_http_mcp_models_and_recovery() {
             "context_get",
             "context_memory_recall",
             "context_memory_retain",
-            "context_private_memory_recall",
             "context_private_memory_save",
             "context_resolve",
             "context_search",

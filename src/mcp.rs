@@ -1,12 +1,9 @@
 use crate::{
     api::skill_discovery_response,
     consolidation::RecallInput,
-    error::AppError,
     evidence::{EvidenceInput, default_agent_routes},
-    long_term_memory::{
-        ArchiveCandidateSelection, ExperienceSource, LongTermRecallInput, LongTermRetainInput,
-    },
-    member_memory::{MemberMemoryInput, MemberMemoryQuery},
+    long_term_memory::{ArchiveCandidateSelection, ExperienceSource, LongTermRetainInput},
+    member_memory::MemberMemoryInput,
     memory_identity::MemoryIdentity,
     service::Service,
     session::SessionTurnInput,
@@ -42,17 +39,6 @@ struct MemoryRetainInput {
     content: Option<String>,
     experience: Option<ExperienceSource>,
     archive_candidate: Option<ArchiveCandidateSelection>,
-}
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct MemoryRecallInput {
-    query: Option<String>,
-    identity: Option<MemoryIdentity>,
-    version: Option<i32>,
-    as_of_ms: Option<i64>,
-    limit: Option<usize>,
-    #[serde(default)]
-    applicability_context: Vec<String>,
 }
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -151,57 +137,18 @@ impl ContextMcp {
     }
 
     #[tool(
-        description = "Search your own facts, experiences, saved memory evidence and authored private memories with query. Other keys cannot read these memories. Optional identity limits matching memories to that exact subject, predicate and context, as_of_ms selects the fact time, and applicability_context supplies exact conditions for experiences. For detailed fact history, supply identity without query and optionally version."
+        description = "Read a fact by its complete identity (subject, predicate and context). Optionally pin the version or business time. Use recall for a question or keyword query."
     )]
     async fn context_memory_recall(
         &self,
-        Parameters(input): Parameters<MemoryRecallInput>,
+        Parameters(input): Parameters<RecallInput>,
     ) -> std::result::Result<CallToolResult, ErrorData> {
-        if let Some(query) = input.query {
-            if input.version.is_some() {
-                return Err(mcp_error(AppError::Invalid(
-                    "version requires exact fact lookup without query".into(),
-                )));
-            }
-            let recalled = self
-                .service
-                .recall_long_term_memories(
-                    &self.identity,
-                    LongTermRecallInput {
-                        query,
-                        identity: input.identity,
-                        as_of_ms: input.as_of_ms,
-                        limit: input.limit,
-                        applicability_context: input.applicability_context,
-                    },
-                )
+        result(
+            self.service
+                .recall_long_term_memory(&self.identity, input)
                 .await
-                .map_err(mcp_error)?;
-            return result(Ok(serde_json::json!(recalled)));
-        }
-        if input.limit.is_some() || !input.applicability_context.is_empty() {
-            return Err(mcp_error(AppError::Invalid(
-                "limit and applicability_context require query".into(),
-            )));
-        }
-        let identity = input.identity.ok_or_else(|| {
-            mcp_error(AppError::Invalid(
-                "query or exact identity is required".into(),
-            ))
-        })?;
-        let memory = self
-            .service
-            .recall_long_term_memory(
-                &self.identity,
-                RecallInput {
-                    identity,
-                    version: input.version,
-                    as_of_ms: input.as_of_ms,
-                },
-            )
-            .await
-            .map_err(mcp_error)?;
-        result(Ok(serde_json::json!(memory)))
+                .map(|memory| serde_json::json!(memory)),
+        )
     }
 
     #[tool(
@@ -224,21 +171,6 @@ impl ContextMcp {
                 )
                 .await,
         )
-    }
-
-    #[tool(
-        description = "Find current explicitly authored memories for your authenticated workspace member by question. For confirmed session memories and unified recall, use context_memory_recall. All memories are isolated by stable logical key."
-    )]
-    async fn context_private_memory_recall(
-        &self,
-        Parameters(input): Parameters<MemberMemoryQuery>,
-    ) -> std::result::Result<CallToolResult, ErrorData> {
-        let memories = self
-            .service
-            .recall_member_memories(&self.identity, input)
-            .await
-            .map_err(mcp_error)?;
-        result(Ok(serde_json::json!(memories)))
     }
 
     #[tool(

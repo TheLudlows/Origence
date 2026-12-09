@@ -289,9 +289,8 @@ Node.js UI 只通过这些及下表既有 HTTP 接口访问服务；不直接打
 | `POST /v1/memories/semantic` | 用已登记的属性、明确操作和原文引文提交语义事实。确定事实检查预期版本。 |
 | `POST /v1/memories/lookup` | 请求体为完整 `{subject,predicate,context:{}}`，工作区 Key 可读；返回与 `GET /v1/assets/{id}` 相同的当前已发布视图；不需要 Idempotency-Key，不创建内容条目 |
 | `POST /v1/memories/retain` | 新 Agent 接入的记忆写入入口。提交事实原文、明确选中的私有归档候选、请求核验本人会话反馈，或提交有人工确认或固定文档依据的经验，返回作业回执。[长期记忆契约](contracts/memory-consolidation.md) |
-| `POST /v1/memories/long-term/recall` | 按查询词一起召回事实和经验。 |
-| `POST /v1/memories/long-term/lookup` | 按完整身份读取事实详情。 |
-| `GET /v1/memories/long-term/{id}` | 按 ID 读取事实详情。 |
+| `POST /v1/memories/long-term/lookup` | 按完整身份读取事实详情。传入 `{identity,version?,as_of_ms?}`，也可通过 MCP `context_memory_recall` 调用。 |
+| `GET /v1/memories/long-term/{id}` | 按 ID 读取事实详情，可用查询参数 `version` 和 `as_of_ms` 固定版本和业务时点。 |
 | `POST /v1/captures/semantic` | `{content,targets:[{identity}]}` → source/job；受限模型分类并复用 记忆语义，详见下节 |
 | `POST /v1/knowledge` | `{title,content或file_id,format:"text"或"markdown"或"pdf",asset_id:null或UUID,expected_version:null或整数,knowledge_base_id?:UUID}` |
 | `POST /v1/files?name=...&format=...` | 原始二进制请求体，非 multipart；返回 file_id；文件名仅作元数据 |
@@ -374,18 +373,15 @@ search/resolve 可选 `components:{summaries:true,graph:true}`，两个字段默
 | HTTP | 输入和结果 |
 | --- | --- |
 | `POST /v1/memories/private` | 使用 `Idempotency-Key` 提交 `{identity,content,expected_version}`。0 表示新建，当前版本用于更正。返回 `{memory_id,version}`。正文限 4096 UTF-8 字节。 |
-| `POST /v1/memories/private/recall` | 提交 `{query,limit?}`，返回 `{memories,scan_exhausted}`。先限定当前成员的活跃条目，再按词项在最多 512 项内召回。默认 10 条，上限 20。 |
 | `GET /v1/memories/private/{id}?version=N` | 读取当前或指定历史版，含内容、身份、逻辑 Key 和版本。 |
 | `DELETE /v1/memories/private/{id}` | 使用 `Idempotency-Key` 和 `{expected_version}` 撤回。结果返回新的版本号。该身份保留给原条目，撤回后当前及历史正文均不再通过此入口交付。 |
 | `GET /admin/deployment/workspaces/{id}/memories/private` | 部署管理员在选定空间分页读取当前活跃条目，支持 `after`、`limit`。追加 `/{memory_id}?version=N` 核对固定版本。 |
 
-Rust 入口见 `Service::{save_member_memory,recall_member_memories,member_memory,withdraw_member_memory}`。同空间其他成员无权读取或撤回，版本冲突返回 409。此入口交付成员明确保存的版本，统一 `context_memory_recall` 也可按 `authored` 类型召回。Retain、Identified、Search 与 Bundle 中的记忆同样限定于所属 Key。明确保存的版本标识独立于索引来源事件。
+Rust 保存和读取入口见 `Service::{save_member_memory,member_memory,withdraw_member_memory}`。同空间其他成员无权读取或撤回，版本冲突返回 409。明确保存的版本标识独立于索引来源事件。
 
 MCP 显式调用 `context_private_memory_save`，输入为 `{identity,content,expected_version,idempotency_key}`，返回 `{memory_id,version}`。
 版本 0 新建，使用当前版本号更正。完全相同的重试沿用原回执，过期版本或同键改内容返回 `VERSION_OR_IDEMPOTENCY_CONFLICT`。
-`context_private_memory_recall` 输入 `{query,limit?}`，返回该成员当前有效的 `{memories,scan_exhausted}`，使用上表的检索限额。
-身份和工作空间由认证决定。日常 `recall` 将显式保存的版本纳入 `memory` 路由。
-专用 `context_memory_recall` 以 `kind:authored` 返回同一逻辑 Key 的当前私有版本。
+按问题查询用 `POST /v1/context` 或 MCP `recall` 的 `memory` 路由。本人当前显式保存的命中带 `authored_memory` 来源，在统一候选和字节预算内交付。HTTP 固定版本回读使用上表的 GET 路径。
 
 召回的成员范围、有效状态、当前版本和正文在同一个 SQLite 授权读取快照中核对。Key 轮换或撤销后的新请求按当时的授权处理。
 
@@ -606,9 +602,7 @@ HTTP 和 MCP 的 Search、Resolve、EvidenceBundle 使用可选的 `applicabilit
 
 ## EvidenceBundle：统一上下文
 
-`POST /v1/context` 是只读请求，无幂等键；对应 MCP `recall`，与
-`Service::evidence_bundle` 共用 `EvidenceInput` / `EvidenceBundle`。原有 search、
-resolve 合约不变。最小输入为 `{"query":"Atlas"}`。
+`POST /v1/context` 是按问题召回的只读请求，无幂等键。HTTP 返回 `Cache-Control: no-store`，与 MCP `recall` 和 Rust `Service::evidence_bundle` 共用 `EvidenceInput` / `EvidenceBundle`。最小输入为 `{"query":"Atlas"}`。
 
 可选字段：`mode` 为 keyword（默认）/vector/hybrid，`allow_partial` 默认 false，
 `budget` 默认 4000、范围 0–32000（实际 UTF-8 字节，**不是 token**）；`routes`
@@ -648,8 +642,7 @@ version_root_source_event_id。`session_turn` 保留真实会话、轮次、归�
 
 **归档限制**。基于 chunk 的记忆、知识和 Learning 条目可转换为原有 chunk used_evidence。
 `SessionTurn.used_evidence` 接受 chunk/entity/relation。不支持的引用带 `unsupported_session_turn_reference`、
-`unsupported_long_term_memory_reference` 或 `unsupported_authored_memory_reference` 标记。Learning 中非归属者可见的引用只有支持标识/范围，
-不返回支撑轮次的原始问答或 quote。
+`unsupported_long_term_memory_reference` 或 `unsupported_authored_memory_reference` 标记。Learning 只对归档所属逻辑 Key 提供私有支持标识和范围。要核验该轮原文，可使用已有的授权轮次回读。
 
 详见 [EvidenceBundle 契约](contracts/evidence-bundle.zh-CN.md)。真实 Agent
 对照需独立执行；fixture 仅验证工具/模型交互框架，不是任务收益结果。

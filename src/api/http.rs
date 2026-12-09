@@ -1,6 +1,6 @@
 use crate::{
     error::{AppError, Result},
-    member_memory::{MemberMemoryInput, MemberMemoryQuery, MemberMemoryWithdrawal},
+    member_memory::{MemberMemoryInput, MemberMemoryWithdrawal},
     service::Service,
     storage::{DomainTx, Permission},
     types::*,
@@ -45,14 +45,9 @@ pub fn router_with_mcp(service: Service, config: super::McpHttpConfig) -> Router
         .route("/v1/memories/lookup", post(lookup_memory))
         .route("/v1/memories/retain", post(retain_memory))
         .route("/v1/memories/private", post(save_member_memory))
-        .route("/v1/memories/private/recall", post(recall_member_memories))
         .route(
             "/v1/memories/private/{id}",
             get(member_memory).delete(withdraw_member_memory),
-        )
-        .route(
-            "/v1/memories/long-term/recall",
-            post(recall_long_term_memories),
         )
         .route(
             "/v1/memories/long-term/lookup",
@@ -111,7 +106,7 @@ pub(super) struct CursorPage {
     pub(super) limit: Option<usize>,
 }
 
-pub(super) fn uncached_json(value: Value) -> impl IntoResponse {
+pub(super) fn uncached_json(value: impl serde::Serialize) -> impl IntoResponse {
     ([(header::CACHE_CONTROL, "no-store")], Json(value))
 }
 
@@ -234,16 +229,6 @@ async fn save_member_memory(
             .await?,
     ))
 }
-async fn recall_member_memories(
-    State(s): State<Service>,
-    h: HeaderMap,
-    Json(input): Json<MemberMemoryQuery>,
-) -> Result<impl IntoResponse> {
-    Ok(uncached_json(json!(
-        s.recall_member_memories(&auth(&s, &h).await?, input)
-            .await?
-    )))
-}
 async fn member_memory(
     State(s): State<Service>,
     h: HeaderMap,
@@ -267,16 +252,6 @@ async fn withdraw_member_memory(
     ))
 }
 
-async fn recall_long_term_memories(
-    State(s): State<Service>,
-    h: HeaderMap,
-    Json(input): Json<crate::long_term_memory::LongTermRecallInput>,
-) -> Result<Json<crate::long_term_memory::LongTermRecall>> {
-    Ok(Json(
-        s.recall_long_term_memories(&auth(&s, &h).await?, input)
-            .await?,
-    ))
-}
 async fn recall_long_term_memory(
     State(s): State<Service>,
     h: HeaderMap,
@@ -655,8 +630,10 @@ async fn context_bundle(
     State(s): State<Service>,
     h: HeaderMap,
     Json(input): Json<crate::evidence::EvidenceInput>,
-) -> Result<Json<crate::evidence::EvidenceBundle>> {
-    Ok(Json(s.evidence_bundle(&auth(&s, &h).await?, input).await?))
+) -> Result<impl IntoResponse> {
+    Ok(uncached_json(
+        s.evidence_bundle(&auth(&s, &h).await?, input).await?,
+    ))
 }
 
 async fn private_session(State(s): State<Service>, h: HeaderMap) -> Result<Json<Value>> {

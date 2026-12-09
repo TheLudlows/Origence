@@ -2,7 +2,7 @@
 //! one fresh relational snapshot after all embedding/native retrieval IO.
 use crate::{
     consolidation::{ConclusionState, MemoryView, effective_date_at},
-    context_retrieval::{ContextCandidate, ContextLimit, ContextRoute, ContextSessionTurn},
+    context_retrieval::{ContextCandidate, ContextRoute, ContextSessionTurn},
     error::{AppError, Result},
     evidence::*,
     member_memory::MemberMemory,
@@ -103,7 +103,7 @@ impl Service {
                             input
                                 .knowledge_base_id
                                 .filter(|_| kind == ContextRoute::Knowledge),
-                            ContextLimit::Chunks(route.limit),
+                            route.limit,
                         ),
                     )
                     .await?;

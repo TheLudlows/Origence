@@ -60,15 +60,11 @@ TOOL_FIELDS = {
         "content": "string", "experience": None, "archive_candidate": "object",
         "idempotency_key": "string",
     },
-    "context_memory_recall": {
-        "query": "string", "identity": "object", "version": "integer", "as_of_ms": "integer",
-        "limit": "integer", "applicability_context": "array",
-    },
+    "context_memory_recall": {"identity": "object", "version": "integer", "as_of_ms": "integer"},
     "context_private_memory_save": {
         "identity": "object", "content": "string",
         "expected_version": "integer", "idempotency_key": "string",
     },
-    "context_private_memory_recall": {"query": "string", "limit": "integer"},
     "context_session": {},
     "context_turn_get": {"turn_id": "string", "include_memory_status": "boolean"},
     "context_turn_archive": {"turn": "object"},
@@ -404,7 +400,7 @@ def check_tools(mcp):
         required = {
             "context_get": ["asset_id"], "context_session": [],
             "context_memory_retain": ["idempotency_key"],
-            "context_memory_recall": [],
+            "context_memory_recall": ["identity"],
             "context_private_memory_save": ["identity", "content", "expected_version", "idempotency_key"],
             "context_turn_get": ["turn_id"], "context_turn_archive": ["turn"],
         }.get(name, ["query"])
@@ -412,9 +408,6 @@ def check_tools(mcp):
                                    closed=name != "context_get")
         if name == "context_private_memory_save":
             memory_identity_schema(root, properties["identity"])
-            continue
-        if name == "context_private_memory_recall":
-            require(nullable(root, properties["limit"]), "private recall limit must be optional")
             continue
         if name == "context_session":
             continue
@@ -452,10 +445,8 @@ def check_tools(mcp):
                           ["job_id", "candidate_id"])
             continue
         if name == "context_memory_recall":
-            require(all(nullable(root, properties[field])
-                        for field in ("query", "identity", "version", "as_of_ms", "limit")),
-                    "long-term recall optional fields no longer accept null")
-            schema_type(root, properties["applicability_context"]["items"], "string")
+            require(all(nullable(root, properties[field]) for field in ("version", "as_of_ms")),
+                    "fact lookup version and business time must be optional")
             memory_identity_schema(root, properties["identity"])
             continue
         require(nullable(root, properties["memory_identity"]), "memory identity no longer accepts null")
@@ -516,8 +507,10 @@ def exercise(mcp, asset_id, workspace_id):
             "MCP bundle lost workspace scope or content")
     require(len(bundle["items"]) == 1 and bundle["items"][0]["route"] == "memory",
             "MCP bundle returned wrong evidence routes")
-    require(bundle["items"][0]["provenance"]["asset_id"] == asset_id,
-            "MCP bundle cited the wrong asset")
+    provenance = bundle["items"][0]["provenance"]
+    require(provenance["type"] == "asset_chunk" and provenance["asset_id"] == asset_id and
+            provenance["asset_version"] == 2 and provenance["chunk_id"] == hit["chunk_id"],
+            "MCP recall lost the current asset version or cited chunk")
     require(bundle["used_bytes"] == len(bundle["rendered_context"].encode("utf-8")) <= 4000,
             "MCP bundle byte budget changed")
     current = mcp.tool("context_get", {"asset_id": asset_id})
@@ -530,16 +523,6 @@ def exercise(mcp, asset_id, workspace_id):
             "MCP get's explicit workspace scope changed the default lookup")
     empty = mcp.tool("context_search", {"query": "MCPDEFINITELYABSENT"})
     require(empty["hits"] == [], "missing query unexpectedly produced search hits")
-    long_term = mcp.tool("context_memory_recall", {"query": QUERY})
-    require(len(long_term["memories"]) == 1 and
-            long_term["fact_scan_exhausted"] is False and
-            long_term["authored_scan_exhausted"] is False,
-            "unified recall did not return the saved memory")
-    memory = long_term["memories"][0]
-    require(memory["kind"] == "evidence" and memory["memory_id"] == asset_id and
-            memory["version"] == 2 and memory["content"] == CONTENT and
-            memory["citation"]["chunk_id"] == hit["chunk_id"],
-            "unified recall lost the current memory or its citation")
     mcp.error("context_get", {"asset_id": BAD_INPUT}, -32602, "asset_id must be a UUID")
     mcp.error("context_get", {"asset_id": str(uuid.uuid4())}, -32600,
               "NOT_FOUND: resource not found")

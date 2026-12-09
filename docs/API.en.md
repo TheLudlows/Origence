@@ -251,9 +251,8 @@ The Node.js UI uses these and the HTTP endpoints below. It never opens databases
 | `POST /v1/memories/semantic` | Write a fact using a registered property, an explicit operation, and a source quote. Determinate facts check the expected version. |
 | `POST /v1/memories/lookup` | Complete `{subject,predicate,context:{}}`, readable with a Workspace Key. Returns the same current published view as `GET /v1/assets/{id}`. No Idempotency-Key or content item creation. |
 | `POST /v1/memories/retain` | Entry point for memory writes in new Agent integrations. Submit fact text, confirm a selected private archive candidate, request verification of feedback from your private session, or submit an experience with human confirmation or a pinned document version. Returns a job receipt. [Long-term memory contract](contracts/memory-consolidation.md) |
-| `POST /v1/memories/long-term/recall` | Retrieve facts and experiences together by query. |
-| `POST /v1/memories/long-term/lookup` | Read fact details by exact identity. |
-| `GET /v1/memories/long-term/{id}` | Read fact details by ID. |
+| `POST /v1/memories/long-term/lookup` | Read a fact by complete identity with `{identity,version?,as_of_ms?}`. MCP uses `context_memory_recall` for the same lookup. |
+| `GET /v1/memories/long-term/{id}` | Read a fact by ID. Optional `version` and `as_of_ms` query parameters select the revision and business time. |
 | `POST /v1/captures/semantic` | `{content,targets:[{identity}]}` → source/job. Bounded model classification reuses memory semantics, described below. |
 | `POST /v1/knowledge` | `{title,content or file_id,format:"text" or "markdown" or "pdf",asset_id:null or UUID,expected_version:null or integer,knowledge_base_id?:UUID}` |
 | `POST /v1/files?name=...&format=...` | Raw binary body without multipart. Returns file_id. Filename is metadata only. |
@@ -336,19 +335,19 @@ Members can save explicit facts through dedicated HTTP, Rust, and MCP interfaces
 | HTTP | Input and result |
 | --- | --- |
 | `POST /v1/memories/private` | Send `{identity,content,expected_version}` with an `Idempotency-Key`. Use 0 to create and the current version to correct. Returns `{memory_id,version}`. Content is limited to 4096 UTF-8 bytes. |
-| `POST /v1/memories/private/recall` | Send `{query,limit?}` to receive `{memories,scan_exhausted}`. Match terms within up to 512 active entries scoped to the member before ranking. The default result limit is 10 and the maximum is 20. |
 | `GET /v1/memories/private/{id}?version=N` | Read the current or an exact historical version with its content, identity, logical Key, and version. |
 | `DELETE /v1/memories/private/{id}` | Withdraw with an `Idempotency-Key` and `{expected_version}`. Returns the withdrawal version. The original identity remains reserved and all versions become unavailable through this read surface. |
 | `GET /admin/deployment/workspaces/{id}/memories/private` | The deployment administrator pages active memories in the selected workspace using `after` and `limit`. Append `/{memory_id}?version=N` to inspect an exact version. |
 
-Rust callers use `Service::{save_member_memory,recall_member_memories,member_memory,withdraw_member_memory}`. Other members are denied and version conflicts return 409. These interfaces return versions a member explicitly saved. Retain, Identified, Search, and Bundle enforce the same stable logical memory owner. A private authored revision uses its own identifier, separate from indexing source events.
+Rust callers persist and read versions with `Service::{save_member_memory,member_memory,withdraw_member_memory}`.
+Other members are denied and version conflicts return 409. A private authored revision uses its own identifier, separate from indexing source events.
 
 Call `context_private_memory_save` explicitly with `{identity,content,expected_version,idempotency_key}` to receive
 `{memory_id,version}`. Use 0 to create and the current version to correct. An identical retry returns the original receipt.
 A stale version or a changed request with the same key returns `VERSION_OR_IDEMPOTENCY_CONFLICT`.
-Call `context_private_memory_recall` with `{query,limit?}` to receive the member's current `{memories,scan_exhausted}` using
-the same bounds as HTTP. Authentication determines the workspace and member. Everyday `recall` includes explicitly saved versions in its memory route.
-The dedicated `context_memory_recall` tool returns the same logical key's current private versions as `kind:authored` and reports `authored_scan_exhausted` separately.
+For question-based retrieval, use the `memory` route of `POST /v1/context` or MCP `recall`. Current explicitly saved matches
+owned by the caller use `authored_memory` provenance within the shared candidate and byte budgets. Use the GET path in the table
+to verify an exact version.
 
 Recall checks member scope, active state, the current version, and content in one authorized SQLite read snapshot. New requests use the authorization in effect after Key rotation or revocation.
 
@@ -562,7 +561,7 @@ Deterministic fixtures establish engineering flow only. Real verification accura
 
 ## EvidenceBundle for unified context
 
-`POST /v1/context` is read-only and takes no idempotency key. It corresponds to MCP `recall` and shares `EvidenceInput` / `EvidenceBundle` with `Service::evidence_bundle`. Existing search and resolve contracts remain. Minimum input is `{"query":"Atlas"}`.
+`POST /v1/context` is read-only and takes no idempotency key. The HTTP response sets `Cache-Control: no-store`. It shares `EvidenceInput` / `EvidenceBundle` with MCP `recall` and Rust `Service::evidence_bundle`. The minimum input is `{"query":"Atlas"}`.
 
 Optional fields include `mode` keyword (default)/vector/hybrid, `allow_partial` default false, and `budget` default 4000, range 0–32000, in **actual UTF-8 bytes**. `routes` is a list of unique route configurations. Each `route` is memory/knowledge/learning/session, with `limit` default 20, range 1–100, and `max_bytes` default 4000, range 0–32000. When `routes` is omitted, HTTP and Rust use the first three routes and MCP `recall` uses all four. An explicit list selects the requested sources. Unknown fields, repeated routes, and invalid budgets are input errors.
 
@@ -582,6 +581,6 @@ Deterministic conflict grouping applies only to confirmed/conflict values under 
 
 All titles, citations, conditions, sources, conflict warnings, and separators count toward the actual UTF-8 context budget. Each consolidated topic and its citations form one whole block. Native memory, knowledge, and Learning retrieval share one embedding and use separate candidate filters and budgets. Native retrieval uses raw chunks. Stable round robin and route caps are neutral engineering defaults, not verified optimal quality weights.
 
-**Archive limitation**. Chunk-backed memory, knowledge, and Learning items can convert to legacy chunk used_evidence. `SessionTurn.used_evidence` accepts chunk/entity/relation. The response marks unsupported citations as `unsupported_session_turn_reference`, `unsupported_long_term_memory_reference`, or `unsupported_authored_memory_reference`. Learning citations shown outside their owning archive include support IDs and ranges without original supporting-turn Q&A or quotes.
+**Archive limitation**. Chunk-backed memory, knowledge, and Learning items can convert to legacy chunk used_evidence. `SessionTurn.used_evidence` accepts chunk/entity/relation. The response marks unsupported citations as `unsupported_session_turn_reference`, `unsupported_long_term_memory_reference`, or `unsupported_authored_memory_reference`. Learning returns private support IDs and ranges only to the logical key that owns the archive. Use the authorized turn read to inspect the original text.
 
 See the [EvidenceBundle contract](contracts/evidence-bundle.md). Run real Agent comparisons independently. Fixtures test the tool/model interaction framework and provide no evidence of task gains.

@@ -82,8 +82,7 @@ codex mcp add origence --url "$env:OC_SERVER_URL/mcp" --bearer-token-env-var OC_
 `context_search` 的 `keyword` 模式搜索管理员已发布的已知资料，再用命中结果的
 `asset_id` 和 `version` 调用 `context_get`。两端均可使用这三个工具完成验证。
 
-显式保存或更正仅本人可召回的长期记忆时，用 `context_private_memory_save`。要按问题查看本成员的当前私有记忆，
-用 `context_private_memory_recall`。准备普通上下文时继续使用现有检索工具。[私有记忆工具合同](API.md#成员私有长期记忆)
+用 `context_private_memory_save` 显式保存或更正本人私有记忆，之后用 `recall` 按问题查询。已知完整事实身份时，用 `context_memory_recall` 精确回读，并可指定版本或业务时点。[私有记忆工具合同](API.md#成员私有长期记忆)
 
 需要按名称或任务描述查找已发布 Skill 时，显式调用 `context_skill_discover`。选定命中项后，使用同一工作区 Key
 请求该项的固定版本下载路径。[Skill 发现合同](API.md#私有会话与-skill)

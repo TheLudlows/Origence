@@ -1,9 +1,7 @@
 //! Explicit member-authored long-term memories.
 use crate::{
     error::{AppError, Result},
-    long_term_memory::{
-        FACT_SCAN_LIMIT, MAX_RECALL_PER_KIND, fact_query_terms, matched_fact_terms,
-    },
+    long_term_memory::{FACT_SCAN_LIMIT, fact_query_terms, matched_fact_terms},
     memory_identity::MemoryIdentity,
     parsing,
     service::{ReadAccess, Service},
@@ -24,13 +22,6 @@ pub struct MemberMemoryInput {
     pub expected_version: i32,
 }
 
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct MemberMemoryQuery {
-    pub query: String,
-    pub limit: Option<usize>,
-}
-
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct MemberMemoryWithdrawal {
@@ -44,12 +35,6 @@ pub struct MemberMemory {
     pub identity: MemoryIdentity,
     pub version: i32,
     pub content: String,
-}
-
-#[derive(Debug, Serialize)]
-pub struct MemberMemoryRecall {
-    pub memories: Vec<MemberMemory>,
-    pub scan_exhausted: bool,
 }
 
 pub(crate) struct AuthoredMemoryMatches {
@@ -193,45 +178,6 @@ impl Service {
         }
         tx.commit().await?;
         Ok(json!({"items":items,"next_after":next}))
-    }
-
-    pub async fn recall_member_memories(
-        &self,
-        auth: &AuthContext,
-        input: MemberMemoryQuery,
-    ) -> Result<MemberMemoryRecall> {
-        self.recall_authored_memories(auth, input, None).await
-    }
-
-    pub(crate) async fn recall_authored_memories(
-        &self,
-        auth: &AuthContext,
-        input: MemberMemoryQuery,
-        identity: Option<&MemoryIdentity>,
-    ) -> Result<MemberMemoryRecall> {
-        let limit = input.limit.unwrap_or(10);
-        if input.query.trim().is_empty()
-            || input.query.len() > MAX_CONTENT_BYTES
-            || !(1..=MAX_RECALL_PER_KIND).contains(&limit)
-        {
-            return Err(AppError::Invalid(
-                "invalid member memory query or limit".into(),
-            ));
-        }
-        let lexical = parsing::lexical(&input.query);
-        let mut tx = self.read(auth, Permission::Read).await?;
-        let matches = tx
-            .authored_memory_matches(&lexical, limit, identity)
-            .await?;
-        tx.commit().await?;
-        Ok(MemberMemoryRecall {
-            memories: matches
-                .ranked
-                .into_iter()
-                .map(|(memory, _)| memory)
-                .collect(),
-            scan_exhausted: matches.exhausted,
-        })
     }
 }
 
