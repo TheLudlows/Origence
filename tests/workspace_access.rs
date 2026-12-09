@@ -758,7 +758,7 @@ async fn member_long_term_memory_is_versioned_and_scoped_through_http() {
     let outsider = HostClient::new(&endpoint, foreign.token).unwrap();
     let admin = HostClient::new(&endpoint, admin_token).unwrap();
     let save = "/v1/memories/private";
-    let recall = "/v1/memories/private/recall";
+    let recall = "/v1/context";
     let mut input = json!({
         "identity":{"subject":{"kind":"service","stable_id":"atlas-members"},"predicate":"fixture.review","context":{}},
         "content":"Atlas window is morning.", "expected_version":0,
@@ -789,18 +789,47 @@ async fn member_long_term_memory_is_versioned_and_scoped_through_http() {
     ));
 
     let question = json!({"query":"Atlas window"});
-    let found = alice
-        .call(Method::POST, recall, Some(&question), None)
+    let http = reqwest::Client::new();
+    let response = http
+        .post(format!("{endpoint}{recall}"))
+        .bearer_auth(&owner.token)
+        .json(&question)
+        .send()
         .await
+        .unwrap()
+        .error_for_status()
         .unwrap();
-    assert_eq!(found["memories"][0]["memory_id"], id);
-    assert_eq!(found["memories"][0]["content"], input["content"]);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let found: serde_json::Value = response.json().await.unwrap();
+    assert_eq!(found["items"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        found["items"][0]["provenance"],
+        json!({"type":"authored_memory","memory_id":id,"version":1})
+    );
+    assert_eq!(found["items"][0]["content"], input["content"]);
+    for retired in [
+        "/v1/memories/private/recall",
+        "/v1/memories/long-term/recall",
+    ] {
+        let response = http
+            .post(format!("{endpoint}{retired}"))
+            .bearer_auth(&owner.token)
+            .json(&question)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::METHOD_NOT_ALLOWED,
+            "{retired}"
+        );
+    }
     for client in [&bob, &outsider] {
         let found = client
             .call(Method::POST, recall, Some(&question), None)
             .await
             .unwrap();
-        assert_eq!(found["memories"], json!([]));
+        assert_eq!(found["items"], json!([]));
         assert!(matches!(
             client.call(Method::GET, &detail, None, None).await,
             Err(AppError::NotFound)
@@ -816,18 +845,6 @@ async fn member_long_term_memory_is_versioned_and_scoped_through_http() {
         .await,
         Err(AppError::NotFound)
     ));
-    let shared = alice
-        .call(
-            Method::POST,
-            "/v1/memories/long-term/recall",
-            Some(&question),
-            None,
-        )
-        .await
-        .unwrap();
-    assert_eq!(shared["memories"][0]["kind"], "authored");
-    assert_eq!(shared["memories"][0]["memory_id"], json!(id));
-    assert_eq!(shared["memories"][0]["content"], "Atlas window is morning.");
     let shared_id = format!("/v1/memories/long-term/{id}");
     assert!(matches!(
         alice.call(Method::GET, &shared_id, None, None).await,
@@ -838,16 +855,6 @@ async fn member_long_term_memory_is_versioned_and_scoped_through_http() {
         .await
         .unwrap();
     assert_eq!(ordinary["hits"], json!([]));
-    let bundle = alice
-        .call(
-            Method::POST,
-            "/v1/context",
-            Some(&json!({"query":"Atlas window","routes":[{"route":"memory"}]})),
-            None,
-        )
-        .await
-        .unwrap();
-    assert_eq!(bundle["items"], json!([]));
     let resolved = alice
         .call(Method::POST, "/v1/resolve", Some(&question), None)
         .await
@@ -860,12 +867,15 @@ async fn member_long_term_memory_is_versioned_and_scoped_through_http() {
         .await
         .unwrap();
     assert_ne!(peer_saved["memory_id"], id);
-    let decoy_biased_query = json!({"query":"Atlas window night","limit":1});
+    let decoy_biased_query = json!({
+        "query":"Atlas window night",
+        "routes":[{"route":"memory","limit":1}]
+    });
     let capped = alice
         .call(Method::POST, recall, Some(&decoy_biased_query), None)
         .await
         .unwrap();
-    assert_eq!(capped["memories"][0]["memory_id"], id);
+    assert_eq!(capped["items"][0]["provenance"]["memory_id"], id);
 
     let base = format!(
         "/admin/deployment/workspaces/{}/memories/private",
@@ -957,8 +967,8 @@ async fn member_long_term_memory_is_versioned_and_scoped_through_http() {
         .call(Method::POST, recall, Some(&question), None)
         .await
         .unwrap();
-    assert_eq!(&recalled["memories"][0]["content"], content);
-    assert_eq!(recalled["memories"][0]["version"], 2);
+    assert_eq!(&recalled["items"][0]["content"], content);
+    assert_eq!(recalled["items"][0]["provenance"]["version"], 2);
     let history = format!("{detail}?version=1");
     assert_eq!(
         alice.call(Method::GET, &history, None, None).await.unwrap()["content"],
@@ -1005,13 +1015,13 @@ async fn member_long_term_memory_is_versioned_and_scoped_through_http() {
         alice
             .call(Method::POST, recall, Some(&question), None)
             .await
-            .unwrap()["memories"],
+            .unwrap()["items"],
         json!([])
     );
     assert_eq!(
         bob.call(Method::POST, recall, Some(&question), None)
             .await
-            .unwrap()["memories"][0]["content"],
+            .unwrap()["items"][0]["content"],
         "Atlas window is night."
     );
     let remaining = admin.call(Method::GET, &base, None, None).await.unwrap();
@@ -1136,13 +1146,13 @@ async fn workspace_archive_extracts_once_across_restart_and_rotation() {
     assert_eq!(candidates.len(), 2);
     assert!(!origence::worker::process_next(&service).await.unwrap());
     let before = service
-        .recall_long_term_memories(
+        .evidence_bundle(
             &auth,
             serde_json::from_value(json!({"query":"Zürich"})).unwrap(),
         )
         .await
         .unwrap();
-    assert!(before.memories.is_empty());
+    assert!(before.items.is_empty());
     let selection =
         json!({"archive_candidate":{"job_id":job,"candidate_id":candidates[0]["candidate_id"]}});
     let confirm = |key| {
@@ -1244,13 +1254,13 @@ async fn workspace_archive_extracts_once_across_restart_and_rotation() {
             reader.id == auth.id
         );
         let recall = service
-            .recall_long_term_memories(
+            .evidence_bundle(
                 reader,
                 serde_json::from_value(json!({"query":"Zürich"})).unwrap(),
             )
             .await
             .unwrap();
-        assert_eq!(!recall.memories.is_empty(), reader.id == auth.id);
+        assert_eq!(!recall.items.is_empty(), reader.id == auth.id);
         let catalog = service
             .list_assets(reader, "memory", Uuid::nil(), 100, None)
             .await

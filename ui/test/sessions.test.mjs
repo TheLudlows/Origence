@@ -45,7 +45,10 @@ test("session list opens one thread and confirms one candidate and keeps paging 
     if (pages.length === 2) return Response.json({ error: { message: "Unavailable" } }, { status: 503 });
     if (pages.length === 1) return Response.json({
       next_after: 16,
-      turns: [{ sequence: 1, created_at: 1796135561551, question: "第一轮\n保留换行", answer: "第一条答复",
+      turns: [{ sequence: 1, created_at: 1796135561551, question: "**第一轮**\n保留换行",
+        answer: ["摘要", "", "### 第一条答复", "", "- 归档步骤", "", "```text", "<原样代码>", "```", "",
+          "<span id='literal-archive'>保留 HTML 原文</span>", "",
+          "![附件](https://example.invalid/archive.png)"].join("\n"),
         memory_extraction: { id: "extract-one", state: "completed", outcome: "awaiting_retain", result: {
           candidates: [{ candidate_id: "candidate-one", content: "用户叫李青 <script>alert(1)</script>" }],
         } } }],
@@ -81,7 +84,14 @@ test("session list opens one thread and confirms one candidate and keeps paging 
   assert.match(root.querySelector(".turn-extraction > summary").textContent, /1 条记忆候选/);
   assert.match(root.querySelector(".extracted-memories").textContent, /用户叫李青 <script>/);
   assert.equal(root.querySelector("script"), null);
-  assert.equal(root.querySelector(".turn-question p").textContent, "第一轮\n保留换行");
+  assert.equal(root.querySelector(".turn-question strong").textContent, "第一轮");
+  assert.match(root.querySelector(".turn-question br").nextSibling.textContent, /保留换行/);
+  const answer = root.querySelector(".turn-answer .markdown-body");
+  assert.equal(answer.querySelector("h3").textContent, "第一条答复");
+  assert.equal(answer.querySelector("ul li").textContent, "归档步骤");
+  assert.equal(answer.querySelector("pre code").textContent.trim(), "<原样代码>");
+  assert.equal(answer.querySelector("#literal-archive, img"), null);
+  assert.match(answer.textContent, /<span id='literal-archive'>保留 HTML 原文<\/span>/);
   assert.deepEqual(writes, []);
   click("确认保存");
   await waitFor("已提交保存");

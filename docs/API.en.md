@@ -52,7 +52,7 @@ Each call retains only the 128 most recent attempts and explicitly returns the e
 
 EvidenceBundle `retrieval` may include `context_query_embedding`. It captures only input usage for embedding that Origence context query. Fields are `model_config_sha256` (the configured embedding profile digest) and `provider_reported_prompt_tokens` (an unsigned 32-bit integer from the provider response's `usage.prompt_tokens`). If the provider explicitly reports 0, keep 0. Missing, invalid, or unavailable values are null. Do not substitute `total_tokens`, output tokens, or UTF-8 bytes. An absent field means the observation was not collected, for example for keyword-only queries. Do not infer overview, whole-turn Agent usage, or cost.
 
-Diagnostics belong to the current response. For a dated memory view, use `POST /v1/context` or MCP `context_bundle`.
+Diagnostics belong to the current response. For a dated memory view, use `POST /v1/context` or MCP `recall`.
 
 ## Knowledge document environments
 
@@ -146,7 +146,7 @@ Members with write access can create knowledge bases in their workspace. The dep
 
 Set `knowledge_base_id` on `POST /v1/knowledge` to ingest into the selected base. File bytes still use `/v1/files`. An omitted or null ID puts a new document in the unfiled workspace collection and preserves membership on update. All versions of a document retain the same base. An update that specifies another base in the workspace returns 409. Knowledge receipts, details, and catalogs return `knowledge_base_id`, which is null for unfiled documents.
 
-Search, Resolve, and their MCP tools accept an optional `knowledge_base_id` to retrieve only knowledge from that base. This parameter and `memory_identity` are mutually exclusive. The filter applies to body, vector, and summary candidates and disables workspace-wide graph expansion. Context Bundle and MCP `context_bundle` accept the parameter when the knowledge route is requested and apply it to that route. Filtering precedes ranking and membership is rechecked before delivery. Unknown IDs and IDs from another workspace return 404. Omitting the filter retains workspace-wide recall.
+Search, Resolve, and their MCP tools accept an optional `knowledge_base_id` to retrieve only knowledge from that base. This parameter and `memory_identity` are mutually exclusive. The filter applies to body, vector, and summary candidates and disables workspace-wide graph expansion. Context Bundle and MCP `recall` accept the parameter when the knowledge route is requested and apply it to that route. Filtering precedes ranking and membership is rechecked before delivery. Unknown IDs and IDs from another workspace return 404. Omitting the filter retains workspace-wide recall.
 
 ### Knowledge review
 
@@ -251,9 +251,8 @@ The Node.js UI uses these and the HTTP endpoints below. It never opens databases
 | `POST /v1/memories/semantic` | Write a fact using a registered property, an explicit operation, and a source quote. Determinate facts check the expected version. |
 | `POST /v1/memories/lookup` | Complete `{subject,predicate,context:{}}`, readable with a Workspace Key. Returns the same current published view as `GET /v1/assets/{id}`. No Idempotency-Key or content item creation. |
 | `POST /v1/memories/retain` | Entry point for memory writes in new Agent integrations. Submit fact text, confirm a selected private archive candidate, request verification of feedback from your private session, or submit an experience with human confirmation or a pinned document version. Returns a job receipt. [Long-term memory contract](contracts/memory-consolidation.md) |
-| `POST /v1/memories/long-term/recall` | Retrieve facts and experiences together by query. |
-| `POST /v1/memories/long-term/lookup` | Read fact details by exact identity. |
-| `GET /v1/memories/long-term/{id}` | Read fact details by ID. |
+| `POST /v1/memories/long-term/lookup` | Read a fact by complete identity with `{identity,version?,as_of_ms?}`. MCP uses `context_memory_recall` for the same lookup. |
+| `GET /v1/memories/long-term/{id}` | Read a fact by ID. Optional `version` and `as_of_ms` query parameters select the revision and business time. |
 | `POST /v1/captures/semantic` | `{content,targets:[{identity}]}` → source/job. Bounded model classification reuses memory semantics, described below. |
 | `POST /v1/knowledge` | `{title,content or file_id,format:"text" or "markdown" or "pdf",asset_id:null or UUID,expected_version:null or integer,knowledge_base_id?:UUID}` |
 | `POST /v1/files?name=...&format=...` | Raw binary body without multipart. Returns file_id. Filename is metadata only. |
@@ -336,18 +335,19 @@ Members can save explicit facts through dedicated HTTP, Rust, and MCP interfaces
 | HTTP | Input and result |
 | --- | --- |
 | `POST /v1/memories/private` | Send `{identity,content,expected_version}` with an `Idempotency-Key`. Use 0 to create and the current version to correct. Returns `{memory_id,version}`. Content is limited to 4096 UTF-8 bytes. |
-| `POST /v1/memories/private/recall` | Send `{query,limit?}` to receive `{memories,scan_exhausted}`. Match terms within up to 512 active entries scoped to the member before ranking. The default result limit is 10 and the maximum is 20. |
 | `GET /v1/memories/private/{id}?version=N` | Read the current or an exact historical version with its content, identity, logical Key, and version. |
 | `DELETE /v1/memories/private/{id}` | Withdraw with an `Idempotency-Key` and `{expected_version}`. Returns the withdrawal version. The original identity remains reserved and all versions become unavailable through this read surface. |
 | `GET /admin/deployment/workspaces/{id}/memories/private` | The deployment administrator pages active memories in the selected workspace using `after` and `limit`. Append `/{memory_id}?version=N` to inspect an exact version. |
 
-Rust callers use `Service::{save_member_memory,recall_member_memories,member_memory,withdraw_member_memory}`. Other members are denied and version conflicts return 409. These interfaces return versions a member explicitly saved. Retain, Identified, Search, and Bundle enforce the same stable logical memory owner. A private authored revision uses its own identifier, separate from indexing source events.
+Rust callers persist and read versions with `Service::{save_member_memory,member_memory,withdraw_member_memory}`.
+Other members are denied and version conflicts return 409. A private authored revision uses its own identifier, separate from indexing source events.
 
 Call `context_private_memory_save` explicitly with `{identity,content,expected_version,idempotency_key}` to receive
 `{memory_id,version}`. Use 0 to create and the current version to correct. An identical retry returns the original receipt.
 A stale version or a changed request with the same key returns `VERSION_OR_IDEMPOTENCY_CONFLICT`.
-Call `context_private_memory_recall` with `{query,limit?}` to receive the member's current `{memories,scan_exhausted}` using
-the same bounds as HTTP. Authentication determines the workspace and member. Search, Resolve, and Bundle use the key's memories and shared workspace knowledge. Unified `context_memory_recall` also returns that key's authored private memories as `kind:authored` and reports `authored_scan_exhausted` separately.
+For question-based retrieval, use the `memory` route of `POST /v1/context` or MCP `recall`. Current explicitly saved matches
+owned by the caller use `authored_memory` provenance within the shared candidate and byte budgets. Use the GET path in the table
+to verify an exact version.
 
 Recall checks member scope, active state, the current version, and content in one authorized SQLite read snapshot. New requests use the authorization in effect after Key rotation or revocation.
 
@@ -526,7 +526,8 @@ rating accepts only helpful/unhelpful/neutral as the caller's judgment, without 
 Archived turns support append and read. Workspace and administrator APIs retain the original turns.
 [Backup and recovery](OPERATIONS.en.md#private-archive-and-paired-recovery)
 
-The session route is off by default and requires an active Workspace Key.
+`POST /v1/context` retrieves private turns when the caller selects the `session` route.
+MCP `recall` includes it when `routes` is omitted. Both require an active Workspace Key.
 `session_id` and `exclude_session_id` require the session route. Keyword, vector, and hybrid
 search use the workspace and logical-key collection. Origence deduplicates by turn ID and checks
 live authorization and withdrawal before delivery. `scanned` counts directory candidates before
@@ -560,13 +561,17 @@ Deterministic fixtures establish engineering flow only. Real verification accura
 
 ## EvidenceBundle for unified context
 
-`POST /v1/context` is read-only and takes no idempotency key. It corresponds to MCP `context_bundle` and shares `EvidenceInput` / `EvidenceBundle` with `Service::evidence_bundle`. Existing search and resolve contracts remain. Minimum input is `{"query":"Atlas"}`.
+`POST /v1/context` is read-only and takes no idempotency key. The HTTP response sets `Cache-Control: no-store`. It shares `EvidenceInput` / `EvidenceBundle` with MCP `recall` and Rust `Service::evidence_bundle`. The minimum input is `{"query":"Atlas"}`.
 
-Optional fields include `mode` keyword (default)/vector/hybrid, `allow_partial` default false, and `budget` default 4000, range 0–32000, in **actual UTF-8 bytes**. `routes` is a list of unique route configurations. Each `route` is memory/knowledge/learning/session, with `limit` default 20, range 1–100, and `max_bytes` default 4000, range 0–32000. The first three routes default on and session defaults off. Unknown fields, repeated routes, and invalid budgets are input errors.
+Optional fields include `mode` keyword (default)/vector/hybrid, `allow_partial` default false, and `budget` default 4000, range 0–32000, in **actual UTF-8 bytes**. `routes` is a list of unique route configurations. Each `route` is memory/knowledge/learning/session, with `limit` default 20, range 1–100, and `max_bytes` default 4000, range 0–32000. When `routes` is omitted, HTTP and Rust use the first three routes and MCP `recall` uses all four. An explicit list selects the requested sources. Unknown fields, repeated routes, and invalid budgets are input errors.
 
 `memory_identity` only restricts memory by exact subject, predicate, and conditions. Knowledge and Learning scopes are unaffected. `applicability_context` is up to 32 nonblank caller condition strings, each at most 256 bytes. Every Learning condition must match verbatim to mark `caller_context_exact_match`. Otherwise retain and mark `unverified`. Neither establishes actual applicability.
 
 The memory route includes consolidated topics for ordinary queries such as `{"query":"What is Atlas's domestic hotel reimbursement limit?","as_of_ms":1796083200000}`. `as_of_ms` selects the fact's business time in Unix milliseconds, defaulting to now. Each `long_term_memory` provenance has the chosen `state`, versioned `timeline`, and original UTF-8 quote spans. `conflicting` and `unknown` have no selected value. The console opens the original text and verifies the published quote. [Field and budget details](contracts/evidence-bundle.md#typed-provenance-and-applicability)
+
+Ordinary `memory` retrieval also matches current explicitly saved private memories owned by the authenticated logical key.
+Their `authored_memory` provenance carries `memory_id` and `version` for `GET /v1/memories/private/{id}?version=N`.
+An explicit `as_of_ms` leaves out these current private memories.
 
 See the [session archive and retrieval rules](#session-archiving-and-idempotent-feedback).
 
@@ -576,6 +581,6 @@ Deterministic conflict grouping applies only to confirmed/conflict values under 
 
 All titles, citations, conditions, sources, conflict warnings, and separators count toward the actual UTF-8 context budget. Each consolidated topic and its citations form one whole block. Native memory, knowledge, and Learning retrieval share one embedding and use separate candidate filters and budgets. Native retrieval uses raw chunks. Stable round robin and route caps are neutral engineering defaults, not verified optimal quality weights.
 
-**Archive limitation**. Chunk-backed memory, knowledge, and Learning items can convert to legacy chunk used_evidence. `SessionTurn.used_evidence` accepts chunk/entity/relation. The response marks unsupported citations as `unsupported_session_turn_reference` or `unsupported_long_term_memory_reference`. Learning citations shown outside their owning archive include support IDs and ranges without original supporting-turn Q&A or quotes.
+**Archive limitation**. Chunk-backed memory, knowledge, and Learning items can convert to legacy chunk used_evidence. `SessionTurn.used_evidence` accepts chunk/entity/relation. The response marks unsupported citations as `unsupported_session_turn_reference`, `unsupported_long_term_memory_reference`, or `unsupported_authored_memory_reference`. Learning returns private support IDs and ranges only to the logical key that owns the archive. Use the authorized turn read to inspect the original text.
 
 See the [EvidenceBundle contract](contracts/evidence-bundle.md). Run real Agent comparisons independently. Fixtures test the tool/model interaction framework and provide no evidence of task gains.

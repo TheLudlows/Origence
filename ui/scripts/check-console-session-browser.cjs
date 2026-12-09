@@ -99,7 +99,9 @@ async function run() {
       if (path === `/v1/global-knowledge/${publication}` && submission?.state === "approved") return send(submission);
       if (path === "/v1/session-threads") return send(threads);
       if (path === `/v1/${threadPath}`)
-        return send({ turns: [{ sequence: 1, created_at: 1770000000000, turn_id: singleWorkspace, question: "归档问题", answer: "归档原文" }], next_after: null, through_sequence: "1" });
+        return send({ turns: [{ sequence: 1, created_at: 1770000000000, turn_id: singleWorkspace,
+          question: "**归档问题**\n补充说明", answer: "### 归档原文\n\n```text\n保留代码\n```" }],
+          next_after: null, through_sequence: "1" });
       return send({}, 404);
     }
     return send({}, 401);
@@ -184,7 +186,9 @@ async function run() {
     assert.ok(secondRow.y >= firstRow.y + firstRow.height && secondRow.x === firstRow.x);
     assert.equal(await keyPage.getByText("归档原文", { exact: true }).count(), 0);
     await threadRow.click();
-    await keyPage.getByText("归档原文", { exact: true }).waitFor();
+    await keyPage.getByRole("heading", { name: "归档原文", exact: true }).waitFor();
+    assert.equal(await keyPage.locator(".turn-question strong").innerText(), "归档问题");
+    assert.equal((await keyPage.locator(".turn-answer pre code").innerText()).trim(), "保留代码");
     assert.equal(await keyPage.getByRole("list", { name: "工作区", exact: true }).innerText(), "Alpha space");
     assert.equal(await keyPage.getByRole("button", { name: /删除这一轮|清空会话记录|API Key/ }).count(), 0);
     await keyPage.getByRole("button", { name: "返回会话列表" }).click();

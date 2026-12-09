@@ -2,7 +2,7 @@
 
 **简体中文** · [English](runs.md)
 
-[#216](https://github.com/TheLudlows/Origence/issues/216) 退役 Run 上报、重放、计量和进程内 Agent 活动观测。问答使用[私有会话归档](../API.md#会话归档与幂等反馈)，上下文证据使用 `POST /v1/context` 或 MCP `context_bundle`，[Skill 依据](skills.zh-CN.md)使用精确的已发布内容版本与摘要。
+[#216](https://github.com/TheLudlows/Origence/issues/216) 退役 Run 上报、重放、计量和进程内 Agent 活动观测。问答使用[私有会话归档](../API.md#会话归档与幂等反馈)，上下文证据使用 `POST /v1/context` 或 MCP `recall`，[Skill 依据](skills.zh-CN.md)使用精确的已发布内容版本与摘要。
 
 新库移除 Run 专属表和索引。启动时仍按完整结构核验，不兼容的数据库会在修改前被拒绝。
 

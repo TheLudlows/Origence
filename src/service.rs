@@ -97,6 +97,9 @@ impl Service {
             .await
             .map_err(anyhow::Error::from)?;
         let relational = Arc::new(SqliteStore::open(dir.join("context.db")).await?);
+        if !relational.has_derived_schema() {
+            tracing::info!("opened pre-derivation authority schema; derived features unavailable");
+        }
         let published = relational.has_committed_full_text().await?;
         let binding =
             crate::storage::retrieval_store::binding::prepare(&dir, &anyseek, published).await?;
@@ -787,7 +790,9 @@ impl Service {
             None,
         )
         .await?;
-        tx.queue_derived_impact(target, id, job).await?;
+        if self.engine.relational().has_derived_schema() {
+            tx.queue_derived_impact(target, id, job).await?;
+        }
         tx.audit(
             "source.logical_delete",
             id,

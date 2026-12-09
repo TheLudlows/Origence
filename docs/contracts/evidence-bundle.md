@@ -5,9 +5,10 @@
 ## Scope
 
 This contract defines read-only context assembly over memory, knowledge, Learning,
-and opt-in private session turns. Skill packages have their own
+and authorized private session turns. Skill packages have their own
 access contracts. `Service::evidence_bundle`, HTTP
-`POST /v1/context`, and MCP `context_bundle` share one request and response.
+`POST /v1/context`, and MCP `recall` share request fields and response structure. See the [API reference](../API.en.md#evidencebundle-for-unified-context)
+for each entry point's default when `routes` is omitted.
 Search/resolve retain their separate contracts. Guidance remains external
 evidence without an independent publication lifecycle. Current-stage databases are fresh databases per AGENTS.md.
 
@@ -34,8 +35,10 @@ In regular context reads, the memory route includes consolidated fact topics.
 A normal question uses the [long-term lexical scan](memory-consolidation.md#统一召回)
 with at most 32 query terms and 512 scoped fact rows. The route reports `scanned`
 and `scan_exhausted`. `memory_identity` bypasses the scan and selects an exact
-topic. Consolidated topics use the memory candidate limit before the remaining
-slots go to memory chunks. A recalled consolidated topic takes precedence over
+topic. Consolidated topics use the memory candidate limit first. When `as_of_ms` is omitted,
+current explicitly saved private memories use the remaining slots before indexed memory chunks.
+Private memory matches are bounded to a 512-row scan in the final snapshot for the authenticated
+logical key and optional exact identity. The scan count and exhaustion flag cover both memory scans. A recalled consolidated topic takes precedence over
 chunks with the same complete identity in that request. This exclusion holds
 when the date's conclusion is conflicting or unknown, and when the topic is
 omitted for budget. Chunks with other identities remain eligible. This lookup works independently of the selected
@@ -53,6 +56,10 @@ before asynchronous cleanup. Snapshot visibility is neither factual truth nor a
 claim of linearizability with a withdrawal committed after the read snapshot.
 
 ## Typed provenance and applicability
+
+Explicitly saved private memories use `authored_memory` provenance with `memory_id` and `version`.
+Use `GET /v1/memories/private/{id}?version=N` to verify that fixed version when authorized.
+The archive contract reports `unsupported_authored_memory_reference` for this reference type.
 
 Content item citations include chunk, content item, and version, original source and source version,
 version-root source event, and immutable locator. These three version/source

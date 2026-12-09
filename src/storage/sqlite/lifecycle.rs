@@ -1,12 +1,12 @@
 //! Native SQLite open/initialize/check/shutdown; never migrate existing databases.
 use super::locking::{acquire_lock, acquire_path_lock};
-use super::schema::{check_conn, exec_schema, schema_present};
+use super::schema::{admit_schema, check_conn, exec_schema, schema_present};
 use super::*;
 use std::path::Path;
 
 impl SqliteStore {
-    /// Open a fresh or same-version native SQLite database. Existing unmarked
-    /// databases are inspected read-only and rejected before any writable open.
+    /// Open a fresh database or an existing authority schema, with or without
+    /// the complete derived extension. Existing files are admitted read-only.
     pub async fn open(path: impl AsRef<Path>) -> StorageResult<Self> {
         let requested = path.as_ref();
         let parent = requested
@@ -26,24 +26,24 @@ impl SqliteStore {
         let (lock, opening) = acquire_lock(&path)?;
         let lock = std::sync::Arc::new(lock);
         let _serialized = opening.lock().await;
-        if path.exists() && tokio::fs::metadata(&path).await?.len() != 0 {
+        let has_derived_schema = if path.exists() && tokio::fs::metadata(&path).await?.len() != 0 {
             let pool = Pool::open_read_only(&path).await.map_err(sqlite_err)?;
             pool.hold_lifetime_guard(lock.clone());
             let outcome = async {
                 let mut conn = pool.acquire().await.map_err(sqlite_err)?;
-                sqlite_db::check_format(&mut conn, "authority")
-                    .await
-                    .map_err(sqlite_err)?;
-                check_conn(&mut conn).await
+                admit_schema(&mut conn).await
             }
             .await;
             pool.close().await;
-            outcome?;
-        }
+            outcome?
+        } else {
+            true
+        };
         let pool = Pool::open(&path).await.map_err(sqlite_err)?;
         pool.hold_lifetime_guard(lock.clone());
         let store = Self {
             pool,
+            has_derived_schema,
             path,
             _lock: lock,
             #[cfg(feature = "host")]
@@ -53,7 +53,7 @@ impl SqliteStore {
         Ok(store)
     }
 
-    /// Inspect the complete same-version authority schema read-only, including identity.
+    /// Inspect a supported authority schema read-only, including identity.
     /// Requires an existing database and an exclusive path lock; never creates or repairs it.
     pub async fn check_memory_identity(path: impl AsRef<Path>) -> StorageResult<()> {
         let path = tokio::fs::canonicalize(path.as_ref()).await?;
@@ -64,10 +64,7 @@ impl SqliteStore {
         pool.hold_lifetime_guard(lock);
         let outcome = async {
             let mut conn = pool.acquire().await.map_err(sqlite_err)?;
-            sqlite_db::check_format(&mut conn, "authority")
-                .await
-                .map_err(sqlite_err)?;
-            check_conn(&mut conn).await
+            admit_schema(&mut conn).await.map(|_| ())
         }
         .await;
         pool.close().await;
@@ -81,6 +78,11 @@ impl SqliteStore {
     }
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) fn has_derived_schema(&self) -> bool {
+        self.has_derived_schema
     }
 }
 
@@ -108,18 +110,12 @@ impl Lifecycle for SqliteStore {
                 .await
                 .map_err(sqlite_err)?;
         }
-        sqlite_db::check_format(&mut tx, "authority")
-            .await
-            .map_err(sqlite_err)?;
-        check_conn(&mut tx).await?;
+        check_conn(&mut tx, self.has_derived_schema).await?;
         tx.commit().await.map_err(sqlite_err)
     }
     async fn check(&self) -> StorageResult<()> {
         let mut conn = self.pool.acquire().await.map_err(sqlite_err)?;
-        sqlite_db::check_format(&mut conn, "authority")
-            .await
-            .map_err(sqlite_err)?;
-        check_conn(&mut conn).await
+        check_conn(&mut conn, self.has_derived_schema).await
     }
     async fn shutdown(&self) -> StorageResult<()> {
         self.pool.shutdown().await.map_err(sqlite_err)

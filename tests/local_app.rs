@@ -270,6 +270,166 @@ async fn start_host(mut command: Command) -> (Child, String) {
     (child, base)
 }
 
+#[cfg(feature = "embedded-anyseek")]
+#[tokio::test]
+async fn pre_derivation_instance_starts_without_schema_changes() {
+    use origence::derived::DerivedKind;
+    use origence::error::AppError;
+    use origence::service::Service;
+    use origence::storage::sqlite::SqliteStore;
+
+    let dir = tempfile::tempdir().unwrap();
+    let service = Service::open_embedded(dir.path(), Models::disabled())
+        .await
+        .unwrap();
+    let scope = Scope {
+        tenant_id: Uuid::new_v4(),
+        workspace_id: Uuid::new_v4(),
+    };
+    let store = service.engine.relational();
+    store
+        .create_workspace(scope.tenant_id, scope.workspace_id, "Startup fixture")
+        .await
+        .unwrap();
+    let key = store.seed_workspace_key(scope).await.unwrap();
+    let auth = service.auth(&key.token).await.unwrap();
+    let library = service
+        .create_knowledge_base(&auth, "library", "Archive")
+        .await
+        .unwrap();
+    let library = id(&library, "knowledge_base_id");
+    let previous = service
+        .knowledge(
+            &auth,
+            "original",
+            KnowledgeInput {
+                knowledge_base_id: Some(library),
+                title: "Original".into(),
+                content: Some("preserved reference".into()),
+                file_id: None,
+                format: "text".into(),
+                asset_id: None,
+                expected_version: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(origence::worker::process_next(&service).await.unwrap());
+    service.engine.shutdown().await.unwrap();
+    drop(service);
+
+    let path = dir.path().join("context.db");
+    let pool = db::Pool::open(&path).await.unwrap();
+    db::query("DROP INDEX oc_jobs_derived_priority")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    // A partial extension is still rejected. Only its exact predecessor is supported.
+    assert!(matches!(
+        SqliteStore::open(&path).await,
+        Err(StorageError::Unavailable(_))
+    ));
+    let pool = db::Pool::open(&path).await.unwrap();
+    db::raw_sql("DROP TABLE oc_derived_lookup; DROP TABLE oc_derived_dependencies;\
+                 DROP TABLE oc_derived_slots; DROP TABLE oc_derived_builds; DROP TABLE oc_derived_policies;")
+        .execute(&pool).await.unwrap();
+    pool.close().await;
+    SqliteStore::check_memory_identity(&path).await.unwrap();
+
+    let legacy = Service::open_embedded(dir.path(), Models::disabled())
+        .await
+        .unwrap();
+    let auth = legacy.auth(&key.token).await.unwrap();
+    assert!(matches!(
+        legacy
+            .derived_status(&auth, library, DerivedKind::Wiki, None)
+            .await,
+        Err(AppError::Unavailable(_))
+    ));
+    assert!(
+        legacy
+            .derived_evidence(
+                &auth,
+                library,
+                DerivedKind::Graph,
+                &["reference".into()],
+                &Default::default(),
+                1
+            )
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    legacy.engine.shutdown().await.unwrap();
+    drop(legacy);
+
+    let mut server = command(dir.path());
+    server
+        .args(["serve", "--local", "--bind", "127.0.0.1:0"])
+        .stdout(Stdio::piped());
+    let (mut child, base) = start_host(server).await;
+    let http = reqwest::Client::new();
+    let token = &key.token;
+    let before = post(
+        &http,
+        &base,
+        token,
+        "/v1/search",
+        json!({"query":"preserved reference","mode":"keyword","knowledge_base_id":library}),
+    )
+    .await;
+    assert_eq!(before["hits"][0]["asset_id"], previous["asset_id"]);
+    let file: Value = http
+        .post(format!("{base}/v1/files?name=restart.txt&format=text"))
+        .bearer_auth(token)
+        .header("Idempotency-Key", "restart-upload")
+        .body("兼容启动记录")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let saved = post(&http, &base, token, "/v1/knowledge", json!({"title":"Restart", "file_id":file["file_id"],"format":"text","knowledge_base_id":library})).await;
+    job(&http, &base, token, id(&saved, "job_id"), "completed").await;
+    let result = post(
+        &http,
+        &base,
+        token,
+        "/v1/search",
+        json!({"query":"兼容启动记录","mode":"keyword","knowledge_base_id":library}),
+    )
+    .await;
+    assert_eq!(result["hits"][0]["asset_id"], saved["asset_id"]);
+    let deleted = request(
+        &http,
+        &base,
+        token,
+        reqwest::Method::DELETE,
+        &format!("/v1/assets/{}", id(&saved, "asset_id")),
+        Value::Null,
+    )
+    .await;
+    job(
+        &http,
+        &base,
+        token,
+        id(&deleted, "cleanup_job_id"),
+        "completed",
+    )
+    .await;
+    stop(&mut child).await;
+
+    let pool = db::Pool::open_read_only(&path).await.unwrap();
+    let derived_objects: i64 = db::query_scalar("SELECT count(*) FROM sqlite_master WHERE name GLOB 'oc_derived_*' OR name='oc_jobs_derived_priority'")
+        .fetch_one(&pool).await.unwrap();
+    assert_eq!(derived_objects, 0);
+    pool.close().await;
+}
+
 #[tokio::test]
 async fn serve_bootstraps_one_administrator_before_accepting_requests() {
     let dir = tempfile::tempdir().unwrap();
@@ -1010,11 +1170,10 @@ async fn local_host_http_mcp_models_and_recovery() {
     assert_eq!(
         tool_names,
         std::collections::BTreeSet::from([
-            "context_bundle",
+            "recall",
             "context_get",
             "context_memory_recall",
             "context_memory_retain",
-            "context_private_memory_recall",
             "context_private_memory_save",
             "context_resolve",
             "context_search",
@@ -1067,7 +1226,7 @@ async fn local_host_http_mcp_models_and_recovery() {
         .await
         .unwrap();
     let via_mcp = peer
-        .call(token, None, "context_bundle", context_request.clone())
+        .call(token, None, "recall", context_request.clone())
         .await
         .unwrap();
     assert_eq!(
@@ -1099,8 +1258,7 @@ async fn local_host_http_mcp_models_and_recovery() {
         Err(json!({"http_status":401}))
     );
     assert_eq!(
-        peer.call(token, None, "context_bundle", context_request)
-            .await,
+        peer.call(token, None, "recall", context_request).await,
         Err(json!({"http_status":401}))
     );
     stop(&mut host).await;

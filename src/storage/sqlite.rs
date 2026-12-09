@@ -101,6 +101,7 @@ use locking::LockGuard;
 /// The local relational store backed by a single native SQLite database file.
 pub struct SqliteStore {
     pool: Pool,
+    has_derived_schema: bool,
     #[cfg(feature = "host")]
     pub(crate) archive_dependencies: tokio::sync::Mutex<()>,
     path: PathBuf,

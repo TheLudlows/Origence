@@ -1,4 +1,4 @@
-//! Opt-in, bounded, read-only context. Visibility is not factual verification.
+//! Bounded, read-only context. Visibility is not factual verification.
 #[cfg(any(feature = "host", test))]
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -54,12 +54,23 @@ fn default_routes() -> Vec<RouteBudget> {
         EvidenceRoute::Learning,
     ]
     .into_iter()
-    .map(|route| RouteBudget {
+    .map(default_route_budget)
+    .collect()
+}
+
+#[cfg(feature = "host")]
+pub(crate) fn default_agent_routes() -> Vec<RouteBudget> {
+    let mut routes = default_routes();
+    routes.push(default_route_budget(EvidenceRoute::Session));
+    routes
+}
+
+fn default_route_budget(route: EvidenceRoute) -> RouteBudget {
+    RouteBudget {
         route,
         limit: default_limit(),
         max_bytes: default_bytes(),
-    })
-    .collect()
+    }
 }
 
 pub(crate) fn validate_applicability_context(context: &[String]) -> Result<(), &'static str> {
@@ -211,6 +222,10 @@ pub enum EvidenceProvenance {
         )]
         evidence_use: crate::session::EvidenceUse,
         created_at: i64,
+    },
+    AuthoredMemory {
+        memory_id: Uuid,
+        version: i32,
     },
     LongTermMemory {
         memory_id: Uuid,

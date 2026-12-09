@@ -73,7 +73,7 @@ EvidenceBundle 的 `retrieval` 可选带 `context_query_embedding`，仅记录�
 输出 Token 或 UTF-8 字节补算。字段不存在表示没有这条观察，例如纯关键词查询。
 总览、Agent 整轮用量和成本不以该数据推算。
 
-诊断随当前响应返回。带业务时点的记忆查询使用 `POST /v1/context` 或 MCP `context_bundle`。
+诊断随当前响应返回。带业务时点的记忆查询使用 `POST /v1/context` 或 MCP `recall`。
 
 ## AnySeek 统一检索
 
@@ -169,7 +169,7 @@ chunk IDs 筛选，返回前再复核权威状态。向量候选核对额外包�
 
 `POST /v1/knowledge` 可携带 `knowledge_base_id` 将新文档送入指定库，上传文件仍使用 `/v1/files`。省略或传 null 时，新文档进入工作空间的未分库目录，更新继承文档原归属。同一文档各版本归属固定，更新显式指定同空间其他库返回 409。知识入库回执、详情和目录返回 `knowledge_base_id`，未分库为 null。
 
-`POST /v1/search`、`/v1/resolve` 和对应的 MCP 工具接受可选的 `knowledge_base_id`，仅召回指定库的知识。该参数与 `memory_identity` 互斥。限定库时，正文、向量和摘要候选按库筛选，工作空间级图扩展关闭。`POST /v1/context` 和 MCP `context_bundle` 仅在请求包含知识路由时接受该参数，其余路由保留各自的授权范围。库限定在排序前生效，返回前再次核验，未知或跨空间库 ID 返回 404。省略库限定时正常检索整个工作空间。
+`POST /v1/search`、`/v1/resolve` 和对应的 MCP 工具接受可选的 `knowledge_base_id`，仅召回指定库的知识。该参数与 `memory_identity` 互斥。限定库时，正文、向量和摘要候选按库筛选，工作空间级图扩展关闭。`POST /v1/context` 和 MCP `recall` 仅在请求包含知识路由时接受该参数，其余路由保留各自的授权范围。库限定在排序前生效，返回前再次核验，未知或跨空间库 ID 返回 404。省略库限定时正常检索整个工作空间。
 
 ### 知识评审
 
@@ -289,9 +289,8 @@ Node.js UI 只通过这些及下表既有 HTTP 接口访问服务；不直接打
 | `POST /v1/memories/semantic` | 用已登记的属性、明确操作和原文引文提交语义事实。确定事实检查预期版本。 |
 | `POST /v1/memories/lookup` | 请求体为完整 `{subject,predicate,context:{}}`，工作区 Key 可读；返回与 `GET /v1/assets/{id}` 相同的当前已发布视图；不需要 Idempotency-Key，不创建内容条目 |
 | `POST /v1/memories/retain` | 新 Agent 接入的记忆写入入口。提交事实原文、明确选中的私有归档候选、请求核验本人会话反馈，或提交有人工确认或固定文档依据的经验，返回作业回执。[长期记忆契约](contracts/memory-consolidation.md) |
-| `POST /v1/memories/long-term/recall` | 按查询词一起召回事实和经验。 |
-| `POST /v1/memories/long-term/lookup` | 按完整身份读取事实详情。 |
-| `GET /v1/memories/long-term/{id}` | 按 ID 读取事实详情。 |
+| `POST /v1/memories/long-term/lookup` | 按完整身份读取事实详情。传入 `{identity,version?,as_of_ms?}`，也可通过 MCP `context_memory_recall` 调用。 |
+| `GET /v1/memories/long-term/{id}` | 按 ID 读取事实详情，可用查询参数 `version` 和 `as_of_ms` 固定版本和业务时点。 |
 | `POST /v1/captures/semantic` | `{content,targets:[{identity}]}` → source/job；受限模型分类并复用 记忆语义，详见下节 |
 | `POST /v1/knowledge` | `{title,content或file_id,format:"text"或"markdown"或"pdf",asset_id:null或UUID,expected_version:null或整数,knowledge_base_id?:UUID}` |
 | `POST /v1/files?name=...&format=...` | 原始二进制请求体，非 multipart；返回 file_id；文件名仅作元数据 |
@@ -374,17 +373,15 @@ search/resolve 可选 `components:{summaries:true,graph:true}`，两个字段默
 | HTTP | 输入和结果 |
 | --- | --- |
 | `POST /v1/memories/private` | 使用 `Idempotency-Key` 提交 `{identity,content,expected_version}`。0 表示新建，当前版本用于更正。返回 `{memory_id,version}`。正文限 4096 UTF-8 字节。 |
-| `POST /v1/memories/private/recall` | 提交 `{query,limit?}`，返回 `{memories,scan_exhausted}`。先限定当前成员的活跃条目，再按词项在最多 512 项内召回。默认 10 条，上限 20。 |
 | `GET /v1/memories/private/{id}?version=N` | 读取当前或指定历史版，含内容、身份、逻辑 Key 和版本。 |
 | `DELETE /v1/memories/private/{id}` | 使用 `Idempotency-Key` 和 `{expected_version}` 撤回。结果返回新的版本号。该身份保留给原条目，撤回后当前及历史正文均不再通过此入口交付。 |
 | `GET /admin/deployment/workspaces/{id}/memories/private` | 部署管理员在选定空间分页读取当前活跃条目，支持 `after`、`limit`。追加 `/{memory_id}?version=N` 核对固定版本。 |
 
-Rust 入口见 `Service::{save_member_memory,recall_member_memories,member_memory,withdraw_member_memory}`。同空间其他成员无权读取或撤回，版本冲突返回 409。此入口交付成员明确保存的版本，统一 `context_memory_recall` 也可按 `authored` 类型召回。Retain、Identified、Search 与 Bundle 中的记忆同样限定于所属 Key。明确保存的版本标识独立于索引来源事件。
+Rust 保存和读取入口见 `Service::{save_member_memory,member_memory,withdraw_member_memory}`。同空间其他成员无权读取或撤回，版本冲突返回 409。明确保存的版本标识独立于索引来源事件。
 
 MCP 显式调用 `context_private_memory_save`，输入为 `{identity,content,expected_version,idempotency_key}`，返回 `{memory_id,version}`。
 版本 0 新建，使用当前版本号更正。完全相同的重试沿用原回执，过期版本或同键改内容返回 `VERSION_OR_IDEMPOTENCY_CONFLICT`。
-`context_private_memory_recall` 输入 `{query,limit?}`，返回该成员当前有效的 `{memories,scan_exhausted}`，使用上表的检索限额。
-身份和工作空间由认证决定。普通 Search、Resolve、Bundle 限定于该 Key 的记忆和工作区知识；`context_memory_recall` 还包括该 Key 明确保存的 `authored` 版本。
+按问题查询用 `POST /v1/context` 或 MCP `recall` 的 `memory` 路由。本人当前显式保存的命中带 `authored_memory` 来源，在统一候选和字节预算内交付。HTTP 固定版本回读使用上表的 GET 路径。
 
 召回的成员范围、有效状态、当前版本和正文在同一个 SQLite 授权读取快照中核对。Key 轮换或撤销后的新请求按当时的授权处理。
 
@@ -565,7 +562,8 @@ rating 只接受 helpful/unhelpful/neutral，表示调用方判断，不推断�
 已归档的原始问答支持追加和读取。工作区与管理员接口都不提供删除原始问答的操作。
 [备份与恢复](OPERATIONS.md#私有问答归档与配套恢复)
 
-私有会话召回默认关闭。启用 session 路由需要有效工作区 Key。
+`POST /v1/context` 通过显式 `session` 路由召回私有会话。MCP `recall` 省略 `routes` 时默认包括该路由。
+两种调用都需要有效工作区 Key。
 `session_id` / `exclude_session_id` 仅在启用时可用。关键词、向量及混合检索仅查询
 该 workspace 和逻辑 key 的私有集合，按 turn ID 去重并在交付前复核当前权限和撤回状态。
 `scanned` 计入最终复核前的目录候选。关键词覆盖完整问答。向量只表示问题和回答各自开头
@@ -604,15 +602,14 @@ HTTP 和 MCP 的 Search、Resolve、EvidenceBundle 使用可选的 `applicabilit
 
 ## EvidenceBundle：统一上下文
 
-`POST /v1/context` 是只读请求，无幂等键；对应 MCP `context_bundle`，与
-`Service::evidence_bundle` 共用 `EvidenceInput` / `EvidenceBundle`。原有 search、
-resolve 合约不变。最小输入为 `{"query":"Atlas"}`。
+`POST /v1/context` 是按问题召回的只读请求，无幂等键。HTTP 返回 `Cache-Control: no-store`，与 MCP `recall` 和 Rust `Service::evidence_bundle` 共用 `EvidenceInput` / `EvidenceBundle`。最小输入为 `{"query":"Atlas"}`。
 
 可选字段：`mode` 为 keyword（默认）/vector/hybrid，`allow_partial` 默认 false，
 `budget` 默认 4000、范围 0–32000（实际 UTF-8 字节，**不是 token**）；`routes`
 为唯一的路由配置列表，每项 `route` 为 memory/knowledge/learning/session，
 `limit` 默认 20、范围 1–100，`max_bytes` 默认 4000、范围 0–32000。
-默认启用前三项，session 默认关闭。未知字段、重复路由、非法预算返回输入错误。
+省略 `routes` 时，HTTP 和 Rust 默认启用前三项，MCP `recall` 默认启用四项。
+显式传入 `routes` 时按所选来源查询。未知字段、重复路由、非法预算返回输入错误。
 
 `memory_identity` 只限制 memory，使用精确主体/属性/条件；不改写知识或 Learning
 范围。`applicability_context` 为最多 32 个非空、每项最多 256 字节的调用方条件
@@ -620,6 +617,9 @@ resolve 合约不变。最小输入为 `{"query":"Atlas"}`。
 否则保留并标记 `unverified`；两者都不代表系统验证了真实适用性。
 
 memory 路由可用 `{"query":"云舟境内酒店报销上限是多少？","as_of_ms":1796083200000}` 召回已归纳主题。`as_of_ms` 指定事实的业务时点（Unix 毫秒，默认当前时间）。`long_term_memory` 来源包含该时点的 `state`、带版本的时间线和原文 UTF-8 引文区间。状态为 `conflicting` 或 `unknown` 时没有选定值。控制台可打开原文并核验已发布的引文。[字段及预算细节](contracts/evidence-bundle.zh-CN.md#类型化来源与适用性)
+
+普通 `memory` 查询也按词项召回当前逻辑 Key 显式保存的私有记忆。`authored_memory` 来源包含 `memory_id` 和 `version`，
+可通过 `GET /v1/memories/private/{id}?version=N` 回读。带 `as_of_ms` 的业务时点查询省略这类只有当前版本语义的记忆。
 
 会话路由详见 [会话归档与召回访问规则](#会话归档与幂等反馈)。
 
@@ -641,9 +641,8 @@ version_root_source_event_id。`session_turn` 保留真实会话、轮次、归�
 稳定轮询与各路由上限是中性工程默认，不代表已验证的最佳质量权重。
 
 **归档限制**。基于 chunk 的记忆、知识和 Learning 条目可转换为原有 chunk used_evidence。
-`SessionTurn.used_evidence` 接受 chunk/entity/relation。不支持的引用带 `unsupported_session_turn_reference`
-或 `unsupported_long_term_memory_reference` 标记。Learning 中非归属者可见的引用只有支持标识/范围，
-不返回支撑轮次的原始问答或 quote。
+`SessionTurn.used_evidence` 接受 chunk/entity/relation。不支持的引用带 `unsupported_session_turn_reference`、
+`unsupported_long_term_memory_reference` 或 `unsupported_authored_memory_reference` 标记。Learning 只对归档所属逻辑 Key 提供私有支持标识和范围。要核验该轮原文，可使用已有的授权轮次回读。
 
 详见 [EvidenceBundle 契约](contracts/evidence-bundle.zh-CN.md)。真实 Agent
 对照需独立执行；fixture 仅验证工具/模型交互框架，不是任务收益结果。

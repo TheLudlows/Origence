@@ -571,16 +571,16 @@ async fn direct_experience_uses_workspace_basis_without_archiving_a_turn() {
         s.source_event(&member, source_id).await,
         Err(AppError::NotFound)
     ));
-    assert!(
-        s.recall_long_term_memories(
-            &member,
-            serde_json::from_value(json!({"query":"Atlas parsers"})).unwrap()
-        )
-        .await
-        .unwrap()
-        .memories
-        .is_empty()
-    );
+    let recall = async |reader: &AuthContext| {
+        let input = serde_json::from_value(json!({
+            "query":"Atlas parsers",
+            "routes":[{"route":"learning"}],
+            "applicability_context":[CONDITION]
+        }))
+        .unwrap();
+        serde_json::to_value(s.evidence_bundle(reader, input).await.unwrap()).unwrap()
+    };
+    assert_eq!(recall(&member).await["items"], json!([]));
     let completed_plan: Option<String> = db::query_scalar(
         "SELECT json_extract(payload,'$.publication') FROM oc_jobs WHERE tenant_id=? AND workspace_id=? AND id=?",
     )
@@ -591,29 +591,23 @@ async fn direct_experience_uses_workspace_basis_without_archiving_a_turn() {
     .await
     .unwrap();
     assert!(completed_plan.is_none());
-    let recall = async || {
-        serde_json::to_value(
-            s.recall_long_term_memories(
-                &writer,
-                serde_json::from_value(
-                    json!({"query":"Atlas parsers","applicability_context":[CONDITION]}),
-                )
-                .unwrap(),
-            )
-            .await
-            .unwrap(),
-        )
-        .unwrap()
-    };
-    let recalled = recall().await;
-    let lessons = recalled["memories"].as_array().unwrap();
+    let recalled = recall(&writer).await;
+    let lessons = recalled["items"].as_array().unwrap();
     assert_eq!(lessons.len(), 2, "{recalled}");
+    assert!(
+        lessons
+            .iter()
+            .all(|item| item["learning"]["publication"].is_object())
+    );
     let referenced = lessons
         .iter()
-        .find(|item| item["memory_id"] == accepted["learning_id"])
+        .find(|item| item["learning"]["learning_id"] == accepted["learning_id"])
         .unwrap();
-    assert_eq!(referenced["publication"]["basis"], basis);
-    assert_eq!(referenced["publication"]["recorded_by"], json!(writer.id));
+    assert_eq!(referenced["learning"]["publication"]["basis"], basis);
+    assert_eq!(
+        referenced["learning"]["publication"]["recorded_by"],
+        json!(writer.id)
+    );
     assert_eq!(referenced["applicability"], "caller_context_exact_match");
     let detail = s
         .learning(&writer, id(&affirmed, "learning_id"))
@@ -622,23 +616,6 @@ async fn direct_experience_uses_workspace_basis_without_archiving_a_turn() {
     assert_eq!(detail["publication"]["basis"]["kind"], "human_confirmation");
     assert_eq!(detail["supports"], json!([]));
     assert!(detail.get("session_id").is_none());
-    let context = s
-        .evidence_bundle(
-            &writer,
-            serde_json::from_value(json!({
-                "query":"Atlas parsers", "routes":[{"route":"learning"}]
-            }))
-            .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(context.items.len(), 2);
-    assert!(context.items.iter().all(|item| {
-        item.learning
-            .as_ref()
-            .and_then(|row| row.publication.as_ref())
-            .is_some()
-    }));
     assert_eq!(fixture.proposals.load(Ordering::SeqCst), 0);
     assert_eq!(fixture.verifications.load(Ordering::SeqCst), 0);
 
@@ -665,10 +642,13 @@ async fn direct_experience_uses_workspace_basis_without_archiving_a_turn() {
             .await,
         Err(AppError::NotFound)
     ));
-    let recalled = recall().await;
-    let lessons = recalled["memories"].as_array().unwrap();
+    let recalled = recall(&writer).await;
+    let lessons = recalled["items"].as_array().unwrap();
     assert_eq!(lessons.len(), 1, "{recalled}");
-    assert_eq!(lessons[0]["memory_id"], affirmed["learning_id"]);
+    assert_eq!(
+        lessons[0]["learning"]["learning_id"],
+        affirmed["learning_id"]
+    );
     drain(&s).await;
     assert_ne!(
         s.job(&writer, id(&pending, "job_id")).await.unwrap()["outcome"],
@@ -781,32 +761,43 @@ async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
     assert_eq!(improvement["status"], "completed");
     assert_eq!(fixture.proposals.load(Ordering::SeqCst), 1);
 
-    let request =
-        json!({"query":"parsers","as_of_ms":1796083200000_i64,"applicability_context":[CONDITION]});
+    let request = json!({
+        "query":"parsers",
+        "as_of_ms":1796083200000_i64,
+        "applicability_context":[CONDITION],
+        "budget":32000,
+        "routes":[{"route":"memory","max_bytes":32000},{"route":"learning","max_bytes":32000}]
+    });
     let recall = async |auth: &AuthContext| {
         let input = serde_json::from_value(request.clone()).unwrap();
-        serde_json::to_value(s.recall_long_term_memories(auth, input).await.unwrap()).unwrap()
+        serde_json::to_value(s.evidence_bundle(auth, input).await.unwrap()).unwrap()
     };
     let recalled = recall(&owner).await;
-    assert_eq!(recalled["memories"].as_array().unwrap().len(), 3);
-    let fact = &recalled["memories"][0];
-    assert_eq!(fact["kind"], "fact");
-    assert_eq!(fact["state"]["value"], "2 reviewers");
-    assert_eq!(fact["version"], 2);
+    let recalled_items = recalled["items"].as_array().unwrap();
+    let fact = recalled_items
+        .iter()
+        .find(|item| item["provenance"]["type"] == "long_term_memory")
+        .unwrap();
+    let fact_source = &fact["provenance"];
+    assert_eq!(fact_source["state"]["value"], "2 reviewers");
+    assert_eq!(fact_source["version"], 2);
+    assert_eq!(fact_source["effective_from_ms"], 1796083200000_i64);
     assert_eq!(fact["applicability"], "unverified");
-    assert_eq!(
-        fact["citations"][0]["source_event_id"],
-        update["source_event_id"]
+    assert!(
+        fact_source["citations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|citation| citation["source_event_id"] == update["source_event_id"])
     );
-    let lesson = &recalled["memories"][1];
-    assert_eq!(lesson["kind"], "experience");
-    assert_eq!(lesson["statement"], STATEMENT);
+    let learning_id = &improvement["learnings"][0]["learning_id"];
+    let lesson = recalled_items
+        .iter()
+        .find(|item| item["learning"]["learning_id"] == *learning_id)
+        .unwrap();
+    assert_eq!(lesson["learning"]["statement"], STATEMENT);
     assert_eq!(lesson["applicability"], "caller_context_exact_match");
-    assert_eq!(lesson["citation"]["kind"], "chunk");
-    assert_eq!(
-        lesson["memory_id"],
-        improvement["learnings"][0]["learning_id"]
-    );
+    assert_eq!(lesson["provenance"]["type"], "asset_chunk");
     let indexed = s
         .search(
             &owner,
@@ -819,33 +810,39 @@ async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
             .as_array()
             .unwrap()
             .iter()
-            .filter(|hit| hit["asset_id"] == lesson["citation"]["asset_id"])
+            .filter(|hit| hit["asset_id"] == lesson["provenance"]["asset_id"])
             .count()
             > 1
     );
-    let serialized = recalled.to_string();
-    for private in [id(&turn, "source_event_id"), id(&turn, "turn_id"), session] {
-        assert!(!serialized.contains(&private.to_string()));
-    }
-    assert_eq!(recalled["memories"][2]["kind"], "evidence");
-    assert_eq!(recalled["memories"][2]["content"], ANSWER);
-    assert_eq!(
-        recalled["memories"][2]["citation"]["asset_id"],
-        original["hits"][0]["asset_id"]
+    assert!(
+        recalled_items
+            .iter()
+            .all(|item| item["provenance"]["type"] != "session_turn")
     );
+    let other = recall(&other_writer).await.to_string();
+    for private in [id(&turn, "source_event_id"), id(&turn, "turn_id"), session] {
+        assert!(!other.contains(&private.to_string()));
+    }
+    let evidence = recalled_items
+        .iter()
+        .find(|item| {
+            item["route"] == "memory"
+                && item["provenance"]["asset_id"] == original["hits"][0]["asset_id"]
+        })
+        .unwrap();
+    assert_eq!(evidence["content"], ANSWER);
     let tool_recall = peer
-        .call(&token, None, "context_memory_recall", request.clone())
+        .call(&token, None, "recall", request.clone())
         .await
         .unwrap();
-    assert_eq!(tool_recall, recalled);
+    assert_eq!(tool_recall["items"], recalled["items"]);
+    let mut with_session = request.clone();
+    with_session["routes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"route":"session"}));
     let bundle = peer
-        .call(
-            &token,
-            None,
-            "context_bundle",
-            json!({"query":"parsers","as_of_ms":1796083200000_i64,"budget":32000,
-                "routes":[{"route":"memory"},{"route":"learning","max_bytes":32000},{"route":"session"}]}),
-        )
+        .call(&token, None, "recall", with_session)
         .await
         .unwrap();
     let items = bundle["items"].as_array().unwrap();
@@ -853,7 +850,7 @@ async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
         .iter()
         .find(|item| {
             item["route"] == "learning"
-                && item["provenance"]["asset_id"] == lesson["citation"]["asset_id"]
+                && item["provenance"]["asset_id"] == lesson["provenance"]["asset_id"]
         })
         .expect("Context Bundle returned the published Learning");
     assert_eq!(learning_chunk["archive_roundtrip"], "chunk_supported");
@@ -893,7 +890,7 @@ async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
         (
             "memory",
             "memory_id",
-            &fact["memory_id"],
+            &fact_source["memory_id"],
             "unsupported_long_term_memory_reference",
         ),
         (
@@ -957,17 +954,18 @@ async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
     assert!(frozen["items"].as_array().unwrap().is_empty());
     drain(&s).await;
     assert_eq!(fixture.proposals.load(Ordering::SeqCst), 1);
-    assert_eq!(recall(&other_workspace).await["memories"], json!([]));
+    assert_eq!(recall(&other_workspace).await["items"], json!([]));
 
+    let earlier_time = 1796083199999_i64;
     let mut earlier = request.clone();
-    earlier["identity"] = fact["identity"].clone();
-    earlier["as_of_ms"] = json!(1796083199999_i64);
+    earlier["memory_identity"] = fact["identity"].clone();
+    earlier["as_of_ms"] = json!(earlier_time);
     earlier
         .as_object_mut()
         .unwrap()
         .remove("applicability_context");
     let earlier: Value = http
-        .post(format!("{base}/v1/memories/long-term/recall"))
+        .post(format!("{base}/v1/context"))
         .bearer_auth(&token)
         .json(&earlier)
         .send()
@@ -978,17 +976,59 @@ async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
         .json()
         .await
         .unwrap();
-    assert_eq!(earlier["memories"][0]["memory_id"], fact["memory_id"]);
-    assert_eq!(earlier["memories"][0]["state"]["value"], "1 reviewer");
-    assert_eq!(
-        earlier["memories"][0]["applicability"],
-        "caller_identity_exact_match"
+    let earlier_items = earlier["items"].as_array().unwrap();
+    let earlier_fact = earlier_items
+        .iter()
+        .find(|item| item["provenance"]["memory_id"] == fact_source["memory_id"])
+        .unwrap();
+    assert_eq!(earlier_fact["provenance"]["state"]["value"], "1 reviewer");
+    assert_eq!(earlier_fact["applicability"], "caller_identity_exact_match");
+    assert!(
+        earlier_items
+            .iter()
+            .any(|item| item["learning"]["learning_id"] == *learning_id
+                && item["applicability"] == "unverified")
     );
+
+    let exact = json!({"identity":fact["identity"],"as_of_ms":earlier_time});
+    let lookup: Value = http
+        .post(format!("{base}/v1/memories/long-term/lookup"))
+        .bearer_auth(&token)
+        .json(&exact)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(lookup["memory_id"], fact_source["memory_id"]);
+    assert_eq!(lookup["state"]["value"], "1 reviewer");
     assert_eq!(
-        earlier["memories"][0]["citations"][0]["source_event_id"],
+        peer.call(&token, None, "context_memory_recall", exact)
+            .await
+            .unwrap(),
+        lookup
+    );
+    let memory_id = lookup["memory_id"].as_str().unwrap();
+    let fixed: Value = http
+        .get(format!("{base}/v1/memories/long-term/{memory_id}"))
+        .query(&[("version", 1)])
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(fixed["version"], 1);
+    assert_eq!(
+        fixed["evidence"][0]["source_event_id"],
         baseline["source_event_id"]
     );
-    assert_eq!(earlier["memories"][1]["applicability"], "unverified");
 
     // Retraction is observable before the cleanup worker runs.
     s.delete(
@@ -1000,13 +1040,28 @@ async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
     .await
     .unwrap();
     let remaining = recall(&owner).await;
-    assert_eq!(remaining["memories"][0]["state"]["value"], "1 reviewer");
-    assert_eq!(remaining["memories"][1], *lesson);
+    let items = remaining["items"].as_array().unwrap();
+    assert!(items.iter().any(|item| {
+        item["provenance"]["memory_id"] == fact_source["memory_id"]
+            && item["provenance"]["state"]["value"] == "1 reviewer"
+    }));
+    assert!(items.iter().any(|item| {
+        item["provenance"] == lesson["provenance"] && item["learning"] == lesson["learning"]
+    }));
     crate::support::invalidate_archive_proof(&s, &owner, id(&turn, "source_event_id")).await;
     let remaining = recall(&owner).await;
-    assert_eq!(remaining["memories"].as_array().unwrap().len(), 2);
-    assert_eq!(remaining["memories"][0]["kind"], "fact");
-    assert_eq!(remaining["memories"][1]["kind"], "evidence");
+    let items = remaining["items"].as_array().unwrap();
+    assert!(items.iter().all(|item| item["route"] == "memory"));
+    assert!(
+        items
+            .iter()
+            .any(|item| item["provenance"]["memory_id"] == fact_source["memory_id"])
+    );
+    assert!(
+        items
+            .iter()
+            .any(|item| item["provenance"] == evidence["provenance"])
+    );
     let history = s
         .session_turn(&owner, downstream_session, downstream_id)
         .await

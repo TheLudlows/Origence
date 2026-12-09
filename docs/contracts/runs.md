@@ -2,7 +2,7 @@
 
 **English** · [简体中文](runs.zh-CN.md)
 
-Run reporting, replay, metering, and process-local agent activity are retired under [#216](https://github.com/TheLudlows/Origence/issues/216). Use [private session archiving](../API.en.md#session-archiving-and-idempotent-feedback) for questions and answers, `POST /v1/context` or MCP `context_bundle` for evidence, and an exact published asset version and digest for [Skill evidence](skills.md).
+Run reporting, replay, metering, and process-local agent activity are retired under [#216](https://github.com/TheLudlows/Origence/issues/216). Use [private session archiving](../API.en.md#session-archiving-and-idempotent-feedback) for questions and answers, `POST /v1/context` or MCP `recall` for evidence, and an exact published asset version and digest for [Skill evidence](skills.md).
 
 The current database schema omits Run tables and indexes. Startup rejects incompatible databases without modifying them.
 

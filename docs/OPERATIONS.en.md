@@ -145,7 +145,7 @@ Changing the embedding URL, model, or dimension does not rebuild old vectors. Us
 
 ## Memory identity checks
 
-Startup validates the complete same-version SQLite schema. Library callers may use `SqliteStore::check_memory_identity(path)` for a read-only check under the exclusive lock. The method creates or repairs no files.
+Startup validates the complete SQLite schema. It accepts the current layout and its exact predecessor without the derived tables and indexes. On the predecessor, ordinary jobs continue to run and derived Wiki and graph features are unavailable. Startup rejects partial derived schemas and other layout differences without migrating or repairing the database. Library callers may use `SqliteStore::check_memory_identity(path)` to check either supported layout read-only under the exclusive lock. The method creates or repairs no files.
 
 ## Failures and recovery
 

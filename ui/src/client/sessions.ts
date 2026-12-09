@@ -1,5 +1,6 @@
 import { api, idempotencyKey } from "./api.js";
 import { badge, button, code, cursor, date, el, empty, heading, message, paged, short } from "./components.js";
+import { markdownBody } from "./markdown-body.js";
 
 interface MemoryExtraction {
   id?: string;
@@ -93,8 +94,10 @@ export function sessionsPage(root: HTMLElement, base: string, signal: AbortSigna
 
 export function questionAnswer(question: string, answer: string) {
   return [
-    el("div", "turn-question", el("h3", "turn-role", "提问"), el("p", "plain-text", question)),
-    el("div", "turn-answer", el("h3", "turn-role", "回答"), el("p", "plain-text", answer)),
+    el("div", "turn-question", el("h3", "turn-role", "提问"),
+      markdownBody(question, { breaks: true }) ?? el("p", "plain-text", question)),
+    el("div", "turn-answer", el("h3", "turn-role", "回答"),
+      markdownBody(answer, { breaks: true }) ?? el("p", "plain-text", answer)),
   ];
 }
 

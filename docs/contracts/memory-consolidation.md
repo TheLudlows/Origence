@@ -5,7 +5,7 @@
 | 操作 | HTTP | MCP | Rust |
 | --- | --- | --- | --- |
 | 提交来源 | `POST /v1/memories/retain` | `context_memory_retain` | `Service::retain_long_term_memory` |
-| 统一召回 | `POST /v1/memories/long-term/recall` | `context_memory_recall` 带 `query` | `Service::recall_long_term_memories` |
+| 按问题统一召回 | `POST /v1/context` | `recall` | `Service::evidence_bundle` |
 | 按身份查看事实 | `POST /v1/memories/long-term/lookup` | `context_memory_recall` 仅带 `identity` 和可选时间、版本 | `Service::recall_long_term_memory` |
 | 按 ID 查看事实 | `GET /v1/memories/long-term/{id}` | — | `Service::recall_long_term_memory_by_id` |
 
@@ -36,14 +36,15 @@
 
 ## 统一召回
 
-调用方使用工作区 Key 提交 `{query,identity?,as_of_ms?,limit?,applicability_context?}`。`as_of_ms` 指定事实的生效时点（Unix 毫秒，默认当前时间）。经验使用当前可见的发布版本。每类默认最多返回 10 条，`limit` 可设为 1–20。
+调用方用工作区 Key 调用统一的[证据包接口](evidence-bundle.zh-CN.md)。只查记忆和经验时可传 `{"query":"Atlas","routes":[{"route":"memory"},{"route":"learning"}]}`。
+用 `memory_identity` 限定记忆身份。用 `as_of_ms` 选择归纳事实的业务时点（Unix 毫秒，默认当前时间）。
+每条路由有自己的候选和字节上限，各路由共用总字节预算。
 
-- `fact` 使用最多 32 个查询词项匹配按主题 ID 和证据版本排列的最多 512 条有效证据。还有证据未扫描时，`fact_scan_exhausted` 为 `true`。指定完整 `identity` 可跳过扫描。词项命中标为 `unverified`，精确身份命中标为 `caller_identity_exact_match`。结果包含事实版本和所用来源的字节区间。
-- `experience` 使用已发布内容的全文索引，每条经验返回结论、解释、适用条件和一个发布分块引用。直接提交的经验还返回 `publication`，包含选定依据和提交记录。它记录发布者声明和知识版本的有效性。调用方传入的 `applicability_context` 逐字匹配全部原始条件时标为 `caller_context_exact_match`，否则标为 `unverified`。
+- `long_term_memory` 是归纳事实。词项匹配最多扫描 512 条已授权的事实证据，完整身份可跳过扫描。命中保留该时点的结论、版本、时间线和来源原文区间。
+- `learning` 查当前可见的经验。结果保留结论、解释、条件和发布分块定位。直接提交的经验还携带 `publication`，包含选定依据和提交记录。调用方传入的 `applicability_context` 与全部原始条件逐字匹配时标记 `caller_context_exact_match`，否则标记 `unverified`。
+- `memory` 也返回保存的原始记忆分块及本成员显式保存的当前私有记忆。已经返回归纳事实的同身份原始分块不重复交付。`authored_memory` 的 `memory_id` 和 `version` 用于[精确读取私有版本](../API.md#成员私有长期记忆)。显式指定 `as_of_ms` 时省略仅表示当前版本的私有记忆。
 
-统一召回还返回 `evidence`（经确认保存的会话记忆及其他原始记忆分块）和 `authored`（成员明确保存的私有记忆）两类，每类沿用 `limit`。`evidence` 含 `memory_id`、`version`、`content` 和可归档的 `citation`；已经返回归纳事实的同身份分块不重复交付。`authored` 含 `memory_id`、`version`、`identity`、`content`，最终事务复核该成员的当前版本；其独立扫描截断用 `authored_scan_exhausted` 标明。
-
-所有结果在同一个最终授权快照内检查归属、当前版本与来源有效性。经验和原始记忆的分块引用可直接用于会话归档的 `used_evidence`。
+最终授权快照复核归属、版本和来源有效性。`routes[].scan_exhausted` 报告已执行的扫描是否到达边界，候选上限和字节预算也可能省略结果。带分块定位的证据可用于会话归档的 `used_evidence`。
 
 ## 事实详情和撤回
 
