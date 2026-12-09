@@ -8,6 +8,13 @@
 - `CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked --offline --test local -j 3 turn_sync:: -- --nocapture` 通过 1 项。真实 Origence HTTP 服务先模拟不可用，再丢弃一次已归档回执。恢复后后台自行补投，服务端两次返回的回执一致，只有一轮持久归档。测试继续验证隔离、脱敏、原文回读及重开。
 - Rust 1.98.0 的 `cargo fmt --all -- --check`、`cargo clippy --locked --offline --all-targets -j 3 -- -D warnings`，以及 `python3 -B tools/installer_smoke.py --help` 和 `git diff --check` 均退出 0。Windows 原生客户端安装及退出、生产网络和端到端延迟分布尚待验证。
 
+### 客户端本地回执写入与下一轮并发
+
+同步含 #260 的主干 `5c64bf7b7dd40cf5d7ed8cabda98c6f71745b2a2` 后，在相同 Linux、Node 和 Rust 版本上复验。
+
+- `node --disable-warning=ExperimentalWarning --test tools/plugin-hook.test.mjs tools/knowledge-upload.test.mjs tools/daily_evidence.test.mjs` 通过 9 项。测试在服务返回首轮回执后暂停上传进程的本地原子写入。旧头 `14bbb928a90401571fb1c537edd9079f076eff8b` 的两个 Hook 在该条件下分别无法记录下一轮。修正后，两端在解除暂停前已持久化下一轮完整问答，解除后两轮各归档一次，随后同范围的 `SessionEnd` 清理已确认的正文。同一入口保留仅查看来源时不暂存问答。
+- `CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked --offline --test local -j 2 turn_sync:: -- --nocapture` 通过 1 项。实际 HTTP 夹具验证两端归档、连续轮末、服务不可用、提交后丢回执、按原幂等键恢复、原文回读、工作区隔离及重开。`cargo fmt --all -- --check` 通过。原生客户机交互和生产负载未在此轮本地验证。
+
 ## 记忆按问题统一召回与精确回读
 
 2026-12-09，在 #263 初始提交 `be1db847a487a1b809914b0bdfebff2096538e34` 上核对旧召回路径和 Rust 调用。仓库内命中为 HTTP/MCP 注册和实现、回归测试、`tools/mcp_smoke.py` 与文档。控制台使用 `/v1/context` 和按 ID 回读，Rust `HostClient` 只提供通用请求，插件没有调用旧路径。此次盘点未使用生产日志或仓库外集成。
@@ -86,6 +93,40 @@ cargo clippy --locked --offline --all-targets -j 2 -- -D warnings
 
 本页收录 2026-12-01 起的验证。各节所列提交为对应的验证基线。
 较早的结果见[历史验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md)。当前能力与后续工作见 [STATUS](STATUS.md)。
+
+## #251 显式只看来源（本地候选）
+
+2026-12-08，Linux，基于 `f08de24e08c0f10a26cb7dff6c544c15541856c5`。真实 Origence HTTP 使用独立 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。Claude Code 2.1.330 和 Codex 0.171.0 各提交六次只看来源请求。共六次命中，终端分别显示私有历史的 18 分钟、冲突时正式文档的 44 分钟，以及重新发布的 52 分钟和固定引用。另一逻辑 Key 的历史查询为空，跨空间请求为 403，正式来源撤回后本轮无现行依据且旧固定资产回读为 404。12 次提交的本地模型 HTTP 入站为 0。
+
+用同身份通过 MCP 回读了屏幕上的历史轮次和重新发布的固定版本，并比较来源文件原文字节。44 分钟摘录与原审批夹具的正文摘要一致，撤回前的主动回读未完成。随后两端在原会话共完成六次生成对照，普通聊天在两端均没有检索且其模型请求中没有先前只看来源的引用。旧历史与现行写法仍把对应出处交给本地模型。这里只验调用和来源交付。本轮未重跑嵌入式矩阵或 Windows。用 `node --test tools/daily_evidence.test.mjs` 检查显式范围、停轮、拒绝及未入待归档队列。
+
+同步到 `fc8ef00dedec98c8812c3f0fa71d0c1ca7de960c` 后，使用该主干构建的 Origence 和实际独立 AnySeek，从两个客户端共用的提交钩子入口执行六项定向检查。普通输入、私有历史、现行原文、既有模型交付、跨空间拒绝和撤回均通过。同身份回读核对了实际轮次和已发布文件，另一 Key 读同一轮次被拒，旧固定资产撤回后返回 404。
+
+## #251 显式现行查询的失败处理（本地候选）
+
+2026-12-08，Linux，基于 `2d299f098bda1f2497f43e658045ce1c9d92e972`。用 Claude Code 2.1.330 和 Codex 0.171.0 的真实交互终端执行 `[origence current production] 回箱`。两个终端各自显示并阻断了缺少凭据、无效凭据 401、跨空间拒绝 403、服务 503、超时、无法核验的 200 响应、撤回后的授权空结果和连接被拒绝。模型端在拒绝窗口收到零个推理请求。401、403、撤回与重新发布使用嵌入式 Origence 的真实 HTTP。503、延迟和不完整响应使用仅监听回环的受控传输夹具，连接拒绝通过停止该监听产生。
+
+资料重新批准并发布后，两原会话均显示新资产、版本和 52 分钟原文，并向本地模型发送此来源。停止并恢复监听后，两原会话再次恢复取证。缺少启动凭据使用单独进程测试。模型答案未作正确性验收。普通提示和历史查询的定向控制见 `node --test tools/daily_evidence.test.mjs`。本轮未在 Windows 或独立 AnySeek 部署重跑原生终端。
+
+## #251 显式现行查询的零候选门禁（本地候选）
+
+2026-12-08，Linux，基于 `83879777bd0d3d104a11b24224c5e80bc44b0381`。在已信任的原生 Claude Code 2.1.330 和 Codex 0.171.0 交互终端，各用同一会话两次查询撤回的正式规定。两个客户端各自两次显示“缺少现行依据”，从首次提问到重新发布后的首次提问，本地模型 HTTP 入站计数保持不变。随后在原知识库经审批重新发布 52 分钟的正文，两个会话用同一问题均显示新资产和版本来源，恢复模型调用。模型为离线 Qwen2.5-0.5B-Instruct，模型回答质量另计。
+
+嵌入式与独立 AnySeek 的真实 HTTP 检查分别覆盖普通问答、历史未命中、现行依据撤回和重新发布、无效凭据 401、其他工作空间凭据 403、服务不可达。启用私有归档时，被门禁拦下的提示没有进入待配对队列。在嵌入式终端另见成员凭据轮换后的拒绝及服务停止后的不可用提示，这两种情况没有触发零候选门禁。客户端路由与限额回归可用 `node --test tools/daily_evidence.test.mjs` 复跑。独立服务未重复原生屏幕测试，Windows 未测。
+
+## #251 在真实终端单独显示来源（本地候选）
+
+Linux，基线 `187e383f35964e8302d3873be993232c5b9b3979`。使用真实 Claude Code 2.1.330 和 Codex 0.171.0 的交互式 PTY 录屏文字，在嵌入式服务上分别看到历史聊天的 18 分钟与正式规则的 44 分钟。两个终端都在模型回答前独立显示了原文和完整定位，也都显示了撤回后的缺口。新 Codex 会话甚至在来源行写明未证实时回答“当前政策已验证。”；该答案没有来源支持。Codex 以只读沙箱启动，在原生界面只信任已审阅的提交问题钩子；Claude Code 信任独立的空合成目录，使用回环模型。模型为离线 Qwen2.5-0.5B-Instruct。
+
+两种 AnySeek 部署各通过 11 个终端钩子到真实 HTTP 服务的检查，分别回读 5 个命中。另一个同空间 Key 无法回读已知轮次。撤回后原资产固定版本读返回 404；增加可读问答后重新执行先前的空查询可见新轮次。超过交付预算时没有显示正文。独立 AnySeek 未重跑两端的交互屏幕。本轮未验 Windows。
+
+## #251 日常提问的历史与现行依据（本地候选）
+
+2026-12-08，Linux 主干 `9fab35d2049e8a374bcb5c4caa2a76ed7c2b8e64`，AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`，Node.js 24.22.1。在两种部署各用全新合成库核对 19 个服务场景，包括 16 次真实 MCP Bundle 请求和 3 次无请求的安全回退。各有 10 个返回项通过同身份的原文回读。两种部署的客户端钩子各完成 17 个场景 × 2 种客户端事件入口。生产环境现行正文为 44 分钟，同 Key 较新私聊为 18 分钟，撤回生产资料后当前依据为空。完整长问句仍可零命中。
+
+嵌入式服务上的真实 Claude Code 2.1.330 和 Codex 0.171.0 各完成一个历史和一个现行场景。Codex 在隔离配置中逐项审阅并信任该提交问题的钩子。四次模型 HTTP 输入都带有实际原文和固定引用。离线 Qwen2.5-0.5B-Instruct 的四次原生回答均未给出有出处的正确答案。另用两种部署的固定交付各做六次阅读：八个有正文的回答都读对数值，都漏了完整引用；四个缺依据的回答均为“无”。未验 Windows、真实用户或未标注意图的自主识别。保持实验默认关闭。
+
+可运行 `node --test tools/daily_evidence.test.mjs` 复核客户端的限额、鉴权传递、路由及拒绝合同。Rust 1.98.0 的 `cargo fmt --all -- --check`、`cargo clippy --offline --locked --bin origence -j 2 -- -D warnings` 和共享插件清单检查通过。
 
 ## #251 第 12 项同版本配套备份恢复
 

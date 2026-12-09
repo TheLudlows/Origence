@@ -121,6 +121,7 @@ impl Plugin<'_> {
             .env("PLUGIN_DATA", &self.data)
             .env("CLAUDE_PLUGIN_DATA", &self.data)
             .env_remove("OC_TURN_SYNC_PROJECT")
+            .env_remove("OC_DAILY_EVIDENCE_PROJECT")
             .args([
                 "--disable-warning=ExperimentalWarning",
                 HOOK_ENTRY,
@@ -179,21 +180,35 @@ impl Plugin<'_> {
         event
     }
 
-    fn saved(&self) -> String {
-        let queue = fs::read_dir(&self.data)
+    fn queue_path(&self) -> PathBuf {
+        fs::read_dir(&self.data)
             .unwrap()
             .map(|entry| entry.unwrap().path().join("turns-v1.json"))
             .find(|file| file.is_file())
-            .unwrap();
-        fs::read_to_string(queue).unwrap()
+            .unwrap()
+    }
+
+    fn saved(&self) -> String {
+        fs::read_to_string(self.queue_path()).unwrap()
     }
 }
 
 async fn wait_for_delivery(plugin: &Plugin<'_>) {
+    let receipts = plugin.queue_path().with_file_name("receipts-v1.json");
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let state: Value = serde_json::from_str(&plugin.saved()).unwrap();
-            if state["pending"].as_array().unwrap().is_empty() {
+            let receipts: Value = match fs::read(&receipts) {
+                Ok(bytes) => serde_json::from_slice(&bytes).unwrap(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => json!({}),
+                Err(error) => panic!("could not read archive receipts: {error}"),
+            };
+            if state["pending"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| receipts.get(item["queued_id"].as_str().unwrap()) == Some(&Value::Null))
+            {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
@@ -495,8 +510,14 @@ async fn turn_sync_pairs_both_clients_and_replays_lost_receipts_without_leaking_
         let mut reply = codex.stop(turn, "Another Codex answer");
         prompt["session_id"] = json!(thread);
         reply["session_id"] = json!(thread);
-        assert!(codex.invoke(prompt, true).await.stderr.is_empty());
-        assert!(codex.invoke(reply, true).await.stderr.is_empty());
+        for event in [prompt, reply] {
+            let output = codex.invoke(event, true).await;
+            assert!(
+                output.stderr.is_empty(),
+                "Unexpected consecutive Hook warning: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
     }
 
     wait_for_delivery(&codex).await;

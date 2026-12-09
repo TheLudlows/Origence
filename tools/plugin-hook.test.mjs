@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -160,8 +160,17 @@ async function waitFor(check) {
   assert.fail("background upload did not reach its expected state");
 }
 
-test("both real hook processes return before the archive receipt and retry it in the background",
-  { timeout: 20000 }, async t => {
+function delivered(directory) {
+  const state = JSON.parse(readFileSync(join(directory, "turns-v1.json"), "utf8"));
+  if (!state.pending.length) return true;
+  const path = join(directory, "receipts-v1.json");
+  if (!existsSync(path)) return false;
+  const receipts = JSON.parse(readFileSync(path, "utf8"));
+  return state.pending.every(item => receipts[item.queued_id ?? item.turn_id] === null);
+}
+
+test("both real hook processes save turns independently of background receipt writes",
+  { timeout: 30000 }, async t => {
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "origence upload ")));
     const workspaceA = "e32b3270-155d-4e09-bf00-288601fe1516";
     const workspaceB = "db2d3a32-b4c4-4c5c-94a9-5aee9c868c84";
@@ -208,18 +217,24 @@ test("both real hook processes return before the archive receipt and retry it in
     const entry = fileURLToPath(new URL("../plugins/origence/hooks/entry.mjs", import.meta.url));
     const base = `http://127.0.0.1:${server.address().port}`;
 
-    function start(client, data, token, input, upload = false) {
+    function start(client, data, token, input, upload = false, preload) {
       const env = { ...process.env, OC_API_KEY: token, OC_SERVER_URL: base,
         PLUGIN_DATA: data, CLAUDE_PLUGIN_DATA: data };
       delete env.OC_WORKSPACE_ID;
       delete env.OC_TURN_SYNC_PROJECT;
-      if (input !== false) env.OC_TURN_SYNC_PROJECT = "*";
+      delete env.OC_DAILY_EVIDENCE_PROJECT;
+      if (input !== false) {
+        env.OC_TURN_SYNC_PROJECT = "*";
+        env.OC_DAILY_EVIDENCE_PROJECT = home;
+      }
       const child = spawn(process.execPath,
-        ["--disable-warning=ExperimentalWarning", entry, client, ...(upload ? ["--upload"] : [])],
-        { cwd: home, env, stdio: ["pipe", "pipe", "inherit"] });
-      let response = "";
+        ["--disable-warning=ExperimentalWarning", ...(preload ? ["--require", preload] : []),
+          entry, client, ...(upload ? ["--upload"] : [])],
+        { cwd: home, env, stdio: ["pipe", "pipe", "pipe"] });
+      let response = "", notice = "";
       child.stdout.setEncoding("utf8").on("data", chunk => { response += chunk; });
-      const closed = once(child, "close").then(([code, signal]) => ({ code, signal, response }));
+      child.stderr.setEncoding("utf8").on("data", chunk => { notice += chunk; });
+      const closed = once(child, "close").then(([code, signal]) => ({ code, signal, response, notice }));
       child.stdin.end(input && !upload ? JSON.stringify(input) : undefined);
       return { child, closed };
     }
@@ -230,9 +245,9 @@ test("both real hook processes return before the archive receipt and retry it in
         [client === "codex" ? "turn_id" : "prompt_id"]: "entry-turn" };
       const prompt = { ...native, hook_event_name: "UserPromptSubmit", prompt: "Hook question" };
       const stop = { ...native, hook_event_name: "Stop", last_assistant_message: "Hook answer" };
-      const invoke = async (event, token = "fixture-a") => {
-        const result = await start(client, data, token, event).closed;
-        assert.deepEqual(result, { code: 0, signal: null, response: "{}\n" });
+      const invoke = async (event, token = "fixture-a", storage = data) => {
+        const result = await start(client, storage, token, event).closed;
+        assert.deepEqual(result, { code: 0, signal: null, response: "{}\n", notice: "" });
       };
       const before = attempts.length;
       await invoke(false);
@@ -270,7 +285,7 @@ test("both real hook processes return before the archive receipt and retry it in
         release();
       }
       const count = client === "claude-code" ? 3 : 2;
-      await waitFor(() => state().pending.length === 0 && attempts.length === before + count);
+      await waitFor(() => delivered(join(data, directory)) && attempts.length === before + count);
       const first = attempts[before];
       const replay = attempts.at(-1);
       assert.deepEqual(replay, first);
@@ -278,8 +293,7 @@ test("both real hook processes return before the archive receipt and retry it in
         attempt.workspace === workspaceA && attempt.idempotency === first.idempotency).length, 1);
       if (client === "claude-code") {
         const otherDirectory = readdirSync(data).find(name => name !== directory);
-        await waitFor(() => JSON.parse(readFileSync(
-          join(data, otherDirectory, "turns-v1.json"), "utf8")).pending.length === 0);
+        await waitFor(() => delivered(join(data, otherDirectory)));
       }
 
       // Model a completed local write for which its hook never launched a
@@ -302,8 +316,71 @@ test("both real hook processes return before the archive receipt and retry it in
         release();
       }
       await invoke({ ...prompt, session_id: `new-process-${client}` });
-      await waitFor(() => state().pending.length === 0);
+      await waitFor(() => delivered(join(data, directory)));
       assert.deepEqual(attempts.at(-1), attempts[interruptedAt]);
       assert.equal(attempts.length, interruptedAt + 2);
+
+      // Use a fresh queue and pause only this uploader's local file write,
+      // after the server has already returned its archive receipt.
+      const slowData = join(home, client + "-slow");
+      const slow = { ...context, data: slowData };
+      const following = { [client === "codex" ? "turn_id" : "prompt_id"]: "following-turn" };
+      await invoke(prompt, "fixture-a", slowData);
+      await invoke({ ...prompt, ...following, prompt: "Following question" }, "fixture-a", slowData);
+      await syncArchive(slow, stop, "*", () => {});
+      const [slowScope] = readdirSync(slowData);
+      const gate = join(home, client + "-receipt-gate");
+      mkdirSync(gate);
+      const preload = join(gate, "pause.cjs");
+      writeFileSync(preload, `
+        const fs = require("node:fs");
+        const { join } = require("node:path");
+        const ready = join(__dirname, "ready");
+        const release = join(__dirname, "release");
+        const original = fs.openSync;
+        fs.openSync = (path, ...args) => {
+          if (typeof path === "string" && path.endsWith("-v1.json.node-stage") && !fs.existsSync(ready)) {
+            fs.writeFileSync(ready, "");
+            const deadline = Date.now() + 8000;
+            const sleep = new Int32Array(new SharedArrayBuffer(4));
+            while (!fs.existsSync(release) && Date.now() < deadline) Atomics.wait(sleep, 0, 0, 10);
+            if (!fs.existsSync(release)) fs.writeFileSync(join(__dirname, "expired"), "");
+          }
+          return original(path, ...args);
+        };
+        require("node:module").syncBuiltinESMExports();
+      `);
+      const slowAt = attempts.length;
+      const writer = start(client, slowData, "fixture-a", {}, true, preload);
+      try {
+        await waitFor(() => existsSync(join(gate, "ready")));
+        assert.equal(attempts.length, slowAt + 1);
+        const startedAt = performance.now();
+        await invoke({ ...stop, ...following, last_assistant_message: "Following answer" }, "fixture-a", slowData);
+        assert.equal(existsSync(join(gate, "expired")), false);
+        const saved = JSON.parse(readFileSync(join(slowData, slowScope, "turns-v1.json"), "utf8"));
+        assert.deepEqual(saved.pending.map(item => [item.question, item.answer]), [
+          ["Hook question", "Hook answer"], ["Following question", "Following answer"],
+        ]);
+        assert.equal(attempts.length, slowAt + 1);
+        t.diagnostic(`${client} durably saved the next pair in ${Math.round(performance.now() - startedAt)} ms while receipt writing was paused`);
+      } finally {
+        writeFileSync(join(gate, "release"), "");
+        try {
+          await waitFor(() => writer.child.exitCode !== null || writer.child.signalCode !== null);
+        } finally {
+          if (writer.child.exitCode === null && writer.child.signalCode === null) writer.child.kill("SIGKILL");
+          await writer.closed;
+        }
+      }
+      assert.deepEqual(await writer.closed, { code: 0, signal: null, response: "", notice: "" });
+      await waitFor(() => delivered(join(slowData, slowScope)));
+      assert.deepEqual(attempts.slice(slowAt).map(({ turn }) => [turn.question, turn.answer]), [
+        ["Hook question", "Hook answer"], ["Following question", "Following answer"],
+      ]);
+      await invoke({ ...native, hook_event_name: "SessionEnd" }, "fixture-a", slowData);
+      const cleaned = readFileSync(join(slowData, slowScope, "turns-v1.json"), "utf8");
+      assert.deepEqual(JSON.parse(cleaned).pending, []);
+      assert.doesNotMatch(cleaned, /Hook answer|Following answer/);
     }
   });
