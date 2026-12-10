@@ -15,6 +15,7 @@ import {
 import type { Asset, Receipt } from "./types.js";
 import { knowledgeStage, trackJob, type knowledgeImports } from "./jobs.js";
 import type { KnowledgeBase } from "./knowledge-bases.js";
+import { knowledgeDocumentFields } from "./knowledge-document.js";
 import { describeApplicability, documentDigest, environmentPicker, hasApplicabilityLabels, knowledgeReviewPage, uploadReviewAttachment, type ReviewPolicy, type ReviewReceipt } from "./knowledge-review.js";
 
 let dialogCount = 0;
@@ -68,21 +69,17 @@ export function editor(
   content.rows = 7;
   const initial = restoreFrom ?? asset;
   content.value = initial?.content ?? "";
-  content.required = true;
+  const documentFields = kind === "knowledge" ? knowledgeDocumentFields(content, {
+    title: initial?.title,
+    format: restoreFrom ? "text" : asset?.format,
+  }) : undefined;
+  if (!documentFields) content.required = true;
   const result = el("div", "operation-result");
   result.setAttribute("aria-live", "polite");
   const save = submit(asset ? "提交新版本" : "提交发布");
   const keyFor = idempotencyKey(),
     uploadKeyFor = idempotencyKey();
   const fields: HTMLElement[] = [];
-  const name = input("文档标题", initial?.title ?? "");
-  name.required = kind === "knowledge";
-  const format = select([
-    ["markdown", "Markdown"],
-    ["text", "Text"],
-    ["pdf", "PDF"],
-  ], restoreFrom ? "text" : "markdown");
-  const file = input("", "", "file");
   const library = kind === "knowledge" && !asset && knowledgeBases
     ? select([["", "未分库"], ...knowledgeBases.choices.map(({ knowledge_base_id, name }): [string, string] => [knowledge_base_id, name])], knowledgeBases.selected)
     : undefined;
@@ -98,7 +95,6 @@ export function editor(
   };
   review.addEventListener("change", updateReview);
   updateReview();
-  file.accept = ".txt,.md,.markdown,.pdf";
   const identity = asset?.identity;
   const subject = select(
     ["user", "agent", "project", "service", "team"].map((v) => [v, v]),
@@ -129,7 +125,7 @@ export function editor(
     asset ? "update" : "assert",
   );
   const value = input("语义值，例如 postgresql");
-  if (kind === "memory") {
+  if (!documentFields) {
     if (asset && !identity) {
       body.append(
         empty(
@@ -154,24 +150,7 @@ export function editor(
     if (library) fields.push(field("目标知识库", library));
     if (restoreFrom) fields.push(el("p", "muted",
       `已带入 v${restoreFrom.version} 的标题和正文，以当前 v${asset?.version} 为基线。现行版适用标签 ${describeApplicability(publishedLabels)}。请重新选择适用范围。此表单只为恢复稿填写环境，其它维度可通过评审 API 明确填写。`));
-    fields.push(
-      field("文档标题", name),
-      field("格式", format),
-      field("上传文件（选填，替代正文）", file),
-      field("先创建知识评审稿", review),
-      environments.group,
-    );
-    file.addEventListener("change", () => {
-      content.required = !file.files?.length;
-      content.disabled = !!file.files?.length;
-      const name = file.files?.[0]?.name.toLowerCase();
-      if (name)
-        format.value = name.endsWith(".pdf")
-          ? "pdf"
-          : /\.(md|markdown)$/.test(name)
-            ? "markdown"
-            : "text";
-    });
+    fields.push(...documentFields.fields, field("先创建知识评审稿", review), environments.group);
   }
   const formNode = form(
     async () => {
@@ -184,7 +163,7 @@ export function editor(
       };
       try {
         let payload: Record<string, unknown>, path: string;
-        if (kind === "memory") {
+        if (!documentFields) {
           if (!stable.value.trim() || !predicate.value.trim())
             throw new Error("请填写主体 ID 和属性");
           payload = {
@@ -213,15 +192,10 @@ export function editor(
             ];
           }
         } else {
-          const selected = file.files?.[0];
-          const documentFormat = format.value;
-          const title = name.value;
-          const text = content.value;
+          const { file: selected, format: documentFormat, title, text } = documentFields.read();
           const libraryId = library?.value;
           const forReview = review.checked;
           stage("正在检查文档");
-          if (documentFormat === "pdf" && !selected)
-            throw new Error("PDF 需上传原始文件");
           const book = asset?.knowledge_base_id ?? libraryId;
           if (book && !forReview) {
             const policy = await api.get<ReviewPolicy>(`${base}/knowledge-bases/${book}/review-policy`, ctx.signal);
@@ -238,7 +212,6 @@ export function editor(
             throw new Error("请选择适用环境，或确认此修订不标注任何适用标签。");
           let attachment: { file: File; key: string } | undefined;
           if (selected) {
-            if (selected.size > 10 * 1024 * 1024) throw new Error("文件不能超过 10 MiB");
             const hash = await documentDigest(selected);
             attachment = { file: selected, key: uploadKeyFor({ name: selected.name, format: documentFormat, hash }) };
             stage("正在上传文件");
@@ -339,7 +312,7 @@ export function editor(
       }
     },
     ...fields,
-    field(kind === "memory" ? "事实正文 / 原始引用" : "正文", content),
+    documentFields ? null : field("事实正文 / 原始引用", content),
     asset
       ? el(
           "p",
