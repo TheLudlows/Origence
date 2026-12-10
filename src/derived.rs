@@ -19,6 +19,18 @@ impl DerivedKind {
             Self::Graph => "graph",
         }
     }
+
+    pub(crate) fn default_policy(self) -> DerivedPolicy {
+        let recipe = match self {
+            Self::Wiki => crate::wiki_derived::WIKI_RECIPE,
+            Self::Graph => crate::graph::witness::DECLARED_ONE_HOP_RECIPE,
+        };
+        DerivedPolicy {
+            enabled: true,
+            revision: 0,
+            recipe: recipe.into(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -213,8 +225,8 @@ impl Service {
         Ok(())
     }
 
-    /// Installs a trusted in-process compiler in this service instance. A library
-    /// still needs an explicit policy and a subsequent publication to start work.
+    /// Installs a trusted in-process compiler in this service instance.
+    /// A subsequent publication must select this recipe under its library policy.
     pub fn with_derived_compiler(
         mut self,
         kind: DerivedKind,

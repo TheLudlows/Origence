@@ -10,6 +10,32 @@
 
 Chromium 156.0.8078.79 用回环 HTTP 夹具验证 1360 与 390 像素宽度上的检索、原文字节高亮和固定版本。另以真实 Origence 和嵌入式 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` 在两个合成工作区验证了成员和管理员的同库检索、原始引用及固定版本，模型关闭。Windows 和模型检索质量未在本轮验证。
 
+## Wiki 和图谱默认开启
+
+2026-12-10，以 `da727a8` 为基线，使用 Rust 1.98.0、嵌入式 AnySeek 和新建测试库。覆盖未配置的知识库在上传发布后分别排入 Wiki 和图谱任务、库内取证、显式关闭、重新开启后已有文档的入队边界、记忆晋升的发布路径及作业恢复。Wiki 使用本地模型夹具，真实模型质量和独立 AnySeek 部署未在本轮验证。
+
+Windows x86-64 的格式检查、Clippy 和 `local` 集成测试通过。215 项通过，0 项失败或忽略。运行中的 API 占用主构建目录的可执行文件，测试使用独立产物目录。记忆晋升用例另行定向复验通过。
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --locked --lib --bins --test local -j 4 -- -D warnings
+$env:CARGO_BUILD_BUILD_DIR = Join-Path (Get-Location).Path 'target'
+cargo test --locked --test local --target-dir target/derived-default-windows -j 4 -- --test-threads=4 --quiet
+```
+
+Linux x86-64 在 `rust:1.98.0-bookworm` 容器中定向复验通过，8 项通过、0 项失败或忽略、207 项未选中。使用只读的测试源码副本和 Cargo.lock 固定的 AnySeek 提交。
+
+```sh
+CARGO_TARGET_DIR=/tmp/origence-target CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0 \
+  cargo test --locked --test local -j 4 -- derived_lifecycle:: wiki_derived:: graph_257:: memory_promotion::publication::reviewed_promotion --test-threads=2
+```
+
+合入基线 `69107d0` 后，Windows MSVC 的格式检查和 9 项定向集成测试通过，0 项失败或忽略，207 项未选中。复验同时覆盖管理员的知识检索。沿用上文的 Windows 独立产物目录。
+
+```powershell
+cargo test --locked --test local --target-dir target/derived-default-windows -j 4 -- derived_lifecycle:: wiki_derived:: graph_257:: memory_promotion::publication::reviewed_promotion deployment_knowledge_search_is_knowledge_only_and_scoped --test-threads=3
+```
+
 ## 控制台知识上传与建库
 
 2026-12-10，#266 基于 `f41e27a41c5bf57d39510e67f7a2ab98a1339c78` 在 Linux x86-64、Node.js 24.22.3 和 Rust 1.98.0 上验证。类型检查和 30 项 UI 测试通过，覆盖格式识别、文件名标题、建库后选中新库及成员和管理员入口。Chromium 156.0.8078.129 与 Playwright 1.62.1 通过回环夹具验收桌面和窄屏的建库、Markdown/PDF 上传、标题保留、非法扩展名拦截和入库失败重试。Key 管理浏览器脚本仅做语法检查，未接真实后端。[#266 的验证记录](https://github.com/TheLudlows/Origence/blob/a6314fea6a04923ec4eb133480cb95a22a20ccf6/docs/VALIDATION.md#2026-12-10--控制台知识上传与建库)

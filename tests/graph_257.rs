@@ -243,6 +243,21 @@ async fn graph_257_actual_http_direction_budget_scope_and_paused_withdrawal() {
             .unwrap(),
         "knowledge_base_id",
     );
+    service
+        .set_derived_policy(
+            &room.admin,
+            room.space,
+            "disable-raw-graph",
+            disabled,
+            DerivedKind::Graph,
+            SetDerivedPolicy {
+                enabled: false,
+                recipe: String::new(),
+                expected_revision: 0,
+            },
+        )
+        .await
+        .unwrap();
     room.library = disabled;
     save(
         &service,

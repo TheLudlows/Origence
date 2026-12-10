@@ -426,7 +426,19 @@ async fn check_publication(
     missing(&room.peer, &document).await;
     assert!(worker::process_next(&room.service).await.unwrap());
     assert_eq!(room.job(&published).await["outcome"], "published");
-    assert!(!worker::process_next(&room.service).await.unwrap());
+    for kind in ["wiki", "graph"] {
+        let path = format!(
+            "/v1/knowledge-bases/{}/derived/{kind}?asset_id={}",
+            room.library.as_str().unwrap(),
+            id(&published, "asset_id")
+        );
+        assert_eq!(get(&room.owner, &path).await["state"], "pending");
+    }
+    let mut derived_jobs = 0;
+    while worker::process_next(&room.service).await.unwrap() {
+        derived_jobs += 1;
+    }
+    assert_eq!(derived_jobs, 2);
     assert_eq!(
         room.search(&room.peer, marker, &room.other_library).await,
         json!([])
