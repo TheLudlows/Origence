@@ -47,6 +47,7 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
     evidence: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
     source: "33333333-3333-4333-8333-333333333333",
     job: "44444444-4444-4444-8444-444444444444",
+    library: "55555555-5555-4555-8555-555555555555",
     reportedAsset: "66666666-6666-4666-8666-666666666666",
   };
   const asset = {
@@ -83,6 +84,7 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
   let signedIn = false;
   let fileUpload;
   let knowledgeSubmission;
+  let knowledgeBase;
   const workspaceKey = "oc_" + "a".repeat(64);
   let jobRetries = 0;
   let failMemory = true,
@@ -121,6 +123,16 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
     assert.equal(options.headers.get("X-Origence-Session"), "fixture-session-binding");
     if (path.pathname === "/api/health/ready")
       return response({ status: "ready" });
+    if (path.pathname === "/api/v1/knowledge-bases") {
+      if (options.method === "POST") {
+        assert.deepEqual(body, { name: "运维手册" });
+        knowledgeBase = { knowledge_base_id: ids.library, name: body.name };
+        return response(knowledgeBase);
+      }
+      return response({ items: knowledgeBase ? [knowledgeBase] : [], next_after: null });
+    }
+    if (path.pathname === '/api/v1/knowledge-bases/' + ids.library + '/review-policy')
+      return response({ required: false, version: 1 });
     if (path.pathname === "/api/v1/assets") {
       catalogQueries.push(path.searchParams);
       if (path.searchParams.get("memory_filter")?.includes("staging"))
@@ -351,7 +363,7 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
     assert.ok(document.body.textContent.includes("已发布知识"));
     assert.ok(control("内容 ID"));
     click("＋ 新建 / 上传");
-    const modal = document.querySelector("dialog");
+    const modal = document.querySelector("dialog[open]");
     control("文档标题", modal).value = "发布手册";
     control("正文", modal).value = "Atlas 中文操作说明";
     modal.querySelector("form").requestSubmit();
@@ -359,15 +371,34 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
     assert.equal(writes.at(-1).title, "发布手册");
     assert.ok(modal.textContent.includes("查看内容"));
     click("关闭", modal);
+    assert.equal(document.querySelector('dialog[open][aria-label="新建知识库"]'), null);
+    click("新建知识库");
+    const creation = document.querySelector('dialog[open][aria-label="新建知识库"]');
+    assert.ok(creation);
+    control("知识库名称", creation).value = "运维手册";
+    creation.querySelector("form").requestSubmit();
+    await wait(() => !creation.open && control("知识库").value === ids.library);
+    await wait(() => catalogQueries.at(-1)?.get("knowledge_base_id") === ids.library);
     click("＋ 新建 / 上传");
-    const upload = document.querySelector("dialog");
-    control("文档标题", upload).value = "上传手册";
-    const file = control("上传文件（选填，替代正文）", upload);
-    Object.defineProperty(file, "files", {
-      configurable: true,
-      value: [new File(["# 中文 🦀 手册"], "manual.md")],
-    });
-    file.dispatchEvent(new Event("change"));
+    const upload = document.querySelector("dialog[open]");
+    assert.equal(control("目标知识库", upload).value, ids.library);
+    const file = control("上传文件", upload);
+    const chooseFile = (name) => {
+      Object.defineProperty(file, "files", {
+        configurable: true,
+        value: [new File(["# 中文 🦀 手册"], name)],
+      });
+      file.dispatchEvent(new Event("change"));
+    };
+    chooseFile("manual.docx");
+    assert.equal(file.checkValidity(), false);
+    assert.match(upload.textContent, /请选择 TXT、Markdown 或 PDF 文件/);
+    chooseFile("运行手册.v1.MD");
+    assert.equal(file.checkValidity(), true);
+    assert.equal(control("文档标题", upload).value, "运行手册.v1");
+    assert.equal(control("格式", upload).closest("label").hidden, true);
+    assert.equal(control("正文", upload).closest("label").hidden, true);
+    assert.match(upload.textContent, /已识别为 Markdown/);
     fileUpload = Promise.withResolvers();
     knowledgeSubmission = Promise.withResolvers();
     jobState = "pending";
@@ -379,10 +410,13 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
     knowledgeSubmission.resolve();
     await wait(() => upload.textContent.includes("排队中"));
     assert.equal(writes.at(-1).file_id, ids.source);
+    assert.equal(writes.at(-1).title, "运行手册.v1");
+    assert.equal(writes.at(-1).format, "markdown");
+    assert.equal(writes.at(-1).knowledge_base_id, ids.library);
     assert.equal(writes.at(-1).content, undefined);
     click("关闭", upload);
     const tracked = () => [...document.querySelectorAll(".knowledge-import")]
-      .find(card => card.querySelector("h3")?.textContent === "上传手册");
+      .find(card => card.querySelector("h3")?.textContent === "运行手册.v1");
     await wait(() => tracked()?.textContent.includes("排队中"));
     assert.equal(tracked().closest("section").hidden, false);
     const requestsBeforePublication = catalogQueries.length;
@@ -630,6 +664,26 @@ test("deployment navigation opens a sole workspace and scopes sidebar actions", 
   assert.equal(memory.getAttribute("aria-current"), "page");
   assert.equal(lastPath, `${prefix}/${beta.workspace_id}/assets?kind=memory&limit=12`);
   assert.equal(root.querySelector("main nav"), null);
+
+  const knowledge = [...workspaceNav().querySelectorAll("button")].find((button) => button.textContent === "知识");
+  knowledge.click();
+  await settle();
+  const libraryId = "77777777-7777-4777-8777-777777777777";
+  const workspacePath = prefix + "/" + beta.workspace_id;
+  t.mock.method(api, "post", async (path, body) => {
+    assert.equal(path, workspacePath + "/knowledge-bases");
+    assert.deepEqual(body, { name: "支持手册" });
+    return { knowledge_base_id: libraryId, name: body.name };
+  });
+  root.querySelector('main button[aria-haspopup="dialog"]').click();
+  const libraryDialog = root.querySelector('dialog[open][aria-label="新建知识库"]');
+  assert.ok(libraryDialog);
+  libraryDialog.querySelector("input").value = "支持手册";
+  libraryDialog.querySelector("form").requestSubmit();
+  await settle();
+  assert.equal(libraryDialog.open, false);
+  assert.equal(root.querySelector("main select").value, libraryId);
+  assert.equal(lastPath, workspacePath + "/assets?kind=knowledge&knowledge_base_id=" + libraryId);
 
   const create = root.querySelector('.sidebar .workspace-heading button[aria-label="新建工作区"]');
   const review = [...root.querySelectorAll(".topbar button")].find((button) => button.textContent === "全局知识审核");

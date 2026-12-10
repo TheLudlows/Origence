@@ -19,7 +19,19 @@ export function knowledgeBaseControls(base: string, signal: AbortSignal, onChang
   const path = `${base}/knowledge-bases`;
   const selection = select([["", "全部知识"]]);
   const feedback = el("div");
-  const name = input("输入知识库名称");
+  const creationFeedback = el("div");
+  const modal = el("dialog", "knowledge-base-dialog");
+  modal.setAttribute("aria-label", "新建知识库");
+  const createButton = button("新建知识库", () => {
+    creationFeedback.replaceChildren();
+    modal.showModal();
+    name.focus();
+  });
+  createButton.setAttribute("aria-haspopup", "dialog");
+  signal.addEventListener("abort", () => {
+    if (modal.open) modal.close();
+  }, { once: true });
+  const name = input("");
   name.required = true;
   name.maxLength = 256;
   const create = submit("创建知识库");
@@ -38,7 +50,7 @@ export function knowledgeBaseControls(base: string, signal: AbortSignal, onChang
   async function load() {
     retry.hidden = true;
     selection.disabled = true;
-    create.disabled = true;
+    createButton.disabled = true;
     feedback.replaceChildren();
     try {
       bases = await readKnowledgeBases(base, signal);
@@ -50,30 +62,37 @@ export function knowledgeBaseControls(base: string, signal: AbortSignal, onChang
       }
     } finally {
       selection.disabled = false;
-      create.disabled = false;
+      createButton.disabled = false;
     }
   }
 
   const creation = form(async () => {
     if (create.disabled) return;
-    create.disabled = true;
-    feedback.replaceChildren();
+    retry.disabled = create.disabled = true;
+    creationFeedback.replaceChildren();
     try {
       const payload = { name: name.value.trim() };
       const created = await api.post<KnowledgeBase>(path, payload, signal, keyFor(payload));
+      if (signal.aborted) return;
       if (!bases.some((base) => base.knowledge_base_id === created.knowledge_base_id)) bases.push(created);
       updateOptions(created.knowledge_base_id);
       name.value = "";
       keyFor = idempotencyKey();
+      if (modal.open) {
+        modal.close();
+        selection.focus();
+      }
       onChange();
     } catch (error) {
-      if (!signal.aborted) message(feedback, error);
+      if (!signal.aborted) message(creationFeedback, error);
     } finally {
-      create.disabled = false;
+      retry.disabled = create.disabled = false;
     }
-  }, field("新知识库名称", name), create);
+  }, field("知识库名称", name), creationFeedback,
+    el("div", "actions", button("取消", () => modal.close()), create));
+  modal.append(el("h2", "dialog-head", "新建知识库"), creation);
   selection.addEventListener("change", onChange);
-  const root = el("div", "form-grid", field("知识库", selection), creation, retry, feedback);
+  const root = el("div", "knowledge-base-picker", field("知识库", selection), retry, feedback, modal);
   void load();
-  return { root, selected: () => selection.value, choices: () => bases };
+  return { root, createButton, selected: () => selection.value, choices: () => bases };
 }

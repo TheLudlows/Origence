@@ -1,5 +1,13 @@
 # Origence · 当前验证
 
+## 2026-12-10 · 控制台知识上传与建库
+
+基于 `f41e27a41c5bf57d39510e67f7a2ab98a1339c78`，Linux x86-64、Node.js 24.22.3、Rust 1.98.0。
+
+- `npm --prefix ui run check`、`npm --prefix ui test` 通过。30 项 UI 测试覆盖不支持的扩展名、从文件名生成标题、自动提交文件格式、创建知识库后切换列表，以及成员和管理员两种入口。
+- Chromium 156.0.8078.129 与 Playwright 1.62.1 使用回环 HTTP 夹具。1360 和 390 像素视口下，建库弹窗宽度分别为 380 和 356 像素。实际走过 Markdown 和 PDF 上传，验证去扩展名标题、手动标题在换文件后保留、不支持的文件阻止提交、评审稿替换为 PDF 后保留标题。`CHROMIUM=<chromium> NODE_PATH=<Playwright node_modules> node ui/scripts/check-knowledge-job-browser.cjs` 通过入库错误重试与状态排序验证。这些浏览器验证使用合成后端。
+- `cargo fmt --all -- --check`、`cargo-clippy clippy --locked --offline --all-targets -j 2 -- -D warnings`、`node --check ui/scripts/check-key-management-browser.cjs` 和 `git diff --check` 通过。依赖真实 Origence 后端的 Key 管理浏览器脚本只做语法检查。
+
 ## 2026-12-10 · 安装器 CodeAgent 接入
 
 Windows 11、Rust 1.98.0 debug 构建（`target/debug/origence.exe`，嵌入式 AnySeek）、Node.js 24.13.0、CodeAgentCLI 1.2615.02.06（`codeagent.bat` 批处理启动器）、Claude Code 2.1.332（npm 原生 `claude.exe`）与 Codex 0.165.0（原生 `codex.exe`）。在本机真实 Windows 用户环境运行，安装器对注册表环境变量做快照并还原。
