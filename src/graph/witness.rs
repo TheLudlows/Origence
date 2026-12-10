@@ -18,6 +18,7 @@ use std::{
 use uuid::Uuid;
 
 const PREFIX: &str = "@relation ";
+pub(crate) const DECLARED_ONE_HOP_RECIPE: &str = "declared-one-hop-v1";
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -97,14 +98,14 @@ impl Edge {
     }
 }
 
-/// Opt-in declaration compiler for bounded isolated workloads. No inference,
+/// Declaration compiler for bounded isolated workloads. No inference,
 /// model call, cross-asset join, or new storage service.
 #[derive(Default)]
 pub struct DeclaredOneHop;
 
 impl DerivedCompiler for DeclaredOneHop {
     fn recipe(&self) -> &'static str {
-        "declared-one-hop-v1"
+        DECLARED_ONE_HOP_RECIPE
     }
 
     fn compile<'a>(

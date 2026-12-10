@@ -1,6 +1,6 @@
 # Derived knowledge in an isolated library
 
-The original publication is authoritative. A named library may select a Wiki recipe and a graph recipe independently. Both start disabled. Registration of a trusted in-process compiler does not enable a library or replay old publications. Derived features require the full derived schema. An existing instance whose schema differs only by the absence of all derived tables and indexes can start with its original database and continue serving originals and ordinary jobs. Its derived administration and status endpoints return 503, and derived retrieval yields no candidates. Startup performs no migration.
+The original publication is authoritative. Unconfigured Wiki and graph policies each default to enabled at revision 0 for every named library. A configured policy takes precedence. A default is persisted on first use in the publication transaction alongside its build job. Existing documents enroll when a new version is published. Derived features require the full derived schema. An existing instance whose schema differs only by the absence of all derived tables and indexes can start with its original database and continue serving originals and ordinary jobs. Its derived administration and status endpoints return 503, and derived retrieval yields no candidates. Startup performs no migration.
 
 | Operation | Authority and ordering |
 |---|---|
@@ -16,7 +16,7 @@ The ordinary HTTP/MCP Search, Resolve and Bundle inputs and default hybrid compo
 
 ## Operation and budget
 
-The administrator sends `PUT /admin/deployment/workspaces/{workspace}/knowledge-bases/{library}/derived/wiki` with an Idempotency-Key and JSON such as `{"expected_revision":0,"enabled":true,"recipe":"wiki-claims:v1"}`. Graph uses its own kind and revision. To disable, send the current revision with enabled false. Re-enabling starts another epoch. An installed compiler must implement that exact recipe. Use `GET /v1/knowledge-bases/{library}/derived/{kind}` for policy or add `?asset_id=...` for authorized shard state and the corresponding job. States distinguish disabled, idle, pending, building, ready, failed, degraded and superseded. Ready describes the sealed manifest; actual delivery still checks every source. Original job and receipt remain separate.
+The administrator sends `PUT /admin/deployment/workspaces/{workspace}/knowledge-bases/{library}/derived/wiki` with an Idempotency-Key. Disabling the default Wiki uses `{"expected_revision":0,"enabled":false,"recipe":"wiki-claims:v1"}`. Graph uses its own kind and revision. Use the current revision to change a configured policy. Re-enabling starts another epoch. An installed compiler must implement that exact recipe. Use `GET /v1/knowledge-bases/{library}/derived/{kind}` for policy or add `?asset_id=...` for authorized shard state and the corresponding job. States distinguish disabled, idle, pending, building, ready, failed, degraded and superseded. Ready describes the sealed manifest; actual delivery still checks every source. Original job and receipt remain separate.
 
 Each build accepts at most 32 units, 128 total source references, 8 lookup keys per unit, 4 independent groups per unit and 8 required proofs per group. A reference spans up to 8192 UTF-8 bytes. Manifest JSON is limited to 128 KiB. The single existing worker prioritizes ordinary jobs when claiming; an already running compiler has a 20-second cooperative timeout. Blocking compiler work must use the established bounded model and parsing facilities. This timeout is not an OS execution limit. One pending generation may supersede another, with an explicit superseded receipt. The adapter owns its bounded kernel, model accounting and output semantics. Compaction of historical derived manifests, an enterprise cost envelope, real model quality and production rollout remain outside this isolated test.
 
@@ -32,7 +32,7 @@ Adapters must be registered on the Service before the router and worker clone it
 
 ## Explicit Wiki topic navigation
 
-Both host modes register `wiki-claims:v1` and `declared-one-hop-v1`. Each library starts with both policies disabled. A deployment administrator can enable either recipe independently with the scoped policy request above. Only subsequent original publications enroll. Graph evidence also requires an explicit `one_hop_graph: true` request. Existing Search,
+Both host modes register the default recipes `wiki-claims:v1` and `declared-one-hop-v1`. Wiki uses the configured extraction model to generate claims with original quotes. Graph builds one-hop relations from `@relation` declarations in the document. Graph evidence also requires an explicit `one_hop_graph: true` request. Existing Search,
 Resolve, Bundle and their defaults remain unchanged.
 
 For an authenticated member, `POST /v1/knowledge-bases/{library}/wiki/topic` accepts

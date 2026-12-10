@@ -1,6 +1,6 @@
 # 隔离知识库的派生生命周期
 
-原文发布仍由现有发布账本裁定。每个命名库可以分别选择 Wiki 和图谱配方，初始均关闭。注册受信任的编译器不会启用库，也不会回填历史。派生功能要求完整的派生 schema。恰好缺少整套派生表和索引的旧实例可沿用原库启动，继续提供原文服务和普通作业。该实例的派生管理和状态接口返回 503，派生检索无候选。启动不执行迁移。
+原文发布仍由现有发布账本裁定。每个命名库未配置的 Wiki 和图谱策略均默认开启，修订为 0。已配置的策略优先。默认策略在发布事务中首次使用时保存，同步登记构建作业。已有文档在发布新版本后进入队列。派生功能要求完整的派生 schema。恰好缺少整套派生表和索引的旧实例可沿用原库启动，继续提供原文服务和普通作业。该实例的派生管理和状态接口返回 503，派生检索无候选。启动不执行迁移。
 
 | 操作 | 权威边界与顺序 |
 |---|---|
@@ -16,7 +16,7 @@
 
 ## 操作与预算
 
-部署管理员使用 `PUT /admin/deployment/workspaces/{workspace}/knowledge-bases/{library}/derived/wiki`，附 Idempotency-Key，示例请求体为 `{"expected_revision":0,"enabled":true,"recipe":"wiki-claims:v1"}`。图谱使用独立类型和修订。回退时以现行修订提交 enabled 为 false。重新开启产生新策略代。已注册编译器需匹配精确配方。使用 `GET /v1/knowledge-bases/{library}/derived/{kind}` 读策略，附 `?asset_id=...` 读获授权资产分片的状态和作业。状态包括 disabled、idle、pending、building、ready、failed、degraded、superseded。ready 仅指清单已封存；每次读仍复核来源。原文保有独立作业和回执。
+部署管理员使用 `PUT /admin/deployment/workspaces/{workspace}/knowledge-bases/{library}/derived/wiki`，附 Idempotency-Key。关闭默认 Wiki 的请求体为 `{"expected_revision":0,"enabled":false,"recipe":"wiki-claims:v1"}`。图谱使用独立类型和修订。修改已配置的策略时提交其现行修订。重新开启产生新策略代。已注册编译器需匹配精确配方。使用 `GET /v1/knowledge-bases/{library}/derived/{kind}` 读策略，附 `?asset_id=...` 读获授权资产分片的状态和作业。状态包括 disabled、idle、pending、building、ready、failed、degraded、superseded。ready 仅指清单已封存；每次读仍复核来源。原文保有独立作业和回执。
 
 每代最多 32 条陈述或边、128 个来源引用，每条最多 8 个查找键、4 个替代组，每组最多 8 个必要引用。单条引文不超过 8192 个 UTF-8 字节，清单 JSON 上限 128 KiB。现有单 Worker 领任务时优先处理普通作业；已开始编译的协作式超时为 20 秒，无法硬中断操作系统中的阻塞任务。由适配器复用已有的有界解析和模型调用，核算调用量。新代可以替代尚未完成的旧代，可根据其作业回执核对。历史清单压缩、企业成本上限、真实模型质量和生产灰度均待单独验收。
 
@@ -32,7 +32,7 @@
 
 ## 显式查询 Wiki 主题
 
-两种部署均注册 `wiki-claims:v1` 和 `declared-one-hop-v1`。每个知识库的两项策略默认关闭。部署管理员可按上文的策略请求分别启用，随后发布的原文才进入相应队列。读取图谱证据还需在请求中显式传入 `one_hop_graph: true`。原有 Search、Resolve、Bundle 及其默认行为不变。
+两种部署均注册默认配方 `wiki-claims:v1` 和 `declared-one-hop-v1`。Wiki 使用已配置的提取模型生成带原文引文的陈述。图谱从文档中的 `@relation` 声明构建一跳关系。读取图谱证据还需在请求中显式传入 `one_hop_graph: true`。原有 Search、Resolve、Bundle 及其默认行为不变。
 
 成员鉴权后可调用 `POST /v1/knowledge-bases/{library}/wiki/topic`，
 例如 `{"topic":"ticket","limit":8,"applicability_labels":{"region":["cn"]}}`。

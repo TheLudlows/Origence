@@ -18,17 +18,27 @@ impl SqliteTx {
         kind: DerivedKind,
     ) -> StorageResult<DerivedPolicy> {
         self.require_knowledge_base(Some(library)).await?;
+        Ok(self
+            .stored_derived_policy(library, kind)
+            .await?
+            .unwrap_or_else(|| kind.default_policy()))
+    }
+
+    async fn stored_derived_policy(
+        &mut self,
+        library: Uuid,
+        kind: DerivedKind,
+    ) -> StorageResult<Option<DerivedPolicy>> {
         let row: Option<(bool,i64,String)> = scoped!(self, sqlite_db::query_as(
             "SELECT enabled,revision,recipe FROM oc_derived_policies WHERE tenant_id=? AND workspace_id=? AND library=? AND kind=?"))
             .bind(library)
             .bind(kind.token())
             .fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?;
-        let (enabled, revision, recipe) = row.unwrap_or_default();
-        Ok(DerivedPolicy {
+        Ok(row.map(|(enabled, revision, recipe)| DerivedPolicy {
             enabled,
             revision,
             recipe,
-        })
+        }))
     }
 
     pub(crate) async fn set_derived_policy(
@@ -81,7 +91,7 @@ impl SqliteTx {
         cause: Uuid,
     ) -> StorageResult<()> {
         // The caller has just recorded the original's version and source in this
-        // transaction. Avoid reading it again or scanning policy defaults.
+        // transaction.
         let library: Option<Uuid> = scoped!(self,sqlite_db::query_scalar(
             "SELECT knowledge_base_id FROM oc_assets WHERE tenant_id=? AND workspace_id=? AND id=?"))
             .bind(asset)
@@ -89,36 +99,37 @@ impl SqliteTx {
         let Some(library) = library else {
             return Ok(());
         };
-        let enabled: Vec<(String,i64,String)> = scoped!(self,sqlite_db::query_as(
-            "SELECT kind,revision,recipe FROM oc_derived_policies WHERE tenant_id=? AND workspace_id=? AND library=? AND enabled=1"))
-            .bind(library)
-            .fetch_all(&mut *self.tx).await.map_err(sqlite_err)?;
-        if enabled.is_empty() {
-            return Ok(());
-        }
-        for (name, policy_revision, recipe) in enabled {
-            let kind = match name.as_str() {
-                "wiki" => DerivedKind::Wiki,
-                "graph" => DerivedKind::Graph,
-                _ => {
-                    return Err(StorageError::Unavailable(
-                        "invalid derived policy kind".into(),
-                    ));
+        let mut enabled = false;
+        for kind in [DerivedKind::Wiki, DerivedKind::Graph] {
+            let policy = match self.stored_derived_policy(library, kind).await? {
+                Some(policy) => policy,
+                None => {
+                    // Persist the default before inserting its dependent build.
+                    let policy = kind.default_policy();
+                    self.set_derived_policy(library, kind, &policy).await?;
+                    policy
                 }
             };
+            if !policy.enabled {
+                continue;
+            }
             let task = BuildInput {
                 library,
                 kind,
                 generation: Uuid::new_v4(),
-                policy_revision,
-                recipe,
+                policy_revision: policy.revision,
+                recipe: policy.recipe,
                 asset,
                 version,
                 source_event_id: source,
             };
             self.queue_derived_shard(&task, cause).await?;
+            enabled = true;
         }
-        self.queue_derived_impact("asset", asset, cause).await
+        if enabled {
+            self.queue_derived_impact("asset", asset, cause).await?;
+        }
+        Ok(())
     }
 
     pub(crate) async fn queue_derived_shard(

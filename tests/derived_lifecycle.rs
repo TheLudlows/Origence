@@ -91,6 +91,23 @@ async fn read(s: &Service, r: &Room, key: &str) -> Vec<CheckedUnit> {
     .unwrap()
 }
 
+async fn disable_default(s: &Service, r: &Room, kind: DerivedKind) {
+    s.set_derived_policy(
+        &r.admin,
+        r.space,
+        &format!("disable-{kind:?}"),
+        r.library,
+        kind,
+        SetDerivedPolicy {
+            expected_revision: 0,
+            enabled: false,
+            recipe: String::new(),
+        },
+    )
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 async fn published_originals_and_derived_generations_have_independent_lifetimes() {
     let dir = tempfile::tempdir().unwrap();
@@ -99,6 +116,8 @@ async fn published_originals_and_derived_generations_have_independent_lifetimes(
         .await
         .with_derived_compiler(DerivedKind::Wiki, compiler.clone());
     let r = Room::create(&s).await;
+    disable_default(&s, &r, DerivedKind::Wiki).await;
+    disable_default(&s, &r, DerivedKind::Graph).await;
     let initial = save(&s, &r, "initial", "before policy", None, None).await;
     assert!(worker::process_next(&s).await.unwrap());
     assert!(!worker::process_next(&s).await.unwrap());
@@ -114,7 +133,7 @@ async fn published_originals_and_derived_generations_have_independent_lifetimes(
         r.library,
         DerivedKind::Wiki,
         SetDerivedPolicy {
-            expected_revision: 0,
+            expected_revision: 1,
             enabled: true,
             recipe: "synthetic-v1".into(),
         },
@@ -129,7 +148,7 @@ async fn published_originals_and_derived_generations_have_independent_lifetimes(
         r.library,
         DerivedKind::Graph,
         SetDerivedPolicy {
-            expected_revision: 0,
+            expected_revision: 1,
             enabled: true,
             recipe: "missing-compiler".into(),
         },
@@ -292,7 +311,7 @@ async fn published_originals_and_derived_generations_have_independent_lifetimes(
         r.library,
         DerivedKind::Wiki,
         SetDerivedPolicy {
-            expected_revision: 1,
+            expected_revision: 2,
             enabled: false,
             recipe: "synthetic-v1".into(),
         },
@@ -306,7 +325,7 @@ async fn published_originals_and_derived_generations_have_independent_lifetimes(
         r.library,
         DerivedKind::Wiki,
         SetDerivedPolicy {
-            expected_revision: 2,
+            expected_revision: 3,
             enabled: true,
             recipe: "synthetic-v1".into(),
         },
@@ -338,6 +357,7 @@ async fn abandoned_claim_reopens_once_and_an_incomplete_restored_manifest_is_dis
     let dir = tempfile::tempdir().unwrap();
     let s = open(dir.path()).await;
     let r = Room::create(&s).await;
+    disable_default(&s, &r, DerivedKind::Graph).await;
     let policy = SetDerivedPolicy {
         enabled: true,
         recipe: "synthetic-v1".into(),
@@ -477,6 +497,7 @@ async fn failed_switch_rolls_back_manifest_and_index_then_retry_activates_once()
         .await
         .with_derived_compiler(DerivedKind::Wiki, Arc::new(SyntheticCompiler::default()));
     let r = Room::create(&s).await;
+    disable_default(&s, &r, DerivedKind::Graph).await;
     s.set_derived_policy(
         &r.admin,
         r.space,
@@ -574,7 +595,10 @@ async fn http_policy_and_worker_prioritize_the_new_original_over_an_obsolete_bui
         .json()
         .await
         .unwrap();
-    assert_eq!(before["enabled"], false);
+    assert_eq!(
+        before,
+        json!({"enabled":true,"revision":0,"recipe":"wiki-claims:v1"})
+    );
     let denied = http
         .put(&admin_path)
         .bearer_auth(&r.token)
@@ -702,6 +726,7 @@ async fn reviewed_labels_and_policy_epoch_are_rechecked_after_the_compiler_reads
         }),
     );
     let mut r = Room::create(&s).await;
+    disable_default(&s, &r, DerivedKind::Graph).await;
     let labels =
         serde_json::from_value(json!({"environment":["production"],"region":["cn"]})).unwrap();
     r.labels = Some(labels);

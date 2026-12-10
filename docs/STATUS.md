@@ -7,7 +7,7 @@
 | 范围 | 当前能力 | 待验收 |
 | --- | --- | --- |
 | 记忆 | 显式保存与版本化更正、受控提取、身份筛选、来源引用与撤回。统一 `recall` 可按问题召回当前私有记忆、已发布事实和同 Key 的归档问答，也可按精确版本回读。[记忆契约](contracts/memory.md) · [API](API.md) | 真实任务与归纳模型质量 |
-| 知识 | 工作空间命名库、异步入库、固定版本与来源、评审和显式发布。现行知识可按多维适用标签取证。派生框架按库、按类型配置，默认关闭。[API](API.md#工作空间知识库) · [派生生命周期](design/derived-knowledge.zh-CN.md) | 真实任务，Wiki 和图谱质量及灰度 |
+| 知识 | 工作空间命名库、异步入库、固定版本与来源、评审和显式发布。现行知识可按多维适用标签取证。Wiki 和图谱默认开启，按库、按类型配置，文档发布时排队构建。[API](API.md#工作空间知识库) · [派生生命周期](design/derived-knowledge.zh-CN.md) | 真实任务，Wiki 和图谱质量及灰度 |
 | Skill | 可从固定知识或 Learning 版本起草。审核绑定选定依据与精确包，发布后在线下载时重新核验来源。[候选 CLI](SKILL-CANDIDATE-CLI.zh-CN.md) · [Skill 契约](contracts/skills.zh-CN.md) | 未见题跨端复用、独立核验及受管在线重载 |
 | 会话与反馈 | Claude Code 和 Codex 的插件可显式配置私有问答归档。真客户端已在公开合成环境验证同逻辑 Key 互读。轮末先写本地队列，再由后台投递和补投。可显式反馈、Retain 或请求 Improve。[客户端](CLIENTS.md#自动归档会话) · [#87](https://github.com/TheLudlows/Origence/issues/87) | 正式双场景试点与独立业务签认 |
 | 检索 | AnySeek 负责全文、向量和一跳图候选，Origence 复核权限、版本与来源。上下文按预算返回带固定引用的证据。[证据包契约](contracts/evidence-bundle.zh-CN.md) | 当前后端的真实模型检索质量、容量与延迟 |

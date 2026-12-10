@@ -7,7 +7,6 @@ use origence::{
     models::Models,
     service::Service,
     types::KnowledgeInput,
-    wiki_derived::{WIKI_RECIPE, WikiCompiler},
     worker,
 };
 use serde_json::{Value, json};
@@ -21,6 +20,7 @@ const A: &str = "ticket 设计：上限 80。";
 const B: &str = "ticket 实测：允许重试。";
 const C: &str = " 含共同条款：保留书面记录。";
 const FOREIGN: &str = "ticket untouched outside publication cohort";
+const RELATION: &str = r#"@relation {"from":{"id":"atlas","name":"Atlas","kind":"service"},"predicate":"routes_to","to":{"id":"birch","name":"Birch","kind":"service"}}"#;
 
 async fn model(request: Value, wrong_inputs: Arc<AtomicUsize>) -> Json<Value> {
     let system = request["messages"][0]["content"].as_str().unwrap();
@@ -83,15 +83,19 @@ async fn model(request: Value, wrong_inputs: Arc<AtomicUsize>) -> Json<Value> {
 }
 
 async fn put(s: &Service, r: &Room, lib: Uuid, nonce: &str, text: &str) -> Value {
+    let uploaded = s
+        .upload(&r.auth, nonce, "ticket.txt", "text", text.as_bytes())
+        .await
+        .unwrap();
     let original = s
         .knowledge(
             &r.auth,
             nonce,
             KnowledgeInput {
                 title: "Ticket quota".into(),
-                content: Some(text.into()),
+                content: None,
                 format: "text".into(),
-                file_id: None,
+                file_id: Some(id(&uploaded, "file_id")),
                 asset_id: None,
                 expected_version: None,
                 knowledge_base_id: Some(lib),
@@ -135,7 +139,6 @@ async fn wiki_http_answers_from_checked_quotes_while_worker_is_stopped() {
     let s = Service::open_with_anyseek(dir.path(), models, crate::config())
         .await
         .unwrap();
-    let s = s.with_derived_compiler(DerivedKind::Wiki, Arc::new(WikiCompiler));
     let r = Room::create(&s).await;
     let other_library = id(
         &s.create_knowledge_base(&r.auth, "elsewhere", "Elsewhere")
@@ -143,27 +146,56 @@ async fn wiki_http_answers_from_checked_quotes_while_worker_is_stopped() {
             .unwrap(),
         "knowledge_base_id",
     );
-    put(&s, &r, other_library, "foreign-library", FOREIGN).await;
-    put(&s, &r, r.library, "predates-enable", FOREIGN).await;
     s.set_derived_policy(
         &r.admin,
         r.space,
-        "explicit-wiki",
-        r.library,
+        "disable-foreign-wiki",
+        other_library,
         DerivedKind::Wiki,
         SetDerivedPolicy {
-            enabled: true,
+            enabled: false,
             expected_revision: 0,
-            recipe: WIKI_RECIPE.into(),
+            recipe: String::new(),
         },
     )
     .await
     .unwrap();
-    assert!(!worker::process_next(&s).await.unwrap());
-    let first = put(&s, &r, r.library, "manual", &format!("{A}{C}")).await;
-    assert!(worker::process_next(&s).await.unwrap());
+    put(&s, &r, other_library, "foreign-library", FOREIGN).await;
+    while worker::process_next(&s).await.unwrap() {}
+    let first = put(&s, &r, r.library, "manual", &format!("{A}{C}\n{RELATION}")).await;
+    let mut job_ids = Vec::new();
+    for (kind, recipe) in [
+        (DerivedKind::Wiki, "wiki-claims:v1"),
+        (DerivedKind::Graph, "declared-one-hop-v1"),
+    ] {
+        let status = s
+            .derived_status(&r.auth, r.library, kind, Some(id(&first, "asset_id")))
+            .await
+            .unwrap();
+        assert_eq!(status["state"], "pending");
+        assert_eq!(
+            status["policy"],
+            json!({"enabled":true,"revision":0,"recipe":recipe})
+        );
+        job_ids.push(id(&status, "job_id"));
+    }
+    assert_ne!(job_ids[0], job_ids[1]);
+    while worker::process_next(&s).await.unwrap() {}
+    let edges = s
+        .derived_evidence(
+            &r.auth,
+            r.library,
+            DerivedKind::Graph,
+            &["atlas".into()],
+            &Default::default(),
+            8,
+        )
+        .await
+        .unwrap();
+    assert_eq!(edges.len(), 1);
+    assert_eq!(edges[0].sources[0].1, RELATION);
     let second = put(&s, &r, r.library, "output", &format!("{B}{C}")).await;
-    assert!(worker::process_next(&s).await.unwrap());
+    while worker::process_next(&s).await.unwrap() {}
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let router = api::router(s.clone());
@@ -252,7 +284,7 @@ async fn wiki_http_answers_from_checked_quotes_while_worker_is_stopped() {
         "malformed-model remains searchable",
     )
     .await;
-    assert!(worker::process_next(&s).await.unwrap());
+    while worker::process_next(&s).await.unwrap() {}
     let status = s
         .derived_status(
             &r.auth,
