@@ -137,6 +137,8 @@ chunk IDs 筛选，返回前再复核权威状态。向量候选核对额外包�
 | `/admin/deployment/workspaces/{id}/files/{file}`、`/admin/deployment/workspaces/{id}/skill-candidates/{id}` | 下载附件，或查看 Skill 草稿。Skill 草稿可提供 `revision` |
 | `/admin/deployment/workspaces/{id}/jobs/{job}` | 管理员可查看所选工作区内的任务和私有候选结果 |
 
+管理员使用 `POST /admin/deployment/workspaces/{id}/knowledge-search` 检索所选工作区的已发布知识。请求及响应沿用 `/v1/context`，其中 `routes` 必须且只能包含一条 `knowledge` 路由；支持 `knowledge_base_id` 和适用标签。结果按现有可见性规则返回固定版本和来源。
+
 管理员读取归档时可查看问答、反馈和 `memory_extraction`。经 Retain 确认的记忆在管理端返回精确的 `source_turn`，普通成员仍只持有获准的发布引用。
 
 部署管理员用 `PUT /admin/deployment/workspaces/{id}` 提交 `{name}` 创建工作区，首次同时签发 `key:{key_id,token}`。同 ID 同名重试返回 `created:false`。用 `POST /admin/deployment/workspaces/{id}/keys` 签发独立成员 Key。用 `DELETE /admin/deployment/workspaces/{id}/keys/{member}` 按稳定成员 ID 撤销当前凭据，其他成员不受影响。重复撤销返回 `revoked:false`。成员通过 `POST /v1/key/rotate` 轮换自己的有效 Key，保留稳定身份与归档。密钥明文只随签发或轮换响应返回。

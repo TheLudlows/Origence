@@ -100,6 +100,7 @@ export interface ContextItem {
   title: string;
   content: string;
   provenance: LongTermMemoryProvenance | (Provenance & { type: "asset_chunk" | "session_turn" | "global_knowledge" });
+  applicability_labels?: ApplicabilityLabels;
   normalization_status: string;
   semantic_status?: string;
   conditions?: string[];

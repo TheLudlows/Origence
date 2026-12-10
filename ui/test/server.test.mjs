@@ -149,7 +149,7 @@ test("upstream timeouts are bounded", async (t) => {
   assert.equal((await fetch(ui + "/api/health/ready")).status, 504);
 });
 
-test("only administrator sessions can list, issue or revoke member keys", async (t) => {
+test("only administrator sessions can manage member keys or search selected workspace knowledge", async (t) => {
   const adminWorkspace = "11111111-1111-4111-8111-111111111111";
   const readerWorkspace = "22222222-2222-4222-8222-222222222222";
   const adminId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -208,6 +208,10 @@ test("only administrator sessions can list, issue or revoke member keys", async 
   assert.equal((await fetch(keys, { method: "POST", headers: { ...administrator.headers, Origin: ui } })).status, 200);
   const writeHeaders = { ...administrator.headers, Origin: ui };
   assert.equal((await fetch(keys + "/" + adminId, { method: "DELETE", headers: writeHeaders })).status, 200);
+  const knowledgeSearch = ui + "/api" + workspacePath + "/knowledge-search";
+  const query = JSON.stringify({ query: "policy", routes: [{ route: "knowledge" }] });
+  assert.equal((await fetch(knowledgeSearch, { method: "POST", headers: { ...headers, Origin: ui }, body: query })).status, 403);
+  assert.equal((await fetch(knowledgeSearch, { method: "POST", headers: { ...writeHeaders, "Content-Type": "application/json" }, body: query })).status, 200);
   assert.deepEqual(calls, [
     ["/v1/session-threads", "GET", `Bearer ${workspaceKey}`, undefined, undefined],
     ["/v1" + threadTurns, "GET", `Bearer ${workspaceKey}`, undefined, undefined],
@@ -216,6 +220,7 @@ test("only administrator sessions can list, issue or revoke member keys", async 
     [workspacePath + "/keys?limit=1", "GET", "Bearer deployment-secret", undefined, undefined],
     [workspacePath + "/keys", "POST", "Bearer deployment-secret", undefined, undefined],
     [workspacePath + "/keys/" + adminId, "DELETE", "Bearer deployment-secret", undefined, undefined],
+    [workspacePath + "/knowledge-search", "POST", "Bearer deployment-secret", undefined, undefined],
   ]);
 });
 

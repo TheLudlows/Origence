@@ -114,6 +114,8 @@ A content item here is a versioned memory or knowledge entry identified by `asse
 | `/admin/deployment/workspaces/{id}/files/{file}`, `/admin/deployment/workspaces/{id}/skill-candidates/{id}` | Download an attachment or inspect a Skill draft, optionally at a specified `revision` |
 | `/admin/deployment/workspaces/{id}/jobs/{job}` | Inspect a job, including private candidate results |
 
+Administrators can search published knowledge with `POST /admin/deployment/workspaces/{id}/knowledge-search`. It uses the `/v1/context` request and response, with exactly one `knowledge` route. It supports `knowledge_base_id` and applicability labels. Results retain exact versions and sources under the existing visibility rules.
+
 Administrative archive reads include full turns, feedback and `memory_extraction`. The administrator can verify a Retain publication's exact `source_turn` without exposing private material through ordinary workspace references.
 
 Use `PUT /admin/deployment/workspaces/{id}` with `{name}` to create a workspace and issue its first Key. Only initial creation returns `key:{key_id,token}`. A retry with the same ID and name returns `created:false`. Issue an independent member credential with `POST /admin/deployment/workspaces/{id}/keys`. Revoke it by stable member ID with `DELETE /admin/deployment/workspaces/{id}/keys/{member}`. Repeated revocation returns `revoked:false`. Members rotate their active Key using `POST /v1/key/rotate`, preserving the stable identity and its archives. The plaintext is returned only on issuance or rotation.

@@ -85,6 +85,8 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
   let fileUpload;
   let knowledgeSubmission;
   let knowledgeBase;
+  let delayedKnowledgeSearch;
+  const knowledgeQueries = [];
   const workspaceKey = "oc_" + "a".repeat(64);
   let jobRetries = 0;
   let failMemory = true,
@@ -215,6 +217,20 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
       return response({ state: jobState, outcome: jobState === "completed" ? "published" : null,
         result: jobState === "completed" ? { asset_id: ids.asset, version: 1 } : undefined });
     if (path.pathname === "/api/v1/context") {
+      if (body.routes.length === 1 && body.routes[0].route === "knowledge") {
+        knowledgeQueries.push(body);
+        const bundle = {
+          routes: [{ route: "knowledge", omitted_for_budget: 0 }],
+          effective_mode: "keyword", warnings: [],
+          items: body.query === "没有结果" ? [] : [{
+            title: "发布检索手册", route: "knowledge", content: "<img src=x> 发布片段",
+            provenance: { type: "asset_chunk", asset_id: ids.reportedAsset, asset_version: 1 },
+          }],
+        };
+        if (body.query === "检索故障") return response({ error: { message: "检索暂时不可用" } }, 503);
+        if (body.query === "慢查询") await delayedKnowledgeSearch.promise;
+        return response(bundle);
+      }
       assert.equal(body.budget, 4000);
       return response({
         budget: 4000,
@@ -426,6 +442,50 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
     assert.ok(tracked().textContent.includes("查看内容"));
     await wait(() => catalogQueries.length > requestsBeforePublication);
     fileUpload = knowledgeSubmission = undefined;
+  });
+  await t.test("knowledge search uses the selected library and opens the exact result version", async () => {
+    const query = control("搜索内容");
+    const scope = control("知识库");
+    const searchForm = query.closest("form");
+    const run = (value) => {
+      query.value = value;
+      searchForm.requestSubmit();
+    };
+    control("适用环境").value = "production";
+    assert.equal(scope.value, ids.library);
+    run("发布");
+    await wait(() => document.querySelector(".knowledge-search-hit"));
+    assert.deepEqual(knowledgeQueries.at(-1), {
+      query: "发布", mode: "keyword", budget: 32000,
+      routes: [{ route: "knowledge", limit: 20, max_bytes: 32000 }],
+      knowledge_base_id: ids.library, applicability_labels: { environment: ["production"] },
+    });
+    assert.match(document.querySelector(".knowledge-search-hit").textContent, /<img src=x> 发布片段/);
+    assert.equal(document.querySelector(".knowledge-search-hit img"), null);
+    query.value = "修改查询";
+    query.dispatchEvent(new Event("input"));
+    assert.equal(document.querySelector(".knowledge-search-hit"), null);
+
+    delayedKnowledgeSearch = Promise.withResolvers();
+    run("慢查询");
+    await wait(() => knowledgeQueries.at(-1)?.query === "慢查询");
+    scope.value = "";
+    scope.dispatchEvent(new Event("change"));
+    delayedKnowledgeSearch.resolve();
+    run("没有结果");
+    await wait(() => document.body.textContent.includes("未找到匹配的知识"));
+    assert.equal(knowledgeQueries.at(-1).knowledge_base_id, undefined);
+    assert.equal(document.querySelector(".knowledge-search-hit"), null);
+
+    run("检索故障");
+    await wait(() => document.body.textContent.includes("检索暂时不可用"));
+    assert.doesNotMatch(document.body.textContent, /未找到匹配的知识/);
+    run("发布");
+    await wait(() => document.querySelector(".knowledge-search-hit"));
+    click("查看版本 v1");
+    await wait(() => document.querySelector("h1")?.textContent === "历史手册");
+    assert.equal(location.hash, `#asset/${ids.reportedAsset}?version=1`);
+    assert.match(document.querySelector("main").textContent, /仅 v1 原文/);
   });
   await t.test("memory filters are server predicates and preserve empty-page continuation", async () => {
     click("记忆管理");
@@ -670,7 +730,12 @@ test("deployment navigation opens a sole workspace and scopes sidebar actions", 
   await settle();
   const libraryId = "77777777-7777-4777-8777-777777777777";
   const workspacePath = prefix + "/" + beta.workspace_id;
+  let searchBody;
   t.mock.method(api, "post", async (path, body) => {
+    if (path === workspacePath + "/knowledge-search") {
+      searchBody = body;
+      return { items: [], routes: [], warnings: [], effective_mode: "keyword" };
+    }
     assert.equal(path, workspacePath + "/knowledge-bases");
     assert.deepEqual(body, { name: "支持手册" });
     return { knowledge_base_id: libraryId, name: body.name };
@@ -684,6 +749,13 @@ test("deployment navigation opens a sole workspace and scopes sidebar actions", 
   assert.equal(libraryDialog.open, false);
   assert.equal(root.querySelector("main select").value, libraryId);
   assert.equal(lastPath, workspacePath + "/assets?kind=knowledge&knowledge_base_id=" + libraryId);
+  const query = root.querySelector('main input[type="search"]');
+  query.value = "支持策略";
+  query.form.requestSubmit();
+  await settle();
+  assert.equal(searchBody.knowledge_base_id, libraryId);
+  assert.deepEqual(searchBody.routes.map(({ route }) => route), ["knowledge"]);
+  assert.match(root.textContent, /未找到匹配的知识/);
 
   const create = root.querySelector('.sidebar .workspace-heading button[aria-label="新建工作区"]');
   const review = [...root.querySelectorAll(".topbar button")].find((button) => button.textContent === "全局知识审核");

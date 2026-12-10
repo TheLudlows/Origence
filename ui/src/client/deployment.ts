@@ -12,6 +12,7 @@ import { sessionsPage } from "./sessions.js";
 import { memoryCatalog } from "./memory-catalog.js";
 import { downloadSource } from "./source.js";
 import { knowledgeBaseControls } from "./knowledge-bases.js";
+import { knowledgeSearch } from "./knowledge-search.js";
 import { deploymentKnowledgeReviews } from "./knowledge-review.js";
 import { knowledgeImports } from "./jobs.js";
 import { memoryPromotionReview } from "./memory-promotion.js";
@@ -148,7 +149,10 @@ export function deploymentConsole(root: HTMLElement, account: string, signal: Ab
         });
     });
     const assets = (kind: Asset["kind"]) => show(label(kind), (target, viewSignal) => {
-      const bases = kind === "knowledge" ? knowledgeBaseControls(base, viewSignal, loadKnowledge) : undefined;
+      const bases = kind === "knowledge" ? knowledgeBaseControls(base, viewSignal, () => {
+        finder?.clear();
+        loadKnowledge();
+      }) : undefined;
       if (!bases) {
         const catalog = memoryCatalog(base, viewSignal, a => openAsset(kind, a.asset_id, a.version));
         target.append(catalog.root);
@@ -156,13 +160,14 @@ export function deploymentConsole(root: HTMLElement, account: string, signal: Ab
         return;
       }
       const ctx = editContext(kind, viewSignal);
+      const finder = knowledgeSearch(ctx, base, bases);
       const imports = knowledgeImports(ctx, base, loadKnowledge);
       const list = el("div");
       let libraryRead: AbortController | undefined;
       target.append(el("div", "actions", bases.createButton, button("新建 / 上传知识",
         () => editor(kind, ctx, undefined, base, {
           choices: bases.choices(), selected: bases.selected(), track: imports.track,
-        }), "primary")), imports.root, bases.root, list);
+        }), "primary")), finder.root, imports.root, list);
       loadKnowledge();
 
       function loadKnowledge() {

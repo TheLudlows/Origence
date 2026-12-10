@@ -42,13 +42,13 @@ The browser uses an HttpOnly session cookie and must sign in again after a resta
 - **Workspace overview** shows the workspace ID and service readiness.
 
 - **Memory** searches loaded entries by title, text, subject or property. Type filters select standalone evidence or entries with an explicit identity. Loading another page keeps the filters. Standalone evidence with a default title displays its own text. Administrators can open the original archived question and answer from the source tab. Workspace key access also supports exact catalog filters, retrieval, explicit and semantic writes, text extraction, and fixed-version comparison.
-- **Knowledge** supports Text/Markdown/PDF uploads, asynchronous publication, updates, job lookup, retry and cancellation, and authorized restore or withdrawal. Published Markdown opens in a formatted view with a source toggle. It does not execute embedded HTML or load images; version comparison, citation location, and downloads still use source content.
+- **Knowledge** lets members and deployment administrators search published knowledge by keyword or question, with optional library and applicability filters. Results show matching passages, exact versions, and original citations. The page also supports Text/Markdown/PDF uploads, asynchronous publication, updates, job lookup, retry and cancellation, and authorized restore or withdrawal. Published Markdown opens in a formatted view with a source toggle. It does not execute embedded HTML or load images; version comparison, citation location, and downloads still use source content.
 - **Context workbench** displays new query previews, source details, budgets, and omission counts. Budgets are always in UTF-8 bytes.
 - **Sessions** lists Codex and Claude Code threads by latest archive time, newest first, with the client, turn count, and latest archive time. A client thread with a Q&A sync in the past three minutes is marked online until the window expires. Refresh the list to load new syncs and update the order. Select a thread to page through questions, answers, and turn timestamps, in light or dark mode and narrow layouts. Questions and answers render as Markdown with line breaks preserved within paragraphs. Embedded HTML displays as text and images show their alt text. Owners and administrators can expand extraction status, memory text, and the receipt. Turns without a client thread are grouped by logical key.
 
 Archiving automatically extracts candidates, possibly none. The originating key may confirm individual candidates and see them in the memory catalog after their saves complete. Other keys in the same workspace cannot read the memories; the same key can reuse them across sessions and clients, and rotation preserves ownership. Only promoting memories to knowledge requires disclosure, review, and publication. Deployment administrators retain cross-member inspection access.
 
-The catalog shows saved memories and published knowledge authorized for the reader. It does not list withdrawn items or incomplete jobs. Search preview displays the relevant asset type from the workspace hybrid hits. It does not perform in-document search or represent the complete catalog. Historical views request an explicit version. After source withdrawal the server blocks access, and frontend caches cannot restore the content. Update semantic memory with a new semantic write. Generic restore does not apply. Members may read the authorized sources and attachments of published workspace content and manage their own contributions. The deployment administrator can inspect and manage content in the selected workspace.
+The catalog shows saved memories and published knowledge authorized for the reader. It does not list withdrawn items or incomplete jobs. Knowledge search queries published knowledge on the server. The catalog title filter only matches rows already loaded in the browser. Historical views request an explicit version. After source withdrawal the server blocks access, and frontend caches cannot restore the content. Update semantic memory with a new semantic write. Generic restore does not apply. Members may read the authorized sources and attachments of published workspace content and manage their own contributions. The deployment administrator can inspect and manage content in the selected workspace.
 
 ## Code layout
 
@@ -57,6 +57,7 @@ src/server.ts              固定上游、路径白名单、请求大小/超时�
 src/client/api.ts          授权、取消、错误与身份失效
 src/client/app.ts          应用框架、导航、登录与主题
 src/client/assets.ts       记忆/知识目录与详情
+src/client/knowledge-search.ts  Knowledge search and matching passages
 src/client/asset-editor.ts 写入与提取表单，保持重试幂等身份
 src/client/jobs.ts         有界任务轮询与操作
 src/client/context.ts      上下文预览

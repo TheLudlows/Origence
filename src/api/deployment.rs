@@ -4,7 +4,8 @@ use super::http::{
     CursorPage, KnowledgeBaseInput, Upload, file_download, key, token, uncached_json,
 };
 use crate::{
-    error::Result,
+    error::{AppError, Result},
+    evidence::{EvidenceInput, EvidenceRoute, RouteBudget},
     service::{ReadAccess, Service},
     types::{KnowledgeInput, RestoreInput},
 };
@@ -94,6 +95,10 @@ pub(super) fn routes() -> Router<Service> {
             post(knowledge),
         )
         .route(
+            "/admin/deployment/workspaces/{workspace}/knowledge-search",
+            post(knowledge_search),
+        )
+        .route(
             "/admin/deployment/workspaces/{workspace}/knowledge-bases",
             get(knowledge_bases).post(create_knowledge_base),
         )
@@ -127,6 +132,29 @@ pub(super) fn routes() -> Router<Service> {
 #[serde(deny_unknown_fields)]
 struct WorkspaceInput {
     name: String,
+}
+
+async fn knowledge_search(
+    State(service): State<Service>,
+    headers: HeaderMap,
+    Path(workspace): Path<Uuid>,
+    Json(input): Json<EvidenceInput>,
+) -> Result<impl IntoResponse> {
+    let auth = service
+        .authorize_deployment_workspace(token(&headers)?, workspace)
+        .await?;
+    if !matches!(
+        input.routes.as_slice(),
+        [RouteBudget {
+            route: EvidenceRoute::Knowledge,
+            ..
+        }]
+    ) {
+        return Err(AppError::Invalid(
+            "only the knowledge route is allowed".into(),
+        ));
+    }
+    Ok(uncached_json(service.evidence_bundle(&auth, input).await?))
 }
 
 async fn member_memory(

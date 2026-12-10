@@ -2,6 +2,14 @@
 
 更新于 2026-12-10。按主题保留最近一次有记录的验证；每项结果仅对应所列环境和基线。当前能力与验收缺口见 [STATUS](STATUS.md)，旧记录见[清理前的固定版本](https://github.com/TheLudlows/Origence/blob/f41e27a41c5bf57d39510e67f7a2ab98a1339c78/docs/VALIDATION.md)。
 
+## 控制台知识检索
+
+2026-12-10，基于 main `da727a8`，Linux x86-64、Node.js 24.22.1、Rust 1.98.0。`npm --prefix ui run check` 与 `npm --prefix ui test` 通过，31 项 UI 测试覆盖按库和适用环境构造请求、编辑条件后清除旧结果、错误与重试、固定版本及管理员转发权限。
+
+`cargo test --locked --offline --test local -j 3 deployment_knowledge_search_is_knowledge_only_and_scoped -- --nocapture` 通过。使用新建 SQLite 和回环 AnySeek 夹具，覆盖知识路由、命名库命中、工作区隔离、成员拒绝和混合路由拒绝。`cargo fmt --all -- --check` 与 `cargo clippy --locked --offline --all-targets -j 3 -- -D warnings` 通过。
+
+Chromium 156.0.8078.79 用回环 HTTP 夹具验证 1360 与 390 像素宽度上的检索、原文字节高亮和固定版本。另以真实 Origence 和嵌入式 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` 在两个合成工作区验证了成员和管理员的同库检索、原始引用及固定版本，模型关闭。Windows 和模型检索质量未在本轮验证。
+
 ## 控制台知识上传与建库
 
 2026-12-10，#266 基于 `f41e27a41c5bf57d39510e67f7a2ab98a1339c78` 在 Linux x86-64、Node.js 24.22.3 和 Rust 1.98.0 上验证。类型检查和 30 项 UI 测试通过，覆盖格式识别、文件名标题、建库后选中新库及成员和管理员入口。Chromium 156.0.8078.129 与 Playwright 1.62.1 通过回环夹具验收桌面和窄屏的建库、Markdown/PDF 上传、标题保留、非法扩展名拦截和入库失败重试。Key 管理浏览器脚本仅做语法检查，未接真实后端。[#266 的验证记录](https://github.com/TheLudlows/Origence/blob/a6314fea6a04923ec4eb133480cb95a22a20ccf6/docs/VALIDATION.md#2026-12-10--控制台知识上传与建库)

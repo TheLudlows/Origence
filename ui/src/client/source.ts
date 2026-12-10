@@ -81,6 +81,7 @@ export async function sourcePreview(
   locator: Record<string, unknown>,
   ctx: ViewContext,
   expectedQuote?: string,
+  base = "/v1",
 ) {
   target.request?.abort();
   const request = new AbortController();
@@ -100,12 +101,12 @@ export async function sourcePreview(
       kind?: string;
       content: string;
       file_id?: string | null;
-    }>(`/v1/events/${sourceId}`, signal);
+    }>(`${base}/events/${sourceId}`, signal);
     if (!current()) return;
     const content = el("pre", "code");
     const page = locator.page ?? locator.page_number;
     const readFile = (id: string) =>
-      api.request<Blob>(`/v1/files/${id}`, { signal, blob: true });
+      api.request<Blob>(`${base}/files/${id}`, { signal, blob: true });
     let outcome = page
       ? "已读取来源，未提供可核验的 PDF 页内文本。"
       : "已读取原始来源。";

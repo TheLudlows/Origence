@@ -1628,3 +1628,132 @@ async fn single_workspace_key_owns_content_but_cannot_delete_turns_or_expand_acc
     host.abort();
     service.engine.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn deployment_knowledge_search_is_knowledge_only_and_scoped() {
+    let dir = tempfile::tempdir().unwrap();
+    let service = open_service(dir.path(), Models::disabled()).await.unwrap();
+    let store = service.engine.relational();
+    let first = Scope {
+        tenant_id: Uuid::new_v4(),
+        workspace_id: Uuid::new_v4(),
+    };
+    let second = Scope {
+        workspace_id: Uuid::new_v4(),
+        ..first
+    };
+    let member = store.create_key_workspace(first, "First").await.unwrap();
+    let other = store.create_key_workspace(second, "Second").await.unwrap();
+    let admin = store.rotate_deployment_admin().await.unwrap();
+    let auth = service.auth(&member.token).await.unwrap();
+    let library = service
+        .create_knowledge_base(&auth, "library", "Handbook")
+        .await
+        .unwrap()["knowledge_base_id"]
+        .clone();
+    let document = service
+        .knowledge(&auth, "handbook", serde_json::from_value(json!({
+            "title":"Release handbook","content":"releasecheck handbook","knowledge_base_id":library
+        })).unwrap())
+        .await.unwrap();
+    service
+        .knowledge(
+            &auth,
+            "unfiled",
+            serde_json::from_value(json!({
+                "title":"Unfiled","content":"releasecheck unfiled"
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    service
+        .identified_memory(
+            &auth,
+            "memory",
+            crate::support::memory_fixture("search-scope", "releasecheck private memory"),
+        )
+        .await
+        .unwrap();
+    let other_auth = service.auth(&other.token).await.unwrap();
+    service
+        .knowledge(
+            &other_auth,
+            "foreign",
+            serde_json::from_value(json!({
+                "title":"Other workspace","content":"releasecheck other workspace"
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    while origence::worker::process_next(&service).await.unwrap() {}
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let router = origence::api::router(service.clone());
+    let host = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let operator = HostClient::new(&origin, admin)
+        .unwrap()
+        .with_workspace(second.workspace_id);
+    let workspace_client = HostClient::new(&origin, member.token).unwrap();
+    let path = |workspace| format!("/admin/deployment/workspaces/{workspace}/knowledge-search");
+    let body = json!({
+        "query":"releasecheck", "routes":[{"route":"knowledge","limit":20,"max_bytes":32000}], "budget":32000
+    });
+    let mut selected = body.clone();
+    selected["knowledge_base_id"] = library;
+    let results = operator
+        .call(
+            Method::POST,
+            &path(first.workspace_id),
+            Some(&selected),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(results["workspace_id"], json!(first.workspace_id));
+    let results = results["items"].as_array().unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0]["provenance"]["asset_id"], document["asset_id"]);
+    assert_eq!(results[0]["provenance"]["asset_version"], 1);
+    assert_eq!(results[0]["content"], "releasecheck handbook");
+
+    let all = operator
+        .call(Method::POST, &path(first.workspace_id), Some(&body), None)
+        .await
+        .unwrap();
+    let all = all["items"].as_array().unwrap();
+    assert_eq!(all.len(), 2);
+    assert!(all.iter().all(|row| row["route"] == "knowledge"));
+    assert!(matches!(
+        operator
+            .call(
+                Method::POST,
+                &path(second.workspace_id),
+                Some(&selected),
+                None
+            )
+            .await,
+        Err(AppError::NotFound)
+    ));
+    assert!(matches!(
+        workspace_client
+            .call(Method::POST, &path(first.workspace_id), Some(&body), None)
+            .await,
+        Err(AppError::Unauthorized)
+    ));
+    let mut mixed = body;
+    mixed["routes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"route":"session"}));
+    assert!(matches!(
+        operator
+            .call(Method::POST, &path(first.workspace_id), Some(&mixed), None)
+            .await,
+        Err(AppError::Invalid(_))
+    ));
+    host.abort();
+    service.engine.shutdown().await.unwrap();
+}
