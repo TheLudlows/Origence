@@ -41,7 +41,7 @@ Origence 是面向智能体的统一数据底座，涵盖记忆、知识和 Skil
 
 ## 历史资料
 
-[Run 退役记录](contracts/runs.zh-CN.md)说明当前替代入口和旧数据的只读盘点。
+[Run 退役记录](contracts/runs.zh-CN.md)说明当前替代入口，并链接历史盘点。
 
 旧接入流水、已处理的架构审阅、字段盘点、依赖审计和逐阶段验收不再作为活动文档维护。
 需要追溯时查看[清理前的固定版本](https://github.com/TheLudlows/Origence/tree/0a1a56c1da74e78be0118782b04a3f5a37251060/docs)。

@@ -39,7 +39,7 @@ The [evaluation and comparison standard](Origence_%E6%95%88%E6%9E%9C%E8%AF%84%E4
 
 ## Historical material
 
-The [Run retirement record](contracts/runs.md) lists the current alternatives and the read-only inventory for old data.
+The [Run retirement record](contracts/runs.md) lists current alternatives and links to the historical inventory.
 
 Earlier integration logs, resolved architecture reviews, inventory records, dependency audits, and per-milestone acceptance documents are no longer active documentation. For reference, see the [pinned revision before cleanup](https://github.com/TheLudlows/Origence/tree/0a1a56c1da74e78be0118782b04a3f5a37251060/docs). Dated original verification artifacts are in the [archive at the pinned commit](https://github.com/TheLudlows/Origence/tree/0a1a56c1da74e78be0118782b04a3f5a37251060/docs/evidence). See [STATUS](STATUS.en.md) for current progress.
 
