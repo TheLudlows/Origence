@@ -267,7 +267,7 @@ $env:OC_ENABLE_MODELS = "false"
 }
 ```
 
-用 `/health/ready`、原文件下载及 `Get-FileHash`、精确版本和同一组允许/拒绝请求比较恢复结果。`GET /admin/deployment/me` 应接受原管理员 Key，并以 401 拒绝新启动 Key 和工作区 Key。独立模式使用固定版本的 `anyseek_server.exe` 和上面的服务归档接口，在原绑定地址上启动恢复根后运行 `origence.exe serve`。本次夹具以 [验证记录](VALIDATION.md#251-第-12-项同版本配套备份恢复) 为准。Windows 手工复验、生产环境、S3、在线跨库快照和断电恢复仍待验收。
+用 `/health/ready`、原文件下载及 `Get-FileHash`、精确版本和同一组允许/拒绝请求比较恢复结果。`GET /admin/deployment/me` 应接受原管理员 Key，并以 401 拒绝新启动 Key 和工作区 Key。独立模式使用固定版本的 `anyseek_server.exe` 和上面的服务归档接口，在原绑定地址上启动恢复根后运行 `origence.exe serve`。本次夹具以 [验证记录](VALIDATION.md#paired-backup-recovery) 为准。Windows 手工复验、生产环境、S3、在线跨库快照和断电恢复仍待验收。
 
 ### 跨部署形态
 

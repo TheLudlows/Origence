@@ -234,7 +234,7 @@ From a second terminal, use the [HTTP API](API.en.md) to upload two revisions of
 }
 ```
 
-Compare `/health/ready`, downloaded originals with `Get-FileHash`, both pinned versions, and the same allowed and denied requests after restore. `GET /admin/deployment/me` should accept the original administrator Key and return 401 for the new bootstrap Key and a workspace Key. For standalone use the pinned `anyseek_server.exe` and the service archive API above. Start the restored AnySeek at the bound address, then run `origence.exe serve`. See the [validation record](VALIDATION.md#251-第-12-项同版本配套备份恢复) for the exercised scope. Windows, production, S3, online cross-database snapshots and power-loss recovery remain unverified.
+Compare `/health/ready`, downloaded originals with `Get-FileHash`, both pinned versions, and the same allowed and denied requests after restore. `GET /admin/deployment/me` should accept the original administrator Key and return 401 for the new bootstrap Key and a workspace Key. For standalone use the pinned `anyseek_server.exe` and the service archive API above. Start the restored AnySeek at the bound address, then run `origence.exe serve`. See the [validation record](VALIDATION.md#paired-backup-recovery) for the exercised scope. Windows, production, S3, online cross-database snapshots and power-loss recovery remain unverified.
 
 ### Across deployment modes
 
