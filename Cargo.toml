@@ -1,0 +1,93 @@
+[package]
+name = "origence"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.0"
+description = "The unified data foundation for AI agents."
+publish = false
+default-run = "origence"
+autotests = false
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", features = ["multipart"] }
+chrono = { version = "0.4", default-features = false, optional = true }
+anyseek = { git = "https://github.com/TheLudlows/anyseek.git", rev = "8b535a7e8d305b1b6c3fbe81070b7c4589690eba", default-features = false, optional = true }
+clap = { version = "4", features = ["derive", "env"] }
+dotenvy = { version = "0.15.7", optional = true }
+fs2 = { version = "0.4", optional = true }
+jieba-rs = "0.7"
+# Text extraction only; no OCR, rendering, or platform bindings.
+pdf_oxide = { version = "=0.3.78", default-features = false }
+pulldown-cmark = "0.13"
+regex = { version = "1", optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rmcp = { version = "=1.8.0", default-features = false, optional = true, features = ["server", "macros", "transport-streamable-http-server"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
+sha2 = "0.10"
+rusqlite = { version = "=0.43.0", optional = true, default-features = false, features = ["bundled"] }
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", optional = true, features = ["Win32_Foundation", "Win32_Security_Authorization", "Win32_Storage_FileSystem"] }
+
+[features]
+default = ["embedded-anyseek"]
+embedded-anyseek = ["host", "dep:anyseek"]
+host = ["sqlite", "dep:chrono", "dep:dotenvy", "dep:regex", "dep:rmcp", "dep:windows-sys"]
+sqlite = ["dep:rusqlite", "dep:fs2"]
+
+[profile.release]
+lto = "thin"
+strip = true
+
+[[test]]
+name = "local"
+path = "tests/local.rs"
+required-features = ["sqlite"]
+
+[[test]]
+name = "core"
+path = "tests/core.rs"
+
+[[test]]
+name = "anyseek"
+path = "tests/anyseek.rs"
+
+[[test]]
+name = "identity-layout"
+path = "tests/manual/identity_layout_benchmark.rs"
+required-features = ["sqlite"]
+
+[[bin]]
+name = "origence"
+path = "src/main.rs"
+required-features = ["host"]
+
+[[bin]]
+name = "origence-skill"
+path = "src/bin/origence-skill.rs"
+required-features = ["host"]
+
+[[test]]
+name = "skill-workflow"
+path = "tests/skill_workflow.rs"
+required-features = ["host"]
+
+[[test]]
+name = "memory-consolidation"
+path = "tests/memory_consolidation.rs"
+required-features = ["host"]
+
+[[example]]
+name = "native_fixture"
+required-features = ["host"]

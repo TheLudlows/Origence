@@ -1,0 +1,221 @@
+// Browser-only regression using the built UI, relay, and loopback synthetic HTTP.
+const { memberKey, signInWithKey, workspaceIdentity } = require("./browser-fixture-workspaces.cjs");
+const assert = require('node:assert/strict');
+const { createServer } = require('node:http');
+const { once } = require('node:events');
+const { resolve } = require('node:path');
+const { pathToFileURL } = require('node:url');
+async function listen(server, port = 0) {
+  server.listen(port, '127.0.0.1');
+  await once(server, 'listening');
+  return 'http://127.0.0.1:' + server.address().port;
+}
+
+const isFocused = (control) => control.evaluate((node) => document.activeElement === node);
+
+async function connectOverview(page, origin) {
+  await page.goto(origin + '/#overview');
+  await signInWithKey(page);
+}
+
+async function checkResponsiveNavigation(page, width) {
+  const main = page.getByRole('main');
+  const nav = page.getByRole('navigation', { name: '主导航' });
+  const theme = page.getByRole('button', { name: '切换明暗主题' });
+  const exit = page.getByRole('button', { name: '退出', exact: true });
+  const labels = ['工作区概览', '记忆管理', '知识管理', '上下文工作台', '会话'];
+  const buttons = labels.map((label) => nav.getByRole('button', { name: new RegExp(label + '$') }));
+  const contextIndex = labels.indexOf('上下文工作台');
+  const context = buttons[contextIndex];
+  const expectLayout = async () => {
+    const navigation = await nav.boundingBox();
+    const header = await page.locator('.topbar').boundingBox();
+    assert.ok(navigation && header);
+    if (width === 736) assert.ok(navigation.x + navigation.width <= header.x, 'navigation belongs beside the workspace');
+    else assert.ok(navigation.y + navigation.height <= header.y, 'navigation belongs above the workspace');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true);
+  };
+  const step = async (key, control) => {
+    await page.keyboard.press(key);
+    assert.equal(await isFocused(control), true, `Focus after ${key}: ${await control.innerText()}`);
+    assert.ok(await control.evaluate((node) => {
+      const { left, right, top, bottom } = node.getBoundingClientRect();
+      const { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(node);
+      const stroke = Number.parseFloat(outlineWidth);
+      const outset = Math.max(0, stroke + Number.parseFloat(outlineOffset));
+      return node.matches(':focus-visible') && outlineStyle === 'solid' && stroke > 0 &&
+        left - outset >= 0 && right + outset <= innerWidth &&
+        top - outset >= 0 && bottom + outset <= innerHeight;
+    }), `Visible focus after ${key}: ${await control.innerText()}`);
+  };
+
+  await main.getByRole('heading', { name: '工作区概览', exact: true }).waitFor();
+  await main.getByText('就绪', { exact: true }).waitFor();
+  assert.equal(await isFocused(main), true);
+  assert.equal(await buttons[0].getAttribute('aria-current'), 'page');
+  await expectLayout();
+  for (const control of [theme, exit, ...buttons.toReversed()]) await step('Shift+Tab', control);
+  for (const control of [...buttons.slice(1), exit, theme]) await step('Tab', control);
+  await step('Shift+Tab', exit);
+  for (const control of buttons.slice(contextIndex).toReversed()) await step('Shift+Tab', control);
+  await page.keyboard.press('Enter');
+  await main.getByRole('heading', { name: '上下文工作台', exact: true }).waitFor();
+  assert.equal(await isFocused(main), true);
+  assert.equal(await context.getAttribute('aria-current'), 'page');
+  assert.equal(await nav.locator('[aria-current="page"]').count(), 1);
+  await step('Tab', main.getByLabel('任务与查询'));
+  await expectLayout();
+  return page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
+}
+
+(async () => {
+  const dist = resolve(__dirname, '../dist');
+  const { createUiServer } = await import(pathToFileURL(resolve(dist, 'server.js')));
+  const manual = process.argv.includes('--serve');
+  const pendingRequests = new Map();
+  const holdRequest = (name) => {
+    assert.equal(pendingRequests.has(name), false);
+    const { promise, resolve } = Promise.withResolvers();
+    pendingRequests.set(name, resolve);
+    return async () => {
+      const deadline = setTimeout(() => resolve(null), 4000);
+      try {
+        const send = await promise;
+        assert.ok(send, `Fixture did not receive the ${name} request`);
+        return send;
+      } finally {
+        clearTimeout(deadline);
+        pendingRequests.delete(name);
+      }
+    };
+  };
+  const upstream = createServer((request, response) => {
+    response.setHeader('Content-Type', 'application/json');
+    const url = new URL(request.url, 'http://fixture.invalid');
+    const identity = workspaceIdentity(url.pathname, '22222222-2222-4222-8222-222222222222');
+    if (identity) return response.end(JSON.stringify(identity));
+    if (url.pathname === '/health/ready') return response.end('{"status":"ready"}');
+    if (url.pathname === '/v1/assets') {
+      const sendPage = () => response.end('{"items":[],"next_after":null}');
+      if (url.searchParams.get('kind') === 'knowledge' && pendingRequests.has('knowledge')) {
+        const notify = pendingRequests.get('knowledge');
+        pendingRequests.delete('knowledge');
+        notify(sendPage);
+        return;
+      }
+      return sendPage();
+    }
+    response.statusCode = 404;
+    response.end('{}');
+  });
+  let ui, browser;
+  try {
+    ui = createUiServer({ apiBaseUrl: await listen(upstream) });
+    const origin = await listen(ui, manual ? Number(process.env.ORIGENCE_FIXTURE_PORT ?? 0) : 0);
+    if (manual) {
+      console.log(origin + '/#overview · synthetic workspace Key ' + memberKey);
+      await Promise.race([once(process, 'SIGINT'), once(process, 'SIGTERM')]);
+      return;
+    }
+    const { chromium } = require('playwright');
+    browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+    for (const width of [1440, 1024, 320]) {
+      const hasTouch = width === 320;
+      const page = await browser.newPage({
+        viewport: { width, height: 768 },
+        timezoneId: 'Asia/Shanghai',
+        colorScheme: hasTouch ? 'dark' : 'light',
+        hasTouch,
+      });
+      page.setDefaultTimeout(4000);
+      await connectOverview(page, origin);
+
+      const nav = (name) => page.getByRole('navigation').getByRole('button', { name });
+      const expectMain = async (title) => {
+        await page.getByRole('heading', { name: title, exact: true }).waitFor();
+        assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('main')), true, title);
+        assert.equal(await page.locator('main').getAttribute('tabindex'), '-1');
+      };
+      await expectMain('工作区概览');
+      const receiveKnowledge = holdRequest('knowledge');
+      await nav(/知识管理/).press('Enter');
+      await expectMain('知识管理');
+      const query = page.getByLabel('查询', { exact: true });
+      await query.fill('持续输入');
+      const releaseKnowledge = await receiveKnowledge();
+      const response = page.waitForResponse((r) => r.url().includes('kind=knowledge'));
+      releaseKnowledge();
+      await response;
+      await page.getByText('没有匹配的知识', { exact: true }).waitFor();
+      assert.equal(await query.evaluate((node) => node === document.activeElement), true);
+      assert.equal(await query.inputValue(), '持续输入');
+
+      await nav(/上下文工作台/).press('Enter');
+      await expectMain('上下文工作台');
+      const previous = await page.locator('main').elementHandle();
+      await nav(/上下文工作台/).press('Enter');
+      await page.waitForFunction((node) => !node.isConnected, previous);
+      await expectMain('上下文工作台');
+      await page.goBack();
+      await expectMain('知识管理');
+      await page.goForward();
+      await expectMain('上下文工作台');
+
+      await nav(/知识管理/).press('Enter');
+      await expectMain('知识管理');
+      const open = page.getByRole('button', { name: '＋ 新建 / 上传' });
+      await open.press('Enter');
+      const dialog = page.getByRole('dialog', { name: '新建知识' });
+      await dialog.waitFor();
+      assert.match(await dialog.ariaSnapshot(), /^- dialog "新建知识":/);
+      assert.equal(await page.getByRole('button', { name: '关闭', exact: true })
+        .evaluate((node) => node === document.activeElement), true);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true);
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'detached' });
+      assert.equal(await open.evaluate((node) => node === document.activeElement), true);
+      await open.press('Enter');
+      await dialog.getByRole('button', { name: '关闭', exact: true }).press('Enter');
+      await dialog.waitFor({ state: 'detached' });
+      assert.equal(await open.evaluate((node) => node === document.activeElement), true);
+
+      await nav(/记忆管理/).press('Enter');
+      await expectMain('记忆管理');
+      const capture = page.getByRole('button', { name: '从文本提取' });
+      await capture.press('Enter');
+      const captureDialog = page.getByRole('dialog', { name: '从文本提取记忆' });
+      await captureDialog.waitFor();
+      assert.match(await captureDialog.ariaSnapshot(), /^- dialog "从文本提取记忆":/);
+      await page.keyboard.press('Escape');
+      await captureDialog.waitFor({ state: 'detached' });
+      assert.equal(await capture.evaluate((node) => node === document.activeElement), true);
+
+      await page.evaluate(() => { location.hash = '#asset/%ZZ'; });
+      await page.getByText('地址无效', { exact: true }).waitFor();
+      assert.equal(await page.evaluate(() => document.activeElement.textContent.includes('地址无效')), true);
+      await page.evaluate(() => { location.hash = '#asset/one?version=0'; });
+      await page.getByText('版本无效', { exact: true }).waitFor();
+      assert.equal(await page.evaluate(() => document.activeElement.textContent.includes('版本无效')), true);
+      console.log('PASS ' + width + 'px: route focus, delayed response, same-route reload, Back/Forward, dialog names, Escape/close focus return, invalid routes, no viewport overflow');
+      await page.close();
+    }
+    for (const width of [736, 375]) {
+      const backgrounds = new Map();
+      for (const colorScheme of ['light', 'dark']) {
+        const page = await browser.newPage({ viewport: { width, height: 768 }, colorScheme });
+        page.setDefaultTimeout(4000);
+        await connectOverview(page, origin);
+        backgrounds.set(colorScheme, await checkResponsiveNavigation(page, width));
+        await page.close();
+      }
+      assert.notEqual(backgrounds.get('light'), backgrounds.get('dark'), `${width}px: light and dark rendered the same page background`);
+      console.log(`PASS ${width}px light/dark: distinct backgrounds, responsive navigation, Tab order in both directions, route landing and visible focus`);
+    }
+  } finally {
+    await browser?.close();
+    ui?.closeAllConnections();
+    ui?.close();
+    upstream.closeAllConnections();
+    upstream.close();
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,0 +1,37 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "node --disable-warning=ExperimentalWarning -e \"require(require('node:path').join(process.env.PLUGIN_ROOT, 'hooks', 'entry.mjs')).run('codex')\""
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "node --disable-warning=ExperimentalWarning -e \"require(require('node:path').join(process.env.PLUGIN_ROOT, 'hooks', 'entry.mjs')).run('codex')\""
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 3,
+            "command": "node --disable-warning=ExperimentalWarning -e \"require(require('node:path').join(process.env.PLUGIN_ROOT, 'hooks', 'entry.mjs')).run('codex')\""
+          }
+        ]
+      }
+    ]
+  }
+}

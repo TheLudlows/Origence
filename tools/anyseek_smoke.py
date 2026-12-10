@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""Isolated real AnySeek + Origence HTTP MCP acceptance; no model calls.
+
+Run with --anyseek-binary PATH and one or more of --cargo-tests, --binary PATH, or --run COMMAND.
+Credentials and data live only in this invocation's environment/temp directory.
+"""
+import argparse
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import secrets
+import signal
+import socket
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+from mcp_smoke import Host, Mcp, isolated_env, require
+from native_fixture import admin_env, workspace as seed_workspace
+
+
+def call(base, path, key, body=None):
+    headers = {"apikey": key}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(base + path, headers=headers,
+        data=None if body is None else json.dumps(body).encode())
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(request, timeout=30) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        raise RuntimeError(f"AnySeek fixture HTTP {error.code}") from None
+
+
+def wait_ready(process, base, key):
+    deadline = time.monotonic() + 60
+    while True:
+        require(process.poll() is None, "AnySeek fixture exited before readiness")
+        try:
+            call(base, "/api/v1/live", key)
+            return
+        except (RuntimeError, urllib.error.URLError, TimeoutError):
+            require(time.monotonic() < deadline, "AnySeek readiness timed out")
+            time.sleep(0.1)
+
+
+def mcp_contract(binary, env, directory):
+    env = dict(env, OC_DATA_DIR=str(Path(directory) / "origence"), OC_ENABLE_MODELS="false")
+    workspace = seed_workspace(env, "AnySeek smoke")
+    administrator = admin_env(env)
+    token = workspace["token"]
+    env["OC_API_KEY"] = token
+    forbidden = [token, administrator, env["OC_ANYSEEK_API_KEY"]]
+    with Host(binary, env, token, forbidden) as host:
+        old = "AnySeek smoke policy requires token approval."
+        asset = host.publish(old)
+        prepared = host.request("/v1/context", {"query": "token approval"})
+        observations = prepared["retrieval"]["requests"]
+        require(old in prepared["rendered_context"], "Context omitted the selected evidence")
+        require(observations and any(item["mode"] == "lexical" for item in observations),
+                "real Context Bundle omitted retrieval observations")
+        require(any(item["mode"] == "point" for item in observations),
+                "real Context Bundle omitted the single-record read")
+        for item in observations:
+            backend = item["backend"]
+            if item["mode"] == "point":
+                require(item["http_status"] == 200 and item["backend_request_id"]
+                        and item["returned_candidates"] == 1 and backend is None
+                        and item["visible_seq"] is None,
+                        "real point read lost correlation or reported query progress")
+                continue
+            require(item["backend_request_id"] == backend["request_id"], "backend correlation differs")
+            require(backend["analysis_fingerprint"] == item["checked_config"]["analysis_fingerprint"],
+                    "backend analysis differs from admitted configuration")
+            require(backend["format_version"] == 2 and
+                    backend["embedding_space_sha256"] == item["checked_config"]["embedding_space_sha256"],
+                    "backend embedding space differs from admitted configuration")
+            require(backend["index_progress"]["sampling"] == "after_query_not_atomic_with_result",
+                    "index progress lost its sampling boundary")
+        client = Mcp(host.base, token, forbidden)
+        client.initialize("2025-03-26", "2025-03-26")
+        terms = {"query": "token approval"}
+        http_hits = host.request("/v1/search", terms)["hits"]
+        mcp_hits = client.tool("context_search", terms)["hits"]
+        require([hit["asset_id"] for hit in http_hits] == [asset], "HTTP keyword search missed AnySeek publication")
+        require([hit["asset_id"] for hit in mcp_hits] == [asset], "MCP keyword search missed AnySeek publication")
+        require(mcp_hits[0]["locator"] and mcp_hits[0]["locator"] == http_hits[0]["locator"] and
+                mcp_hits[0]["source_event_id"] == http_hits[0]["source_event_id"], "HTTP and MCP source citations differ")
+        for query in ("token fixtureabsent", "fixtureabsent fixturemissing"):
+            require(host.request("/v1/search", {"query": query})["hits"] == [],
+                    f"HTTP keyword search matched a query with missing terms: {query}")
+            require(client.tool("context_search", {"query": query})["hits"] == [],
+                    f"MCP keyword search matched a query with missing terms: {query}")
+        require(client.tool("context_get", {"asset_id": asset})["content"] == old, "MCP get lost source content")
+        require(host.publish("AnySeek smoke policy now requires token review.") == asset, "update changed asset ID")
+        require(client.tool("context_search", {"query": "approval"})["hits"] == [], "superseded version remained searchable")
+        require(client.tool("context_get", {"asset_id": asset, "version": 1})["content"] == old, "historical source changed")
+        token = host.request("/v1/key/rotate", {})["token"]
+        forbidden.append(token)
+        client.unauthorized("tools/call", {"name": "context_search", "arguments": {"query": "token"}})
+    # Reopen the same authorities and projection through its HTTP MCP endpoint.
+    with Host(binary, env, token, forbidden) as host:
+        bundle = host.request("/v1/context", {"query": "token review"})
+        require("AnySeek smoke policy now requires token review." in bundle["rendered_context"],
+                "Context lost the current version after reopen")
+        client = Mcp(host.base, token, forbidden)
+        client.initialize("2025-03-26", "2025-03-26")
+        require(client.tool("context_search", {"query": "token review"})["hits"][0]["asset_id"] == asset,
+                "reopen lost AnySeek publication")
+    print("PASS: real AnySeek -> Origence HTTP and MCP default keyword AND, read, citations, update, history, key revocation and reopen; Context Bundle diagnostic correlation and source integrity", flush=True)
+    return env, token, asset, old
+
+
+def embedded_contract(binary):
+    with tempfile.TemporaryDirectory(prefix="origence embedded anyseek ") as directory:
+        env = isolated_env(directory)
+        for name in ("OC_ANYSEEK_URL", "OC_ANYSEEK_API_KEY", "MASTER_KEY_SECRET"):
+            env.pop(name, None)
+        env.update(ANYSEEK_STORAGE_BACKEND="s3", PATH="")
+        serve_args = ["--local"]
+        token = seed_workspace(env, "local smoke")["token"]
+        old = "Embedded local search requires approval."
+        new = "Embedded local search requires review."
+        with Host(binary, env, token, [token], serve_args) as host:
+            asset = host.publish(old)
+            require(host.publish(new) == asset, "embedded local update changed asset ID")
+            bundle = host.request("/v1/context", {"query": "embedded review"})
+            observations = bundle["retrieval"]["requests"]
+            require(new in bundle["rendered_context"], "embedded Context omitted the selected evidence")
+            require(observations and any(item["mode"] == "lexical" and item["backend"] for item in observations)
+                    and all(item["http_status"] is None for item in observations), "SDK diagnostics used an HTTP status or omitted retrieval")
+            require(any(item["mode"] == "point" and item["returned_candidates"] == 1
+                        and item["backend"] is None and item["visible_seq"] is None
+                        for item in observations), "SDK omitted the single-record read observation")
+            host.process.send_signal(signal.SIGTERM)
+            require(host.process.wait(timeout=45) == 0, "embedded local shutdown failed")
+            host.check_stderr()
+
+        with Host(binary, env, token, [token], serve_args) as host:
+            require(host.request(f"/v1/assets/{asset}?version=1")["content"] == old,
+                    "embedded local restart lost historical content")
+            require(host.request(f"/v1/assets/{asset}")["content"] == new,
+                    "embedded local restart lost current content")
+            found = host.request("/v1/search", {"query": "embedded review", "mode": "keyword"})
+            require(found["hits"] and found["hits"][0]["asset_id"] == asset,
+                    "embedded local restart lost the lexical index")
+            host.process.send_signal(signal.SIGTERM)
+            require(host.process.wait(timeout=45) == 0, "reopened embedded local shutdown failed")
+            host.check_stderr()
+
+        index = Path(directory) / "anyseek"
+        index.rename(index.with_name("retained-catalog"))
+        missing = subprocess.run([binary, "serve", "--bind", "127.0.0.1:0", *serve_args],
+                                 env=env, capture_output=True, timeout=10)
+        require(missing.returncode != 0 and b"data directory is missing" in missing.stderr,
+                "embedded startup accepted a missing Catalog for an existing binding")
+        require(not index.exists(), "embedded startup recreated a lost Catalog")
+
+    print("PASS: embedded AnySeek SDK publication, diagnostics, replay, restart, and refusal to recreate a lost Catalog", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--anyseek-binary")
+    parser.add_argument("--cargo-tests", action="store_true", help="run all host-only Rust AnySeek tests")
+    parser.add_argument("--binary")
+    parser.add_argument("--embedded", action="store_true", help="run the in-process local startup and restart contract on Unix")
+    parser.add_argument("--run", nargs=argparse.REMAINDER, help="run another isolated smoke/eval command against this fixture")
+    args = parser.parse_args()
+    if args.embedded:
+        require(args.binary, "--embedded needs an Origence binary")
+        embedded_contract(str(Path(args.binary).resolve()))
+        return
+    require(args.anyseek_binary, "external mode needs --anyseek-binary")
+    require(args.cargo_tests or args.binary or args.run, "provide --cargo-tests, --binary or --run")
+    with tempfile.TemporaryDirectory(prefix="origence-anyseek-") as directory:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        secret = secrets.token_hex(32)
+        master = base64.b64encode(hashlib.sha256(secret.encode()).digest()).decode()
+        key = master
+        env = dict(os.environ, MASTER_KEY_SECRET=secret, RUST_LOG="error", ANYSEEK_STORAGE_BACKEND="local",
+                   NO_PROXY="127.0.0.1,localhost,::1", no_proxy="127.0.0.1,localhost,::1")
+        base = f"http://127.0.0.1:{port}"
+        with open(Path(directory) / "anyseek.log", "wb") as log:
+            process = subprocess.Popen([str(Path(args.anyseek_binary).resolve()),
+                "local_ip=127.0.0.1", f"local_port={port}", f"index_path={directory}/anyseek"],
+                env=env, stdout=log, stderr=log)
+            try:
+                wait_ready(process, base, key)
+                env.update(OC_FULL_TEXT_BACKEND="anyseek", OC_ANYSEEK_URL=base, OC_ANYSEEK_API_KEY=key)
+                env.update(ORIGENCE_TEST_ANYSEEK_URL=base, ORIGENCE_TEST_ANYSEEK_API_KEY=key)
+                # Workspace collections are provisioned by Origence on first use.
+                env.pop("MASTER_KEY_SECRET", None)
+                if args.cargo_tests:
+                    # This invocation also compiles the host-only binary on a cold cache.
+                    subprocess.run(["cargo", "test", "--locked", "--no-default-features", "--features", "host",
+                                    "--test", "anyseek", "-j", "2", "--",
+                                    "--include-ignored", "--nocapture", "--test-threads=1"],
+                                   env=env, check=True, timeout=1800, cwd=Path(__file__).resolve().parent.parent)
+                if args.run:
+                    subprocess.run(args.run, env=env, check=True, timeout=600)
+                if args.binary:
+                    binary = str(Path(args.binary).resolve())
+                    probe_env, token, asset, original = mcp_contract(binary, env, directory)
+                    process.send_signal(signal.SIGTERM)
+                    process.wait(timeout=30)
+                    process = subprocess.Popen(process.args, env=dict(env, MASTER_KEY_SECRET=secret), stdout=log, stderr=log)
+                    wait_ready(process, base, key)
+                    with Host(binary, probe_env, token, [token, key]) as host:
+                        require(host.request(f"/v1/assets/{asset}?version=1")["content"] == original,
+                                "AnySeek restart lost historical stored content")
+                        current = host.request(f"/v1/assets/{asset}")
+                        require(current["content"] == "AnySeek smoke policy now requires token review.",
+                                "AnySeek restart lost current stored content")
+                        found = host.request("/v1/search", {"query":"token review", "mode":"keyword"})
+                        require(found["hits"] and found["hits"][0]["asset_id"] == asset,
+                                "AnySeek restart lost the matching content index")
+                        source = found["hits"][0]["source_event_id"]
+                        host.request(f"/v1/events/{source}", {}, method="DELETE")
+                        terms = {"query": "token review"}
+                        require(host.request("/v1/search", terms)["hits"] == [],
+                                "HTTP keyword search returned a withdrawn source")
+                        client = Mcp(host.base, token, [token, key])
+                        client.initialize("2025-03-26", "2025-03-26")
+                        require(client.tool("context_search", terms)["hits"] == [],
+                                "MCP keyword search returned a withdrawn source")
+                    print("PASS: AnySeek process restart preserves historical/current body and its index; HTTP and MCP exclude withdrawn sources", flush=True)
+            finally:
+                if process.poll() is None:
+                    process.send_signal(signal.SIGTERM)
+                    try:
+                        process.wait(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+
+
+if __name__ == "__main__":
+    main()

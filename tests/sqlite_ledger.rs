@@ -1,0 +1,279 @@
+//! Ledger type unit tests (M3): surface/state encoding and scoped lifecycle.
+
+use crate::fixture_keys::FixtureKeys;
+use origence::storage::ledger::{LedgerEntry, LedgerKey, LedgerState, Surface};
+use origence::storage::sqlite_db as db;
+use origence::storage::{
+    AuthorizedScope, DomainTx, Lifecycle, Permission, RelationalStore, Scope, SourceVersion,
+    StorageError, sqlite::SqliteStore,
+};
+use uuid::Uuid;
+
+#[test]
+fn surface_and_state_encode_to_schema_tokens() {
+    assert_eq!(Surface::Vector.as_str(), "vector");
+    assert_eq!(Surface::Graph.as_str(), "graph");
+    assert_eq!(LedgerState::Pending.as_str(), "pending");
+    assert_eq!(LedgerState::Committed.as_str(), "committed");
+    assert_eq!(LedgerState::RetryWait.as_str(), "retry_wait");
+    assert_eq!(LedgerState::Orphan.as_str(), "orphan");
+}
+
+async fn provision(store: &SqliteStore) -> AuthorizedScope {
+    let tenant = uuid::Uuid::new_v4();
+    let workspace = uuid::Uuid::new_v4();
+    store
+        .create_workspace(tenant, workspace, "acme")
+        .await
+        .unwrap();
+    let scope = Scope {
+        tenant_id: tenant,
+        workspace_id: workspace,
+    };
+    let key = store.seed_workspace_key(scope).await.unwrap();
+    store.authenticate(&key.token).await.unwrap()
+}
+
+async fn begin_write(
+    store: &SqliteStore,
+    auth: &AuthorizedScope,
+) -> origence::storage::sqlite::SqliteTx {
+    let mut tx = store.begin(auth.clone()).await.unwrap();
+    tx.check_permission(Permission::Write).await.unwrap();
+    tx
+}
+
+/// Create a live `active` source event and return its id, so `confirm_committed`
+/// has a valid source to re-check (A2.6 step 3).
+async fn create_active_event(store: &SqliteStore, auth: &AuthorizedScope) -> uuid::Uuid {
+    let mut tx = begin_write(store, auth).await;
+    let id = tx.create_event("memory", "hello", None).await.unwrap();
+    tx.commit().await.unwrap();
+    id
+}
+
+fn entry(scope: Scope, source_id: uuid::Uuid, artifact_id: uuid::Uuid) -> LedgerEntry {
+    LedgerEntry {
+        key: LedgerKey {
+            scope,
+            source: SourceVersion {
+                source_id,
+                version: 1,
+            },
+            artifact_id,
+            surface: Surface::Vector,
+            generation: 1,
+        },
+        artifact_type: "chunk".into(),
+    }
+}
+
+async fn ledger_state(store: &SqliteStore, key: &LedgerKey) -> String {
+    db::query_scalar(
+        "SELECT state FROM oc_artifact_ledger \
+         WHERE tenant_id = ? AND workspace_id = ? AND source_id = ? AND version = ? \
+           AND artifact_id = ? AND surface = ? AND generation = ?",
+    )
+    .bind(key.scope.tenant_id)
+    .bind(key.scope.workspace_id)
+    .bind(key.source.source_id)
+    .bind(key.source.version)
+    .bind(key.artifact_id)
+    .bind(key.surface.as_str())
+    .bind(key.generation)
+    .fetch_one(store.pool())
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn pending_confirms_committed_when_source_is_active() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SqliteStore::open(dir.path().join("oc.db")).await.unwrap();
+    let auth = provision(&store).await;
+    let source_id = create_active_event(&store, &auth).await;
+    let e = entry(auth.scope, source_id, uuid::Uuid::new_v4());
+
+    {
+        let mut tx = begin_write(&store, &auth).await;
+        tx.register_pending(e.clone()).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+    assert_eq!(ledger_state(&store, &e.key).await, "pending");
+
+    {
+        let mut tx = begin_write(&store, &auth).await;
+        tx.confirm_committed(e.key).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+    assert_eq!(ledger_state(&store, &e.key).await, "committed");
+}
+
+#[tokio::test]
+async fn confirm_is_a_noop_when_source_is_retracted() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SqliteStore::open(dir.path().join("oc.db")).await.unwrap();
+    let auth = provision(&store).await;
+    let source_id = create_active_event(&store, &auth).await;
+    let e = entry(auth.scope, source_id, uuid::Uuid::new_v4());
+
+    {
+        let mut tx = begin_write(&store, &auth).await;
+        tx.register_pending(e.clone()).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    // Retract the source, then confirm must NOT publish.
+    {
+        let mut tx = begin_write(&store, &auth).await;
+        tx.retract_event(source_id).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+    {
+        let mut tx = begin_write(&store, &auth).await;
+        tx.confirm_committed(e.key).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+    assert_eq!(ledger_state(&store, &e.key).await, "pending");
+}
+
+#[tokio::test]
+async fn ledger_methods_reject_a_mismatched_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SqliteStore::open(dir.path().join("oc.db")).await.unwrap();
+    let auth = provision(&store).await;
+
+    let foreign = Scope {
+        tenant_id: uuid::Uuid::new_v4(),
+        workspace_id: uuid::Uuid::new_v4(),
+    };
+    let e = entry(foreign, uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+
+    {
+        let mut tx = begin_write(&store, &auth).await;
+        assert!(matches!(
+            tx.register_pending(e.clone()).await,
+            Err(StorageError::Forbidden)
+        ));
+        assert!(matches!(
+            tx.confirm_committed(e.key).await,
+            Err(StorageError::Forbidden)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn job_failures_are_fenced_and_retry_attempts_belong_to_claims() {
+    use origence::storage::{JobQueue, WorkItem};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = SqliteStore::open(dir.path().join("jobs.db")).await.unwrap();
+    let auth = provision(&store).await;
+    let job_id = Uuid::new_v4();
+    let e = entry(auth.scope, Uuid::new_v4(), Uuid::new_v4());
+    let mut tx = begin_write(&store, &auth).await;
+    tx.begin_command("capture", "failure", "hash")
+        .await
+        .unwrap();
+    tx.enqueue(WorkItem {
+        job_id,
+        kind: "publish".into(),
+        payload: serde_json::Value::Null,
+        asset: None,
+        source: None,
+    })
+    .await
+    .unwrap();
+    tx.register_pending(e.clone()).await.unwrap();
+    tx.commit().await.unwrap();
+    for attempt in 1..=5 {
+        let claim = store.claim_next().await.unwrap().unwrap();
+        for field in 0..4 {
+            let mut stale = claim.clone();
+            match field {
+                0 => stale.scope.workspace_id = Uuid::new_v4(),
+                1 => stale.job_id = Uuid::new_v4(),
+                2 => stale.generation += 1,
+                _ => stale.run_token += 1,
+            }
+            store
+                .fail_job(&stale, "failed", "STALE", false)
+                .await
+                .unwrap();
+        }
+        let before = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        store
+            .fail_job(&claim, "failed", "INTERNAL_ERROR", true)
+            .await
+            .unwrap();
+        let after = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        let row: (String, i32, String, Option<i64>) =
+            db::query_as("SELECT state,attempt,error_code,next_retry_at FROM oc_jobs WHERE id=?")
+                .bind(job_id)
+                .fetch_one(store.pool())
+                .await
+                .unwrap();
+        assert_eq!(row.1, attempt);
+        assert_eq!(row.2, "INTERNAL_ERROR");
+        if attempt < 5 {
+            assert_eq!(row.0, "retry_wait");
+            assert!((before + 2000..=after + 2000).contains(&row.3.unwrap()));
+        } else {
+            assert_eq!(row.0, "failed");
+            assert_eq!(row.3, None);
+        }
+        store
+            .fail_job(&claim, "superseded", "STALE", false)
+            .await
+            .unwrap();
+        let unchanged: (String, i32, String, Option<i64>) =
+            db::query_as("SELECT state,attempt,error_code,next_retry_at FROM oc_jobs WHERE id=?")
+                .bind(job_id)
+                .fetch_one(store.pool())
+                .await
+                .unwrap();
+        assert_eq!(unchanged, row);
+        assert_eq!(ledger_state(&store, &e.key).await, "pending");
+        db::query("UPDATE oc_jobs SET next_retry_at=0 WHERE id=? AND state='retry_wait'")
+            .bind(job_id)
+            .execute(store.pool())
+            .await
+            .unwrap();
+    }
+    assert!(store.claim_next().await.unwrap().is_none());
+    for state in ["failed", "superseded"] {
+        let job_id = Uuid::new_v4();
+        let mut tx = begin_write(&store, &auth).await;
+        tx.begin_command("capture", state, "hash").await.unwrap();
+        tx.enqueue(WorkItem {
+            job_id,
+            kind: "publish".into(),
+            payload: serde_json::Value::Null,
+            asset: None,
+            source: None,
+        })
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let claim = store.claim_next().await.unwrap().unwrap();
+        store
+            .fail_job(&claim, state, "TERMINAL", false)
+            .await
+            .unwrap();
+        let terminal: (String, i32, Option<i64>) =
+            db::query_as("SELECT state,attempt,next_retry_at FROM oc_jobs WHERE id=?")
+                .bind(job_id)
+                .fetch_one(store.pool())
+                .await
+                .unwrap();
+        assert_eq!(terminal, (state.into(), 1, None));
+    }
+    store.shutdown().await.unwrap();
+}

@@ -1,0 +1,380 @@
+//! Relational authority for independent evidence routes.
+//!
+//! Type and exact identity filtering precede the branch candidate budget and
+//! native top-k. Every retained result still uses the existing complete current
+//! version / S2 support / transitive Learning visibility guard.
+
+use super::read_model::{self, AssociationKey};
+use super::*;
+use crate::{
+    context_retrieval::{ContextCandidate, ContextLearning, ContextLearningSupport, ContextRoute},
+    learning::LearningCandidate,
+    memory_identity::MemoryIdentity,
+    memory_semantics::Cardinality,
+    types::SearchHit,
+};
+impl SqliteTx {
+    pub(crate) async fn context_route_matches(
+        &mut self,
+        asset: Uuid,
+        route: ContextRoute,
+    ) -> StorageResult<bool> {
+        Ok(self
+            .context_route_memberships(&[asset], route)
+            .await?
+            .get(&asset)
+            .copied()
+            .unwrap_or(false))
+    }
+
+    /// Route membership only. Root/support activity remains the caller's layer.
+    pub(super) async fn context_route_memberships(
+        &mut self,
+        assets: &[Uuid],
+        route: ContextRoute,
+    ) -> StorageResult<HashMap<Uuid, bool>> {
+        let assets = read_model::unique_ids(assets.iter().copied());
+        let mut result: HashMap<_, _> =
+            assets.iter().copied().map(|asset| (asset, false)).collect();
+        let expected = match route {
+            ContextRoute::Memory => "memory",
+            ContextRoute::Knowledge | ContextRoute::Learning => "knowledge",
+        };
+        let mut selected = Vec::new();
+        for batch in assets.chunks(read_model::READ_KEYS) {
+            let sql = format!(
+                "SELECT id,kind,current_version FROM oc_assets WHERE tenant_id=? AND workspace_id=? AND NOT deleted AND current_version IS NOT NULL AND id IN ({})",
+                vec!["?"; batch.len()].join(",")
+            );
+            let mut query = sqlite_db::query(&sql)
+                .bind(self.scope.tenant_id)
+                .bind(self.scope.workspace_id);
+            for asset in batch {
+                query = query.bind(*asset);
+            }
+            for row in query.fetch_all(&mut *self.tx).await.map_err(sqlite_err)? {
+                let kind: String = row.try_get("kind").map_err(sqlite_err)?;
+                if kind == expected {
+                    selected.push((row.try_get::<Uuid>("id").map_err(sqlite_err)?, row));
+                }
+            }
+        }
+        let ids: Vec<_> = selected.iter().map(|(asset, _)| *asset).collect();
+        let readable = self.readable_assets(&ids).await?;
+        selected.retain(|(asset, _)| readable.contains(asset));
+        let ids: Vec<_> = ids.into_iter().filter(|id| readable.contains(id)).collect();
+        let learning = self.learning_route_membership(&ids).await?;
+        if route != ContextRoute::Learning {
+            for asset in ids {
+                result.insert(asset, !learning.is_learning.contains(&asset));
+            }
+            return Ok(result);
+        }
+        if !ids.iter().any(|asset| learning.is_learning.contains(asset))
+            || !super::improve::available(&mut self.tx).await?
+        {
+            return Ok(result);
+        }
+        if !learning.catalog_present {
+            // An orphan history can make available=true even without the
+            // catalog table. The old final membership SELECT then failed;
+            // an empty Rust publication map must not turn that into false.
+            let _: bool = sqlite_db::query_scalar("SELECT EXISTS(SELECT 1 FROM oc_learnings WHERE tenant_id=? AND workspace_id=? AND status='published')")
+                .bind(self.scope.tenant_id).bind(self.scope.workspace_id)
+                .fetch_one(&mut *self.tx).await.map_err(sqlite_err)?;
+        }
+        let mut keys = Vec::new();
+        let mut published = Vec::new();
+        for (asset, row) in selected {
+            if let Some(source) = learning.published_sources.get(&asset) {
+                keys.push(vec![
+                    row.try_get::<AssociationKey>("id").map_err(sqlite_err)?,
+                    row.try_get("current_version").map_err(sqlite_err)?,
+                    AssociationKey::from_uuid(*source),
+                ]);
+                published.push(asset);
+            }
+        }
+        for (index, _) in read_model::associate_rows(
+            &mut self.tx,
+            self.scope,
+            "oc_versions",
+            "asset_id",
+            read_model::MATCH_PUBLISHED_SELECT,
+            read_model::MATCH_PUBLISHED_WHERE,
+            "1",
+            3,
+            &keys,
+        )
+        .await?
+        {
+            result.insert(published[index], true);
+        }
+        Ok(result)
+    }
+
+    /// Type and identity membership precede every candidate/native budget.
+    pub(super) async fn context_route_rows(
+        &mut self,
+        route: ContextRoute,
+        identity: Option<&MemoryIdentity>,
+    ) -> StorageResult<Vec<Uuid>> {
+        let kind = match route {
+            ContextRoute::Memory => "memory",
+            ContextRoute::Knowledge | ContextRoute::Learning => "knowledge",
+        };
+        let rows = read_model::context_current_chunk_rows(&mut self.tx, self.scope, kind).await?;
+        let assets = read_model::unique_ids(rows.iter().map(|(_, asset, _)| *asset));
+        let membership = self.context_route_memberships(&assets, route).await?;
+        let rows: Vec<_> = rows
+            .into_iter()
+            .filter(|(_, asset, _)| membership.get(asset) == Some(&true))
+            .collect();
+        let identity = identity.filter(|_| route == ContextRoute::Memory);
+        let identity_rows = if identity.is_some() {
+            let assets = read_model::unique_ids(rows.iter().map(|(_, asset, _)| *asset));
+            self.identity_rows_for_assets(&assets).await?
+        } else {
+            HashMap::new()
+        };
+        let mut decoded: HashMap<Uuid, Option<MemoryIdentity>> = HashMap::new();
+        let mut result = Vec::new();
+        for (id, asset, locator) in rows {
+            if let Some(identity) = identity {
+                if let std::collections::hash_map::Entry::Vacant(entry) = decoded.entry(asset) {
+                    let stored = identity_rows
+                        .get(&asset)
+                        .map(|row| super::identity::checked_identity(self.scope, row))
+                        .transpose()?
+                        .flatten();
+                    entry.insert(stored);
+                }
+                if decoded.get(&asset).and_then(Option::as_ref) != Some(identity) {
+                    let locator: Value = serde_json::from_str(&locator)
+                        .map_err(|_| StorageError::Unavailable("invalid chunk locator".into()))?;
+                    if conflict_identity(&locator).as_ref() != Some(identity) {
+                        continue;
+                    }
+                }
+            }
+            result.push(id);
+        }
+        Ok(result)
+    }
+
+    pub(crate) async fn context_vector_candidates(
+        &mut self,
+        profile: &str,
+        dimension: usize,
+        generation: i64,
+        route: ContextRoute,
+        identity: Option<&MemoryIdentity>,
+        knowledge_base_id: Option<Uuid>,
+    ) -> StorageResult<Vec<Uuid>> {
+        let route_ids = read_model::unique_ids(self.context_route_rows(route, identity).await?);
+        // Apply the route/identity set before loading full chunk payloads and
+        // visibility closures. Native equality still filters index metadata.
+        let mut indexed = Vec::new();
+        for batch_index in 0..route_ids.len().div_ceil(8).max(1) {
+            let start = batch_index * 8;
+            let batch = &route_ids[start..(start + 8).min(route_ids.len())];
+            let mut query = sqlite_db::query_scalar::<read_model::AssociationKey>(
+                "SELECT artifact_id FROM oc_index_entries WHERE tenant_id=? AND workspace_id=? AND model_id=? AND dimension=? AND generation=? AND state='ready' AND artifact_id IN (?,?,?,?,?,?,?,?)",
+            )
+            .bind(self.scope.tenant_id)
+            .bind(self.scope.workspace_id)
+            .bind(profile)
+            .bind(dimension)
+            .bind(generation);
+            for slot in 0..8 {
+                query = query.bind(batch.get(slot).copied());
+            }
+            indexed.extend(query.fetch_all(&mut *self.tx).await.map_err(sqlite_err)?);
+        }
+        self.index_candidate_ids(&indexed, None, knowledge_base_id, "vector", generation)
+            .await
+    }
+
+    /// Exact bundle identity scope includes a current conflict's explicitly
+    /// proposed identity, so filtering cannot hide the counter-evidence. Other
+    /// unnormalized statuses never acquire identity-filter membership.
+    pub(crate) async fn context_identity_matches(
+        &mut self,
+        hit: &SearchHit,
+        identity: Option<&MemoryIdentity>,
+    ) -> StorageResult<bool> {
+        let Some(identity) = identity else {
+            return Ok(true);
+        };
+        if hit.kind != "memory" {
+            return Ok(false);
+        }
+        Ok(
+            self.identity_for_asset(hit.asset_id).await?.as_ref() == Some(identity)
+                || conflict_identity(&hit.locator).as_ref() == Some(identity),
+        )
+    }
+
+    /// Rebuild an exact current chunk under the caller's final snapshot. The
+    /// renderer may keep this transaction open until its response is assembled.
+    pub(crate) async fn context_candidate(
+        &mut self,
+        chunk: Uuid,
+        route: ContextRoute,
+        identity: Option<&MemoryIdentity>,
+    ) -> StorageResult<Option<ContextCandidate>> {
+        self.check_permission(Permission::Read).await?;
+        let Some(mut hit) = self.visible_hit(chunk).await? else {
+            return Ok(None);
+        };
+        if !self.context_route_matches(hit.asset_id, route).await? {
+            return Ok(None);
+        }
+        hit.identity = self.identity_for_asset(hit.asset_id).await?;
+        if route == ContextRoute::Memory && !self.context_identity_matches(&hit, identity).await? {
+            return Ok(None);
+        }
+        let version_root_source_event_id: Uuid = sqlite_db::query_scalar(
+            "SELECT source_event_id FROM oc_versions WHERE tenant_id=? AND workspace_id=? AND asset_id=? AND version=?",
+        )
+        .bind(self.scope.tenant_id)
+        .bind(self.scope.workspace_id)
+        .bind(hit.asset_id)
+        .bind(hit.version)
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(sqlite_err)?;
+        let semantic = hit.locator["parser"] == crate::memory_semantics::PARSER;
+        let source_version = if semantic {
+            hit.locator["source_version"]
+                .as_i64()
+                .and_then(|version| i32::try_from(version).ok())
+                .filter(|version| *version > 0)
+                .ok_or_else(|| StorageError::Unavailable("invalid semantic provenance".into()))?
+        } else {
+            hit.version
+        };
+        let semantic_identity = if route == ContextRoute::Memory && semantic {
+            match hit.locator["semantic_status"].as_str() {
+                Some("confirmed") => hit.identity.clone(),
+                Some("conflict") => conflict_identity(&hit.locator),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let single_valued = if let Some(identity) = &semantic_identity {
+            self.memory_property(&identity.predicate)
+                .await?
+                .is_some_and(|property| {
+                    property.cardinality == Cardinality::Single
+                        && property.check_identity(identity).is_ok()
+                })
+        } else {
+            false
+        };
+        let semantic_value = if semantic {
+            hit.locator.get("semantic_value").cloned()
+        } else {
+            None
+        };
+        let learning = if route == ContextRoute::Learning {
+            Some(self.context_learning(hit.asset_id).await?)
+        } else {
+            None
+        };
+        Ok(Some(ContextCandidate {
+            route,
+            hit,
+            version_root_source_event_id,
+            source_version,
+            learning,
+            retrieval_routes: Vec::new(),
+            single_valued,
+            semantic_identity,
+            semantic_value,
+        }))
+    }
+
+    async fn context_learning(&mut self, asset: Uuid) -> StorageResult<ContextLearning> {
+        // visible_hit already verifies the complete support closure. Published
+        // Learning remains a workspace asset; private support pointers are
+        // included only for the key that owns the underlying archive.
+        let (learning_id, improve_id, session_id, body): (Uuid, Option<Uuid>, Option<Uuid>, String) =
+            sqlite_db::query_as("SELECT id,improve_id,session_id,candidate FROM oc_learnings WHERE tenant_id=? AND workspace_id=? AND asset_id=? AND status='published'")
+                .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(asset)
+                .fetch_one(&mut *self.tx).await.map_err(sqlite_err)?;
+        let own_archive = if let Some(session) = session_id {
+            self.bound_private_session().await? == Some(session)
+        } else {
+            false
+        };
+        let candidate: LearningCandidate = serde_json::from_str(&body)
+            .map_err(|_| StorageError::Unavailable("invalid learning record".into()))?;
+        let publication = if session_id.is_none() {
+            Some(self.experience_provenance(learning_id).await?)
+        } else {
+            None
+        };
+        Ok(ContextLearning {
+            learning_id,
+            improve_id: improve_id.filter(|_| own_archive),
+            session_id: session_id.filter(|_| own_archive),
+            statement: candidate.statement,
+            why: candidate.why,
+            conditions: candidate.conditions,
+            publication,
+            supports: candidate
+                .supports
+                .into_iter()
+                .filter(|_| own_archive)
+                .map(|support| ContextLearningSupport {
+                    turn_id: support.turn_id,
+                    field: support.field,
+                    byte_start: support.byte_start,
+                    byte_end: support.byte_end,
+                    feedback_id: support.feedback_id,
+                    principal_id: support.principal_id,
+                })
+                .collect(),
+        })
+    }
+}
+
+fn conflict_identity(locator: &Value) -> Option<MemoryIdentity> {
+    if locator["parser"] != crate::memory_semantics::PARSER
+        || locator["semantic_status"] != "conflict"
+    {
+        return None;
+    }
+    let identity: MemoryIdentity =
+        serde_json::from_value(locator["suggested_identity"].clone()).ok()?;
+    identity.validate().ok()?;
+    Some(identity)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identity_scope_includes_only_exact_explicit_conflict_suggestions() {
+        let identity: MemoryIdentity = serde_json::from_value(json!({
+            "subject":{"kind":"service","stable_id":"Atlas"},
+            "predicate":"release.approval","context":{"environment":"production"}
+        }))
+        .unwrap();
+        let mut locator = json!({
+            "parser":crate::memory_semantics::PARSER,
+            "semantic_status":"conflict", "suggested_identity":identity
+        });
+        assert_eq!(conflict_identity(&locator), Some(identity.clone()));
+        for status in ["confirmed", "proposed", "ambiguous", "negated"] {
+            locator["semantic_status"] = json!(status);
+            assert_eq!(conflict_identity(&locator), None);
+        }
+        locator["semantic_status"] = json!("conflict");
+        locator["suggested_identity"]["subject"]["stable_id"] = json!("");
+        assert_eq!(conflict_identity(&locator), None);
+    }
+}

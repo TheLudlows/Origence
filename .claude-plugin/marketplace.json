@@ -1,0 +1,12 @@
+{
+  "name": "origence-tools",
+  "description": "Origence workspace retrieval and private Run plugins.",
+  "owner": { "name": "TheLudlows" },
+  "plugins": [
+    {
+      "name": "origence",
+      "description": "Retrieve Origence workspace materials and report private Run metadata.",
+      "source": "./plugins/origence"
+    }
+  ]
+}
