@@ -11,7 +11,7 @@
 | Skill | 可从固定知识或 Learning 版本起草。审核绑定选定依据与精确包，发布后在线下载时重新核验来源。[候选 CLI](SKILL-CANDIDATE-CLI.zh-CN.md) · [Skill 契约](contracts/skills.zh-CN.md) | 未见题跨端复用、独立核验及受管在线重载 |
 | 会话与反馈 | Claude Code 和 Codex 的插件可显式配置私有问答归档。真客户端已在公开合成环境验证同逻辑 Key 互读。轮末先写本地队列，再由后台投递和补投。可显式反馈、Retain 或请求 Improve。[客户端](CLIENTS.md#自动归档会话) · [#87](https://github.com/TheLudlows/Origence/issues/87) | 正式双场景试点与独立业务签认 |
 | 检索 | AnySeek 负责全文、向量和一跳图候选，Origence 复核权限、版本与来源。上下文按预算返回带固定引用的证据。[证据包契约](contracts/evidence-bundle.zh-CN.md) | 当前后端的真实模型检索质量、容量与延迟 |
-| 控制台 | 通过工作空间 Key 或部署管理员账号登录。可查看会话、记忆、知识、入库进度、评审、Skill 和 Key。知识页支持弹窗建库并自动选中新库，上传时按扩展名识别格式并建议可编辑标题。[控制台说明](../ui/README.md) | [#91](https://github.com/TheLudlows/Origence/issues/91) 冻结任务中的端到端核对 |
+| 控制台 | 通过工作空间 Key 或部署管理员账号登录。可查看会话、记忆、知识、入库进度、评审、Skill 和 Key。知识页支持弹窗建库并自动选中新库，上传时按扩展名识别格式并建议可编辑标题。成员与管理员均可检索已发布知识并打开命中版本。[控制台说明](../ui/README.md) | [#91](https://github.com/TheLudlows/Origence/issues/91) 冻结任务中的端到端核对 |
 
 ## 接入和运行
 

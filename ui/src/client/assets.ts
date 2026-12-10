@@ -12,7 +12,6 @@ import {
   form,
   heading,
   input,
-  labelControl,
   message,
   panel,
   parseObject,
@@ -23,55 +22,35 @@ import {
   table,
   type ViewContext,
 } from "./components.js";
-import type { Asset, ConsoleEnvironment, Page, Receipt } from "./types.js";
+import type { Asset, Page, Receipt } from "./types.js";
 import { sourcePreview, sourcePreviewTarget, textDelta } from "./source.js";
 
 import { editor, capture } from "./asset-editor.js";
 import { knowledgeImports, trackJob } from "./jobs.js";
 import { publicationStatus, type GlobalKnowledge } from "./global-knowledge.js";
 import { knowledgeBaseControls } from "./knowledge-bases.js";
+import { knowledgeSearch } from "./knowledge-search.js";
 import { promotionDrafting } from "./memory-promotion.js";
-import { describeApplicability, environmentLabels, hasApplicabilityLabels } from "./knowledge-review.js";
+import { describeApplicability, hasApplicabilityLabels } from "./knowledge-review.js";
 import { markdownBody } from "./markdown-body.js";
 
 
-export async function assetsPage(
-  root: HTMLElement,
-  kind: Asset["kind"],
-  ctx: ViewContext,
-) {
-  const kindLabel = kind === "memory" ? "记忆" : "知识";
-  const title = `${kindLabel}管理`;
-  const list = el("div");
-  const error = el("div");
-  const search = input("按标题筛选");
-  const query = input("检索可见的记忆与知识");
+function memorySearch(ctx: ViewContext) {
+  const query = input("按内容检索记忆");
   query.required = true;
   const mode = select([
     ["keyword", "关键词"],
     ["hybrid", "混合"],
     ["vector", "向量"],
   ]);
-  const environment = kind === "knowledge"
-    ? labelControl(select([["", "未指定环境"], ...Object.entries(environmentLabels)]), "适用环境")
-    : undefined;
   const hits = el("div");
   let currentSearch: AbortController | undefined;
-  let catalogRead: AbortController | undefined;
-  const bases = kind === "knowledge" ? knowledgeBaseControls("/v1", ctx.signal, () => {
-    currentSearch?.abort();
-    hits.replaceChildren();
-    reloadKnowledge();
-  }) : undefined;
-  const imports = bases ? knowledgeImports(ctx, "/v1", reloadKnowledge) : undefined;
   const retrieve = form(
     async () => {
       currentSearch?.abort();
       const searchRequest = new AbortController();
       currentSearch = searchRequest;
       const searchQuery = query.value;
-      const library = bases?.selected();
-      const selectedEnvironment = environment?.value as ConsoleEnvironment | "" | undefined;
       hits.replaceChildren(el("p", "muted", "正在检索…"));
       try {
         const result = await api.post<{
@@ -80,17 +59,16 @@ export async function assetsPage(
           effective_mode?: string;
         }>(
           "/v1/search",
-          { query: searchQuery, mode: mode.value, limit: 50, knowledge_base_id: library || undefined,
-            applicability_labels: selectedEnvironment ? { environment: [selectedEnvironment] } : undefined },
+          { query: searchQuery, mode: mode.value, limit: 50 },
           AbortSignal.any([ctx.signal, searchRequest.signal]),
         );
         if (ctx.signal.aborted || searchRequest.signal.aborted) return;
-        const matches = result.hits.filter((item) => item.kind === kind);
+        const matches = result.hits.filter((item) => item.kind === "memory");
         hits.replaceChildren(
           el(
             "p",
             "muted",
-            `“${searchQuery}” · ${library ? "当前知识库" : selectedEnvironment ? "当前工作空间知识" : `记忆与知识的前 50 项命中，仅显示${kindLabel}`}${selectedEnvironment ? ` · 适用环境 ${environmentLabels[selectedEnvironment]}` : ""} · 实际模式 ${result.effective_mode ?? mode.value}`,
+            `“${searchQuery}” · 记忆与知识的前 50 项命中，仅显示记忆 · 实际模式 ${result.effective_mode ?? mode.value}`,
           ),
         );
         for (const warning of result.warnings ?? [])
@@ -106,7 +84,7 @@ export async function assetsPage(
           const source = sourcePreviewTarget();
           hits.append(
             panel(
-              item.kind === "memory" ? memoryTitle(item) : item.title || short(item.asset_id),
+              memoryTitle(item),
               hasApplicabilityLabels(item.applicability_labels)
                 ? el("p", "muted", "整份文档适用标签 " + describeApplicability(item.applicability_labels))
                 : null,
@@ -130,10 +108,29 @@ export async function assetsPage(
         if (!ctx.signal.aborted && !searchRequest.signal.aborted) message(hits, e);
       }
     },
-    el("div", "form-grid", field("查询", query), field("检索方式", mode),
-      ...(environment ? [field("适用环境", environment)] : [])),
+    el("div", "form-grid", field("查询", query), field("检索方式", mode)),
     submit("检索预览"),
   );
+  return panel("检索预览", retrieve, hits);
+}
+
+export async function assetsPage(
+  root: HTMLElement,
+  kind: Asset["kind"],
+  ctx: ViewContext,
+) {
+  const kindLabel = kind === "memory" ? "记忆" : "知识";
+  const title = `${kindLabel}管理`;
+  const list = el("div");
+  const error = el("div");
+  const search = input("按标题筛选");
+  let catalogRead: AbortController | undefined;
+  const bases = kind === "knowledge" ? knowledgeBaseControls("/v1", ctx.signal, () => {
+    finder?.clear();
+    reloadKnowledge();
+  }) : undefined;
+  const finder = bases ? knowledgeSearch(ctx, "/v1", bases) : undefined;
+  const imports = bases ? knowledgeImports(ctx, "/v1", reloadKnowledge) : undefined;
   const subjectKind = select([
     ["", "不限"], ["user", "user"], ["agent", "agent"],
     ["project", "project"], ["service", "service"], ["team", "team"],
@@ -256,7 +253,7 @@ export async function assetsPage(
   const memories = kind === "memory" ? memoryCatalog("/v1", ctx.signal,
     asset => ctx.navigate("asset", asset.asset_id, asset.version), { form: applyFilter, value: () => appliedFilter }) : null;
   const catalog = memories?.root ?? panel("已发布知识",
-    el("div", "knowledge-filters", bases?.root, field("筛选已加载的知识", search)), list, more);
+    el("div", "knowledge-filters", field("筛选已加载的知识", search)), list, more);
   if (!memories) catalog.classList.add("knowledge-catalog");
   root.append(
     heading(
@@ -275,11 +272,12 @@ export async function assetsPage(
         "primary",
       ),
     ),
+    ...(finder ? [finder.root] : []),
     ...(imports ? [imports.root] : []),
     catalog,
     el(
       "div", "columns catalog-tools",
-      panel("检索预览", retrieve, hits),
+      kind === "memory" && memorySearch(ctx),
       panel(
         "通过标识打开",
         form(

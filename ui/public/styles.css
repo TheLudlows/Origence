@@ -665,6 +665,23 @@ form > button {
 .catalog-tools {
   align-items: start;
 }
+.knowledge-search-results {
+  display: grid;
+  gap: 12px;
+}
+.knowledge-search-results:empty {
+  display: none;
+}
+.knowledge-search-hit {
+  min-width: 0;
+  display: grid;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  padding-block-start: 12px;
+}
+.knowledge-search-hit h3 {
+  overflow-wrap: anywhere;
+}
 .knowledge-filters {
   display: flex;
   flex-wrap: wrap;

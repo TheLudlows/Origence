@@ -94,5 +94,8 @@ export function knowledgeBaseControls(base: string, signal: AbortSignal, onChang
   selection.addEventListener("change", onChange);
   const root = el("div", "knowledge-base-picker", field("知识库", selection), retry, feedback, modal);
   void load();
-  return { root, createButton, selected: () => selection.value, choices: () => bases };
+  return {
+    root, createButton, selected: () => selection.value, choices: () => bases,
+    scope: () => ({ id: selection.value, name: selection.selectedOptions[0]?.textContent || "全部知识" }),
+  };
 }
