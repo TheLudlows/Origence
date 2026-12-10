@@ -19,10 +19,10 @@ Origence 是面向智能体的统一数据底座，涵盖记忆、知识和 Skil
 | HTTP、MCP 与公开库接口 | [API](API.md) |
 | 配置、部署、故障处理与备份恢复 | [OPERATIONS](OPERATIONS.md) |
 | 客户端接入（Claude Code / Codex / CodeAgent） | [CLIENTS](CLIENTS.md) |
-| 精确版本的测试结果、失败与验证边界 | [VALIDATION](VALIDATION.md) |
+| 近期验证结果与适用范围 | [VALIDATION](VALIDATION.md) |
 
 目标架构描述要交付的产品，不作为能力已经实现的证明；当前进度只在 STATUS 维护，
-测试结果只在 VALIDATION 维护，领域契约不再复制阶段排期和历史测试数量。
+近期验证结果统一在 VALIDATION 维护，领域契约不再复制阶段排期和历史测试数量。
 
 ## 实现时按需查阅
 
@@ -33,7 +33,6 @@ Origence 是面向智能体的统一数据底座，涵盖记忆、知识和 Skil
 | [Improve / Learning](contracts/learning.zh-CN.md) | 显式反馈学习、适用条件与完整支持链 |
 | [EvidenceBundle](contracts/evidence-bundle.zh-CN.md) | 分路召回、预算、冲突与引用 |
 | [Skill](contracts/skills.zh-CN.md) | 私有候选、选定审阅包、批准、发布与分发 |
-| [Run 退役记录](contracts/runs.zh-CN.md) | 退役范围、历史接口及只读盘点 |
 | [存储不变量](contracts/storage.md) | 身份占位、发布账本、原始证据与同版本恢复 |
 | [消息批次](API.md#消息批次-rust-库接口) | 通用库接口、幂等和批次发布状态 |
 
@@ -41,6 +40,8 @@ Origence 是面向智能体的统一数据底座，涵盖记忆、知识和 Skil
 [evals](../evals/README.md)。它们不代表企业试点或竞品对照已经完成。
 
 ## 历史资料
+
+[Run 退役记录](contracts/runs.zh-CN.md)说明当前替代入口和旧数据的只读盘点。
 
 旧接入流水、已处理的架构审阅、字段盘点、依赖审计和逐阶段验收不再作为活动文档维护。
 需要追溯时查看[清理前的固定版本](https://github.com/TheLudlows/Origence/tree/0a1a56c1da74e78be0118782b04a3f5a37251060/docs)。

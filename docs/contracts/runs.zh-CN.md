@@ -9,7 +9,7 @@
 <a id="run-retirement-inventory"></a>
 ## 历史盘点
 
-[#219 的调用方、接口和 Skill 依赖清单](https://github.com/TheLudlows/Origence/blob/377a02663b9306f1198a06cb9a332d7ec4dedcee/docs/contracts/runs.zh-CN.md#run-retirement-inventory)与[旧核验契约](https://github.com/TheLudlows/Origence/blob/377a02663b9306f1198a06cb9a332d7ec4dedcee/docs/contracts/run-verification.zh-CN.md)保留在原版本。项目所有者确认不存在实际部署、外部 Run 调用及需保留的 Run 证据。
+[#219 的调用方、接口和 Skill 依赖清单](https://github.com/TheLudlows/Origence/blob/377a02663b9306f1198a06cb9a332d7ec4dedcee/docs/contracts/runs.zh-CN.md#run-retirement-inventory)与[旧核验契约](https://github.com/TheLudlows/Origence/blob/f41e27a41c5bf57d39510e67f7a2ab98a1339c78/docs/contracts/run-verification.zh-CN.md)保留在原版本。项目所有者确认不存在实际部署、外部 Run 调用及需保留的 Run 证据。
 
 ### 汇总 Skill 依赖
 

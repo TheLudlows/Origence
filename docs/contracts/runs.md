@@ -9,7 +9,7 @@ The current database schema omits Run tables and indexes. Startup rejects incomp
 <a id="run-retirement-inventory"></a>
 ## Historical inventory
 
-[#219 mapped the old callers, endpoints, and Skill dependencies](https://github.com/TheLudlows/Origence/blob/377a02663b9306f1198a06cb9a332d7ec4dedcee/docs/contracts/runs.md#run-retirement-inventory). The old [verification contract](https://github.com/TheLudlows/Origence/blob/377a02663b9306f1198a06cb9a332d7ec4dedcee/docs/contracts/run-verification.md) describes the archived API. The project owner confirmed that there was no live deployment, external Run caller, or Run evidence requiring retention.
+[#219 mapped the old callers, endpoints, and Skill dependencies](https://github.com/TheLudlows/Origence/blob/377a02663b9306f1198a06cb9a332d7ec4dedcee/docs/contracts/runs.md#run-retirement-inventory). The old [verification contract](https://github.com/TheLudlows/Origence/blob/f41e27a41c5bf57d39510e67f7a2ab98a1339c78/docs/contracts/run-verification.md) describes the archived API. The project owner confirmed that there was no live deployment, external Run caller, or Run evidence requiring retention.
 
 ### Count Skill dependencies
 

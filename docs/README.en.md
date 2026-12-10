@@ -19,9 +19,9 @@ The first release targets pilot use by internal engineering and business teams o
 | HTTP, MCP, and public library interfaces | [API](API.en.md) |
 | Configuration, deployments, failures, backup and restore | [OPERATIONS](OPERATIONS.en.md) |
 | Client integration (Claude Code / Codex / CodeAgent) | [CLIENTS](CLIENTS.en.md) |
-| Test results, failures, and verification limits for precise revisions | [VALIDATION (Chinese)](VALIDATION.md) |
+| Recent verification results and scope | [VALIDATION (Chinese)](VALIDATION.md) |
 
-The target architecture describes the product to be delivered. Implementation status is maintained in STATUS, and test results in VALIDATION. Domain contracts do not repeat milestone schedules or historical test counts.
+The target architecture describes the product to be delivered. Implementation status is maintained in STATUS, and recent verification results in VALIDATION. Domain contracts do not repeat milestone schedules or historical test counts.
 
 ## Implementation references
 
@@ -32,13 +32,14 @@ The target architecture describes the product to be delivered. Implementation st
 | [Improve / Learning](contracts/learning.md) | Learning from explicit feedback, applicability conditions, and the complete support chain |
 | [EvidenceBundle](contracts/evidence-bundle.md) | Retrieval lanes, budgets, conflicts, and citations |
 | [Skill](contracts/skills.md) | Private candidates, selected review packages, approval, publication, and distribution |
-| [Run retirement](contracts/runs.md) | Scope, historical API, and read-only inventory |
 | [Storage invariants](contracts/storage.en.md) | Identity reservations, publication ledger, original evidence, and same-version recovery |
 | [Message batches](API.en.md#message-batch-rust-library-apis) | Common library interfaces, idempotency, and batch publication state |
 
 The [evaluation and comparison standard](Origence_%E6%95%88%E6%9E%9C%E8%AF%84%E4%BC%B0%E4%B8%8E%E5%AF%B9%E6%AF%94%E6%A0%87%E5%87%86.en.md) defines the evaluation method. See [evals](../evals/README.en.md) for runnable entry points. Enterprise pilot and competitive comparisons have separate completion criteria.
 
 ## Historical material
+
+The [Run retirement record](contracts/runs.md) lists the current alternatives and the read-only inventory for old data.
 
 Earlier integration logs, resolved architecture reviews, inventory records, dependency audits, and per-milestone acceptance documents are no longer active documentation. For reference, see the [pinned revision before cleanup](https://github.com/TheLudlows/Origence/tree/0a1a56c1da74e78be0118782b04a3f5a37251060/docs). Dated original verification artifacts are in the [archive at the pinned commit](https://github.com/TheLudlows/Origence/tree/0a1a56c1da74e78be0118782b04a3f5a37251060/docs/evidence). See [STATUS](STATUS.en.md) for current progress.
 
