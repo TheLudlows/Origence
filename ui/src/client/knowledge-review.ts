@@ -2,6 +2,7 @@ import { api, idempotencyKey } from "./api.js";
 import { button, el, field, form, heading, input, message, panel, select, submit, type ViewContext } from "./components.js";
 import { trackJob } from "./jobs.js";
 import { readKnowledgeBases } from "./knowledge-bases.js";
+import { knowledgeDocumentFields } from "./knowledge-document.js";
 import { downloadSource } from "./source.js";
 import type { ApplicabilityLabels, ConsoleEnvironment } from "./types.js";
 
@@ -149,32 +150,29 @@ export async function knowledgeReviewPage(root: HTMLElement, id: string, ctx: Vi
       draft.reason ? el("p", "", draft.reason) : null, actions,
       evidence, panel("原文分页", readParts, more), feedback, job));
     if (draft.can_edit && !draft.publish_job_id) {
-      const title = input("文档标题", draft.document.title);
-      const format = select([["text", "Text"], ["markdown", "Markdown"], ["pdf", "PDF"]], draft.document.format);
-      const content = el("textarea");
-      const file = input("", "", "file");
-      file.accept = ".txt,.md,.markdown,.pdf";
+      const documentFields = knowledgeDocumentFields(el("textarea"), {
+        title: draft.document.title, format: draft.document.format, replacing: true,
+      });
       const environments = environmentPicker(recordedLabels ?? {}, draft.base_version !== null);
       view.append(panel("新建修订", form(() => run(async () => {
-        const selected = file.files?.[0];
+        const { file, format, title, text } = documentFields.read();
         const chosen = environments.value();
         const clear = environments.confirmsEmpty();
         if (!hasApplicabilityLabels(chosen) && !clear && tagged)
           throw new Error("请选择适用环境，或确认此修订不标注任何适用标签。");
         const document: {
           title: string; format: string; applicability_labels?: ApplicabilityLabels; content?: string; attachment_id?: string;
-        } = { title: title.value, format: format.value };
+        } = { title, format };
         if (hasApplicabilityLabels(chosen) || clear || (recordedLabels && !tagged))
           document.applicability_labels = chosen;
-        if (selected) {
-          if (selected.size > 10 * 1024 * 1024) throw new Error("文件不能超过 10 MiB");
-          const digest = await documentDigest(selected);
-          document.attachment_id = (await uploadReviewAttachment(base, selected, format.value, signal,
-            fileKey({ name: selected.name, format: format.value, digest }))).attachment_id;
-        } else document.content = content.value;
+        if (file) {
+          const digest = await documentDigest(file);
+          document.attachment_id = (await uploadReviewAttachment(base, file, format, signal,
+            fileKey({ name: file.name, format, digest }))).attachment_id;
+        } else document.content = text;
         const body = { expected_revision: draft.revision, document };
         await api.request(path, { method: "PUT", data: body, signal, key: keyFor(body) });
-      }), field("文档标题", title), field("格式", format), field("替换正文", content), field("替换原文件", file), environments.group, submit("保存新修订"))));
+      }), ...documentFields.fields, environments.group, submit("保存新修订"))));
     }
     if (reviewer && draft.state === "submitted" && draft.approval_digest) {
       const reason = el("textarea");

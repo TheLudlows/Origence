@@ -159,10 +159,10 @@ export function deploymentConsole(root: HTMLElement, account: string, signal: Ab
       const imports = knowledgeImports(ctx, base, loadKnowledge);
       const list = el("div");
       let libraryRead: AbortController | undefined;
-      target.append(el("div", "actions", button("新建 / 上传知识",
+      target.append(el("div", "actions", bases.createButton, button("新建 / 上传知识",
         () => editor(kind, ctx, undefined, base, {
           choices: bases.choices(), selected: bases.selected(), track: imports.track,
-        }))), imports.root, bases.root, list);
+        }), "primary")), imports.root, bases.root, list);
       loadKnowledge();
 
       function loadKnowledge() {

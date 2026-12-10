@@ -44,7 +44,7 @@ export async function assetsPage(
   const title = `${kindLabel}管理`;
   const list = el("div");
   const error = el("div");
-  const search = input("筛选本页：标题、主体、属性或条件");
+  const search = input("按标题筛选");
   const query = input("检索可见的记忆与知识");
   query.required = true;
   const mode = select([
@@ -255,7 +255,8 @@ export async function assetsPage(
   search.addEventListener("input", render);
   const memories = kind === "memory" ? memoryCatalog("/v1", ctx.signal,
     asset => ctx.navigate("asset", asset.asset_id, asset.version), { form: applyFilter, value: () => appliedFilter }) : null;
-  const catalog = memories?.root ?? panel("已发布知识", bases?.root, labelControl(search, "筛选已加载的知识"), list, more);
+  const catalog = memories?.root ?? panel("已发布知识",
+    el("div", "knowledge-filters", bases?.root, field("筛选已加载的知识", search)), list, more);
   if (!memories) catalog.classList.add("knowledge-catalog");
   root.append(
     heading(
@@ -265,7 +266,7 @@ export async function assetsPage(
         : "管理文档、来源及异步入库生命周期。",
       kind === "memory"
         ? button("从文本提取", () => capture(ctx))
-        : null,
+        : bases?.createButton,
       button(
         kind === "memory" ? "＋ 新建记忆" : "＋ 新建 / 上传",
         () => editor(kind, ctx, undefined, "/v1", bases && {

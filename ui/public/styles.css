@@ -665,14 +665,24 @@ form > button {
 .catalog-tools {
   align-items: start;
 }
-@media (min-width: 651px) {
-  .knowledge-catalog {
-    grid-template-columns: minmax(0, 1fr) minmax(190px, 290px);
-    align-items: center;
-  }
-  .knowledge-catalog > :nth-child(n + 3) {
-    grid-column: 1 / -1;
-  }
+.knowledge-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+.knowledge-filters > * {
+  flex: 1 1 14rem;
+  min-width: 0;
+  max-width: 20rem;
+}
+.knowledge-base-picker {
+  display: grid;
+  gap: 8px;
+  max-width: 20rem;
+}
+.knowledge-base-picker > div:empty {
+  display: none;
 }
 table {
   border-collapse: collapse;
@@ -882,6 +892,9 @@ dialog {
   padding: 24px;
   max-height: 90vh;
   overflow: auto;
+}
+.knowledge-base-dialog {
+  width: min(380px, calc(100% - 28px));
 }
 dialog::backdrop {
   background: #24282066;

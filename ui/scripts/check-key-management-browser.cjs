@@ -186,26 +186,40 @@ async function run(binary) {
             ["发布说明", pdfText, { name: "release.pdf", mimeType: "application/pdf", buffer: pdf }],
           ];
           for (const [name, , file] of cases) {
-            await memberPage.getByLabel("新知识库名称").fill(name);
+            await memberPage.getByRole("button", { name: "新建知识库", exact: true }).click();
+            const creation = memberPage.getByRole("dialog", { name: "新建知识库", exact: true });
+            await creation.getByLabel("知识库名称").fill(name);
             const created = memberPage.waitForResponse((response) =>
               new URL(response.url()).pathname === "/api/v1/knowledge-bases" &&
               response.request().method() === "POST");
-            await memberPage.getByRole("button", { name: "创建知识库", exact: true }).click();
+            await creation.getByRole("button", { name: "创建知识库", exact: true }).click();
             const response = await created;
             assert.equal(response.status(), 200, "knowledge base creation");
-            await library.locator("option").filter({ hasText: name }).waitFor({ state: "attached" });
+            await creation.waitFor({ state: "hidden" });
+            assert.equal(await library.locator("option:checked").textContent(), name);
             await memberPage.getByRole("button", { name: "＋ 新建 / 上传", exact: true }).click();
             const upload = memberPage.getByRole("dialog", { name: "新建知识", exact: true });
             assert.equal(await upload.getByLabel("目标知识库").locator("option:checked").textContent(), name);
-            await upload.getByLabel("文档标题").fill("Registry handbook");
-            await upload.getByLabel(/上传文件/).setInputFiles(file);
+            const title = upload.getByLabel("文档标题");
+            const attachment = upload.getByLabel("上传文件", { exact: true });
+            await attachment.setInputFiles(file);
+            const pdf = file.mimeType === "application/pdf";
+            const expectedTitle = pdf ? "Registry release" : "handbook";
+            assert.equal(await title.inputValue(), pdf ? "release" : "handbook");
+            await upload.getByRole("status").filter({ hasText: pdf ? "已识别为 PDF" : "已识别为 Markdown" }).waitFor();
+            assert.equal(await upload.getByLabel("格式", { exact: true }).isVisible(), false);
+            if (pdf) {
+              await title.fill(expectedTitle);
+              await attachment.setInputFiles({ ...file, name: "release-final.PDF" });
+              assert.equal(await title.inputValue(), expectedTitle);
+            }
             await upload.getByRole("button", { name: "提交发布", exact: true }).click();
             await upload.getByText("任务已受理。关闭页面不会取消后台任务。", { exact: true }).waitFor();
             await upload.getByRole("button", { name: "关闭", exact: true }).click();
             const latest = memberPage.locator(".knowledge-import").first();
             await latest.getByText("已发布 · v1", { exact: true }).waitFor();
             await latest.getByRole("button", { name: "查看内容 →", exact: true }).waitFor();
-            await memberPage.locator(".knowledge-catalog").getByText("Registry handbook", { exact: true }).waitFor();
+            await memberPage.locator(".knowledge-catalog").getByText(expectedTitle, { exact: true }).waitFor();
           }
           for (const [name, content] of cases) {
             await library.selectOption({ label: name });
