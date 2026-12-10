@@ -99,7 +99,9 @@ export interface ContextItem {
   route: string;
   title: string;
   content: string;
-  provenance: LongTermMemoryProvenance | (Provenance & { type: "asset_chunk" | "session_turn" | "global_knowledge" });
+  provenance: LongTermMemoryProvenance | (Provenance & {
+    type: "asset_chunk" | "session_turn" | "global_knowledge" | "authored_memory" | "one_hop_relation";
+  });
   applicability_labels?: ApplicabilityLabels;
   normalization_status: string;
   semantic_status?: string;
@@ -110,14 +112,18 @@ export interface Bundle {
   budget: number;
   used_bytes: number;
   items: ContextItem[];
+  conflicts: { identity: Identity; evidence_ids: string[]; warning: string }[];
+  omitted_conflict_groups: number;
   warnings: string[];
   rendered_context: string;
   effective_mode: string;
   requested_mode: string;
   routes: {
     route: string;
+    candidates: number;
     retained: number;
     omitted_for_budget: number;
+    invalidated_before_render: number;
     used_bytes: number;
   }[];
 }

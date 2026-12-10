@@ -4,6 +4,7 @@ import type { knowledgeBaseControls } from "./knowledge-bases.js";
 import { describeApplicability, environmentLabels, hasApplicabilityLabels } from "./knowledge-review.js";
 import { sourcePreview, sourcePreviewTarget } from "./source.js";
 import type { Bundle } from "./types.js";
+import { wikiTopic } from "./wiki.js";
 
 const modes: [string, string][] = [["keyword", "关键词"], ["hybrid", "混合"], ["vector", "向量"]];
 const budget = 32_000;
@@ -21,15 +22,16 @@ export function knowledgeSearch(
   feedback.setAttribute("role", "status");
   const results = el("div", "knowledge-search-results");
   let request: AbortController | undefined;
+  const wiki = base === "/v1" ? wikiTopic(ctx, libraries.scope) : null;
 
-  function clear() {
+  function clearSearch() {
     request?.abort();
     feedback.textContent = "";
     results.replaceChildren();
   }
 
   const search = form(async () => {
-    clear();
+    clearSearch();
     const value = query.value.trim();
     if (!value) {
       feedback.textContent = "请输入要检索的内容。";
@@ -89,7 +91,13 @@ export function knowledgeSearch(
     }
   }, field("搜索内容", query), el("div", "form-grid", field("检索方式", mode), field("适用环境", environment)),
   submit("检索"));
-  query.addEventListener("input", clear);
-  for (const control of [mode, environment]) control.addEventListener("change", clear);
-  return { root: panel("检索知识", libraries.root, search, feedback, results), clear };
+  query.addEventListener("input", clearSearch);
+  for (const control of [mode, environment]) control.addEventListener("change", clearSearch);
+  return {
+    root: panel("检索知识", libraries.root, search, feedback, results, wiki?.root),
+    clear() {
+      clearSearch();
+      wiki?.clear();
+    },
+  };
 }

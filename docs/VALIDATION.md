@@ -2,6 +2,16 @@
 
 更新于 2026-12-10。按主题保留最近一次有记录的验证；每项结果仅对应所列环境和基线。当前能力与验收缺口见 [STATUS](STATUS.md)，旧记录见[清理前的固定版本](https://github.com/TheLudlows/Origence/blob/f41e27a41c5bf57d39510e67f7a2ab98a1339c78/docs/VALIDATION.md)。
 
+## 控制台上下文、Wiki 与会话反馈
+
+2026-12-10，基于 main `b209f577c3fdf74330a858c219ee477339e21d9e`，Linux x86-64、Node.js 24.22.1、Rust 1.98.0。`npm --prefix ui run check` 和 `npm --prefix ui test` 通过，共 32 项 UI 测试，覆盖请求配置、冲突与证据联动、Wiki 库范围和固定版本、反馈转发权限与幂等重试。`cargo fmt --all -- --check`、`cargo clippy --locked --offline --all-targets -j 3 -- -D warnings` 通过。下列定向 Rust 回归通过 28 项。
+
+```sh
+cargo test --locked --offline --test local -j 3 -- evidence_bundle:: session_feedback:: wiki_derived:: --test-threads=1
+```
+
+Chromium 156.0.8078.79 和 Playwright 1.62.1 通过真实 Origence 与嵌入式 AnySeek，在 1440 和 390 像素宽度验证限定知识库和正式环境、混合检索降级、精确引文、Wiki 主题回读，以及回执丢失后只记录一次反馈。同工作区其他 Key 看不到该归档。部署管理员可回读反馈。Wiki 与记忆时点测试使用回环合成模型，另通过原文核验、撤回后重读、登录与导航、明暗主题和窄屏版本页浏览器回归。外部模型质量、生产数据和 Windows 控制台未在本轮验证。
+
 ## 控制台知识检索
 
 2026-12-10，基于 main `da727a8`，Linux x86-64、Node.js 24.22.1、Rust 1.98.0。`npm --prefix ui run check` 与 `npm --prefix ui test` 通过，31 项 UI 测试覆盖按库和适用环境构造请求、编辑条件后清除旧结果、错误与重试、固定版本及管理员转发权限。

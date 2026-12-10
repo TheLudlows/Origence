@@ -79,7 +79,7 @@ export async function sourcePreview(
   target: ReturnType<typeof sourcePreviewTarget>,
   sourceId: string,
   locator: Record<string, unknown>,
-  ctx: ViewContext,
+  ctx: Pick<ViewContext, "signal">,
   expectedQuote?: string,
   base = "/v1",
 ) {
@@ -146,7 +146,8 @@ export async function sourcePreview(
       content.append(before, el("mark", "", quote), after);
       outcome = "已定位原文字节区间，已高亮引用。";
     } else content.textContent = source.content;
-    target.result.append(panel("原始来源", code(locator), page ? null : content));
+    target.result.append(panel("原始来源", page ? null : content,
+      el("details", "source-location", el("summary", "", "原文定位信息"), code(locator))));
     if (source.file_id)
       target.result.append(
         button("下载原始文件", async () => {

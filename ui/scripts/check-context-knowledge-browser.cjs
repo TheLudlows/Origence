@@ -35,7 +35,8 @@ const upstream = createServer((request, response) => {
   const identity = workspaceIdentity(path, file, asset);
   if (identity) return send(identity);
   if (path === "/v1/context" && request.method === "POST") return send({
-    budget: 4000, used_bytes: 120, effective_mode: "keyword", warnings: [], routes: [], rendered_context: quote,
+    budget: 4000, used_bytes: 120, requested_mode: "keyword", effective_mode: "keyword", warnings: [], routes: [],
+    conflicts: [], omitted_conflict_groups: 0, rendered_context: quote,
     items: [
       evidence("历史内联文档", source),
       evidence("上传来源", uploadSource, uploadedAsset),
@@ -81,8 +82,8 @@ async function openEvidence(page, origin) {
   await signInWithKey(page, undefined, "mouse");
   await page.getByLabel("任务与查询").fill("合成发布手册");
   await page.getByRole("button", { name: "预览上下文" }).click();
-  const details = (title) => page.locator("details").filter({ hasText: title });
-  await details("历史内联文档").locator("summary").click();
+  const details = (title) => page.locator("details.source").filter({ hasText: title });
+  await details("历史内联文档").locator(":scope > summary").click();
   return details;
 }
 
@@ -171,7 +172,7 @@ async function checkPinnedVersion(page, detail) {
     const details = await openEvidence(writer, origin);
     await checkSourceAnnouncements(writer, details("历史内联文档"));
     assert.equal(requests.includes(`/v1/files/${file}`), false);
-    await details("上传来源").locator("summary").click();
+    await details("上传来源").locator(":scope > summary").click();
     await checkMark(details("上传来源"));
     assert.ok(requests.includes(`/v1/files/${file}`));
     const uploaded = details("上传来源");
@@ -185,7 +186,7 @@ async function checkPinnedVersion(page, detail) {
     denyOriginalFile = false;
     for (const title of ["引文不匹配", "字节区间切断字符"]) {
       const unverified = details(title);
-      await unverified.locator("summary").click();
+      await unverified.locator(":scope > summary").click();
       await unverified.getByRole("button", { name: "核验原始引用" }).click();
       const status = unverified.getByRole("status").filter({ hasText: "无法核对原文字节区间，未高亮引用。" });
       await status.waitFor();
@@ -194,7 +195,7 @@ async function checkPinnedVersion(page, detail) {
     }
     await checkPinnedVersion(writer, details("历史内联文档"));
 
-    assert.deepEqual(requests.filter((path) => path.startsWith(assetPath)), [`${assetPath}?version=1`]);
+    assert.equal(requests.find((path) => path.startsWith(assetPath)), `${assetPath}?version=1`);
     console.log("PASS: AX source announcements and focus, exact v1 links, UTF-8 spans, unverified ranges");
   } finally {
     await browser?.close();

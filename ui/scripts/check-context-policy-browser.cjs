@@ -54,10 +54,12 @@ async function preview(page, origin, token, date) {
     await page.getByRole("button", { name: "使用 Key 登录", exact: true }).click();
   }
   await page.getByLabel("任务与查询").fill("云舟境内酒店报销上限是多少？");
-  await page.getByLabel("记忆业务日期（UTC）").fill(date);
+  const asOf = page.getByLabel("记忆业务日期（UTC）");
+  if (!(await asOf.isVisible())) await page.getByText("高级条件与预算", { exact: true }).click();
+  await asOf.fill(date);
   await page.getByRole("button", { name: "预览上下文" }).click();
   const memory = page.locator("details.source").filter({ hasText: `云舟 · ${predicate}` });
-  await memory.locator("summary").click();
+  await memory.locator(":scope > summary").click();
   return memory;
 }
 

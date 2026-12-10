@@ -43,6 +43,7 @@ const rules: [string, RegExp][] = [
   ["GET", /^\/health\/(live|ready)$/],
   ["GET", /^\/v1\/(whoami|session|session-threads|assets|knowledge-bases)$/],
   ["POST", /^\/v1\/key\/rotate$/],
+  ["POST", new RegExp(`^/v1/knowledge-bases/${uuid}/wiki/topic$`)],
   ["GET", new RegExp(`^/v1/global-knowledge(?:/${uuid})?$`)],
   ["POST", /^\/v1\/global-knowledge$/],
   ["POST", /^\/v1\/memory-promotions$/],
@@ -50,6 +51,7 @@ const rules: [string, RegExp][] = [
   ["PUT", promotionDraft],
   ["POST", new RegExp(`^/v1/memory-promotions/${uuid}/review$`)],
   ["GET", new RegExp(`^/v1/sessions/${uuid}/(?:threads/${uuid}/)?turns$`)],
+  ["POST", new RegExp(`^/v1/sessions/${uuid}/turns/${uuid}/feedback$`)],
   ["DELETE", new RegExp(`^/v1/sessions/${uuid}(?:/turns/${uuid})?$`)],
   [
     "POST",
