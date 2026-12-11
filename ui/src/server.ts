@@ -18,7 +18,8 @@ const deploymentWorkspacePath = new RegExp(`^/admin/deployment/workspaces/${uuid
 const deploymentKeys = new RegExp(`^/admin/deployment/workspaces/${uuid}/keys$`);
 const deploymentKey = new RegExp(`^/admin/deployment/workspaces/${uuid}/keys/${uuid}$`);
 const deploymentPath = new RegExp(`^/admin/deployment/workspaces(?:/${uuid}/(?:session-threads|sessions(?:/${uuid}/(?:threads/${uuid}/)?turns)?|assets|knowledge-bases|skill-reviews(?:/${uuid})?))?$`);
-const deploymentContentPost = new RegExp(`^/admin/deployment/workspaces/${uuid}/(?:knowledge|knowledge-bases|knowledge-search|files|assets/${uuid}/restore|jobs/${uuid}/(?:retry|cancel)|skill-reviews/${uuid}/(?:decision|publish)|memory-promotions/${uuid}/review)$`);
+const derivedReadPath = `knowledge-bases/${uuid}/(?:wiki/(?:topics|topic)|graph/one-hop)`;
+const deploymentContentPost = new RegExp(`^/admin/deployment/workspaces/${uuid}/(?:knowledge|knowledge-bases|knowledge-search|${derivedReadPath}|files|assets/${uuid}/restore|jobs/${uuid}/(?:retry|cancel)|skill-reviews/${uuid}/(?:decision|publish)|memory-promotions/${uuid}/review)$`);
 const deploymentContentItem = new RegExp(`^/admin/deployment/workspaces/${uuid}/(?:assets|events)/${uuid}$`);
 const deploymentInspection = new RegExp(`^/admin/deployment/workspaces/${uuid}/(?:(?:files|skill-candidates|memory-promotions)/${uuid}|content/(?:sources|files|skills))$`);
 const deploymentJob = new RegExp(`^/admin/deployment/workspaces/${uuid}/jobs/${uuid}$`);
@@ -42,8 +43,8 @@ const rules: [string, RegExp][] = [
   ...knowledgeReviewRules("/v1"),
   ["GET", /^\/health\/(live|ready)$/],
   ["GET", /^\/v1\/(whoami|session|session-threads|assets|knowledge-bases)$/],
+  ["POST", new RegExp(`^/v1/${derivedReadPath}$`)],
   ["POST", /^\/v1\/key\/rotate$/],
-  ["POST", new RegExp(`^/v1/knowledge-bases/${uuid}/wiki/topic$`)],
   ["GET", new RegExp(`^/v1/global-knowledge(?:/${uuid})?$`)],
   ["POST", /^\/v1\/global-knowledge$/],
   ["POST", /^\/v1\/memory-promotions$/],

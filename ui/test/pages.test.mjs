@@ -48,6 +48,7 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
     source: "33333333-3333-4333-8333-333333333333",
     job: "44444444-4444-4444-8444-444444444444",
     library: "55555555-5555-4555-8555-555555555555",
+    derivedSource: "88888888-8888-4888-8888-888888888888",
     reportedAsset: "66666666-6666-4666-8666-666666666666",
   };
   const asset = {
@@ -88,7 +89,16 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
   let delayedKnowledgeSearch;
   const knowledgeQueries = [];
   const contextQueries = [];
-  const topicQueries = [];
+  const derivedQueries = [];
+  const quote = "中文 🦀 é <img src=x>";
+  const preamble = "目录\n";
+  const beforeQuote = "原文 ";
+  const originalDerived = preamble + beforeQuote + quote + " 后文";
+  const citations = [[{
+    asset_id: ids.reportedAsset, version: 1, source_event_id: ids.derivedSource,
+    locator: { parser: "source-ranges-v1", byte_start: Buffer.byteLength(preamble), byte_end: Buffer.byteLength(originalDerived) },
+    start: Buffer.byteLength(beforeQuote), end: Buffer.byteLength(beforeQuote + quote),
+  }, quote]];
   const workspaceKey = "oc_" + "a".repeat(64);
   let jobRetries = 0;
   let failMemory = true,
@@ -137,18 +147,6 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
     }
     if (path.pathname === '/api/v1/knowledge-bases/' + ids.library + '/review-policy')
       return response({ required: false, version: 1 });
-    if (path.pathname === `/api/v1/knowledge-bases/${ids.library}/wiki/topic`) {
-      topicQueries.push(body);
-      return response({
-        topic: body.topic,
-        coverage: body.topic === "releasegate" ? "bounded_topic_candidates" : "no_verified_claims",
-        claims: body.topic === "releasegate" ? [{
-          statement: "正式发布需要审批 <img src=x>", applicability_labels: { environment: ["production"] },
-          sources: [[{ asset_id: ids.reportedAsset, version: 1, source_event_id: ids.source,
-            start: 2, end: 17, locator: { byte_start: 102, byte_end: 150 } }, "逐项核对审批号"]],
-        }] : [],
-      });
-    }
     if (path.pathname === "/api/v1/assets") {
       catalogQueries.push(path.searchParams);
       if (path.searchParams.get("memory_filter")?.includes("staging"))
@@ -194,6 +192,21 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
     if (path.pathname === "/api/v1/captures/semantic") {
       captureRequest = body;
       return response({ job_id: ids.job, state: "accepted" });
+    }
+    if (path.pathname === "/api/v1/events/" + ids.derivedSource)
+      return response({ kind: "knowledge", content: originalDerived });
+    const libraryPath = "/api/v1/knowledge-bases/" + ids.library;
+    if (path.pathname.startsWith(libraryPath + "/")) {
+      const view = path.pathname.slice(libraryPath.length);
+      derivedQueries.push({ view, body });
+      if (view === "/wiki/topics") return response({ topics: "发布策略".startsWith(body.prefix) ? ["发布策略"] : [] });
+      if (view === "/wiki/topic") return response({ topic: body.topic, claims: [{
+        statement: "发布前核对原文", applicability_labels: { environment: ["production"] }, sources: citations,
+      }] });
+      if (view === "/graph/one-hop") return response({ relations: [{
+        edge: { from: { name: "发布服务" }, predicate: "routes_to", to: { name: "网关" } },
+        sources: citations,
+      }] });
     }
     if (path.pathname === `/api/v1/events/${ids.source}`)
       return response({ content: "source text is not verified PDF page text", file_id: ids.source });
@@ -502,36 +515,70 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
     assert.equal(location.hash, `#asset/${ids.reportedAsset}?version=1`);
     assert.match(document.querySelector("main").textContent, /仅 v1 原文/);
   });
-  await t.test("Wiki topic stays in a named library and exposes its original quote and version", async () => {
+  await t.test("Wiki and graph use current library, approved environment and pinned citations", async () => {
     click("知识管理");
-    await wait(() => document.querySelector(".wiki-topic"));
-    const wiki = document.querySelector(".wiki-topic");
-    wiki.open = true;
-    const selection = control("知识库");
-    await wait(() => !selection.disabled);
-    control("主题名", wiki).value = "releasegate";
-    click("查询主题", wiki);
-    await wait(() => wiki.textContent.includes("请选择") || wiki.textContent.includes("命名知识库"));
-    assert.deepEqual(topicQueries, []);
-    selection.value = ids.library;
-    selection.dispatchEvent(new window.Event("change", { bubbles: true }));
-    control("主题适用环境", wiki).value = "production";
-    click("查询主题", wiki);
-    await wait(() => wiki.querySelector("blockquote"));
-    assert.deepEqual(topicQueries, [{ topic: "releasegate", applicability_labels: { environment: ["production"] } }]);
-    assert.equal(wiki.querySelector("blockquote").textContent, "逐项核对审批号");
-    assert.match(wiki.textContent, /字节 2–17/);
-    assert.equal(wiki.querySelector("img"), null);
-    selection.value = "";
-    selection.dispatchEvent(new window.Event("change", { bubbles: true }));
-    assert.equal(wiki.querySelector("blockquote"), null);
-    selection.value = ids.library;
-    selection.dispatchEvent(new window.Event("change", { bubbles: true }));
-    click("查询主题", wiki);
-    await wait(() => wiki.querySelector("blockquote"));
-    click("查看来源版本 v1", wiki);
-    await wait(() => document.querySelector("main h1").textContent === "历史手册");
-    assert.equal(location.hash, `#asset/${ids.reportedAsset}?version=1`);
+    await wait(() => document.querySelector("h1")?.textContent === "知识管理");
+    const library = control("知识库");
+    await wait(() => library.options.length > 1);
+    click("Wiki");
+    assert.equal(control("主题名称").disabled, true);
+    assert.equal(derivedQueries.length, 0);
+
+    library.value = ids.library;
+    library.dispatchEvent(new Event("change"));
+    await wait(() => document.querySelector(".knowledge-topic-list button"));
+    const environment = control("适用环境");
+    environment.value = "production";
+    environment.dispatchEvent(new Event("change"));
+    await wait(() => document.querySelector(".knowledge-topic-list button"));
+    assert.deepEqual(derivedQueries.at(-1), {
+      view: "/wiki/topics", body: { prefix: "", applicability_labels: { environment: ["production"] } },
+    });
+    const topicName = control("主题名称");
+    topicName.value = "发布";
+    topicName.form.requestSubmit();
+    await wait(() => document.querySelector(".knowledge-topic-list button"));
+    assert.deepEqual(derivedQueries.at(-1), {
+      view: "/wiki/topics", body: { prefix: "发布", applicability_labels: { environment: ["production"] } },
+    });
+    click("发布策略");
+    await wait(() => document.querySelector(".knowledge-claim")?.textContent === "发布前核对原文");
+    assert.deepEqual(derivedQueries.at(-1), {
+      view: "/wiki/topic", body: { topic: "发布策略", applicability_labels: { environment: ["production"] } },
+    });
+    const citation = document.querySelector(".knowledge-citation");
+    assert.equal(citation.querySelector("img"), null);
+    click("核验原始引用", citation);
+    await wait(() => citation.querySelector("mark"));
+    assert.equal(citation.querySelector("mark").textContent, quote);
+
+    library.value = "";
+    library.dispatchEvent(new Event("change"));
+    assert.equal(document.querySelector(".knowledge-claim"), null);
+    assert.equal(document.querySelector(".knowledge-topic-list button"), null);
+    assert.equal(topicName.disabled, true);
+    library.value = ids.library;
+    library.dispatchEvent(new Event("change"));
+
+    click("图谱");
+    const entity = control("实体名称");
+    entity.value = "发布服务";
+    entity.form.requestSubmit();
+    await wait(() => document.querySelector(".knowledge-graph-edge"));
+    assert.deepEqual(derivedQueries.at(-1), {
+      view: "/graph/one-hop", body: { query: "发布服务", applicability_labels: { environment: ["production"] } },
+    });
+    click("网关");
+    await wait(() => document.querySelector(".knowledge-graph-edge"));
+    assert.equal(derivedQueries.at(-1).body.query, "网关");
+
+    click("Wiki");
+    await wait(() => document.querySelector(".knowledge-topic-list button"));
+    click("发布策略");
+    await wait(() => document.querySelector(".knowledge-claim"));
+    click("查看版本 v1");
+    await wait(() => document.querySelector("h1")?.textContent === "历史手册");
+    assert.equal(location.hash, "#asset/" + ids.reportedAsset + "?version=1");
   });
   await t.test("memory filters are server predicates and preserve empty-page continuation", async () => {
     click("记忆管理");
@@ -831,7 +878,17 @@ test("deployment navigation opens a sole workspace and scopes sidebar actions", 
   const libraryId = "77777777-7777-4777-8777-777777777777";
   const workspacePath = prefix + "/" + beta.workspace_id;
   let searchBody;
+  const derivedCalls = [];
   t.mock.method(api, "post", async (path, body) => {
+    const selected = workspacePath + "/knowledge-bases/" + libraryId;
+    if (path === selected + "/wiki/topics") {
+      derivedCalls.push(path);
+      return { topics: [] };
+    }
+    if (path === selected + "/graph/one-hop") {
+      derivedCalls.push(path);
+      return { relations: [] };
+    }
     if (path === workspacePath + "/knowledge-search") {
       searchBody = body;
       return { items: [], routes: [], warnings: [], effective_mode: "keyword" };
@@ -856,6 +913,18 @@ test("deployment navigation opens a sole workspace and scopes sidebar actions", 
   assert.equal(searchBody.knowledge_base_id, libraryId);
   assert.deepEqual(searchBody.routes.map(({ route }) => route), ["knowledge"]);
   assert.match(root.textContent, /未找到匹配的知识/);
+  const switchView = (name) => [...root.querySelectorAll(".knowledge-view-controls button")]
+    .find((control) => control.textContent === name).click();
+  switchView("Wiki");
+  await settle();
+  assert.match(root.textContent, /暂无符合条件的 Wiki 主题/);
+  switchView("图谱");
+  query.value = "运维服务";
+  query.form.requestSubmit();
+  await settle();
+  assert.match(root.textContent, /暂无可核验的一跳关系/);
+  const selected = workspacePath + "/knowledge-bases/" + libraryId;
+  assert.deepEqual(derivedCalls, [selected + "/wiki/topics", selected + "/graph/one-hop"]);
 
   const create = root.querySelector('.sidebar .workspace-heading button[aria-label="新建工作区"]');
   const review = [...root.querySelectorAll(".topbar button")].find((button) => button.textContent === "全局知识审核");

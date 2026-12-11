@@ -205,10 +205,6 @@ test("only administrator sessions can manage member keys or search selected work
     "X-Origence-Session": administrator.session.binding, Origin: ui };
   assert.equal((await fetch(ui + "/api" + turnFeedback, { method: "POST", headers: adminFeedbackHeaders, body: feedbackBody })).status, 403);
   assert.equal((await fetch(ui + "/api" + workspacePath + turnFeedback.slice(3), { method: "POST", headers: adminFeedbackHeaders, body: feedbackBody })).status, 404);
-  const wikiTopicPath = `/v1/knowledge-bases/${readerWorkspace}/wiki/topic`;
-  const wikiQuery = { method: "POST", body: JSON.stringify({ topic: "releasegate" }) };
-  assert.equal((await fetch(ui + "/api" + wikiTopicPath, { ...wikiQuery, headers: { ...workspaceHeaders, Origin: ui } })).status, 200);
-  assert.equal((await fetch(ui + "/api" + wikiTopicPath, { ...wikiQuery, headers: adminFeedbackHeaders })).status, 403);
   for (const path of [workspacePath + "/session-threads", workspacePath + threadTurns]) {
     assert.equal((await fetch(ui + "/api" + path, { headers })).status, 403);
     assert.equal((await fetch(ui + "/api" + path, { headers: administrator.headers })).status, 200);
@@ -225,17 +221,35 @@ test("only administrator sessions can manage member keys or search selected work
   const query = JSON.stringify({ query: "policy", routes: [{ route: "knowledge" }] });
   assert.equal((await fetch(knowledgeSearch, { method: "POST", headers: { ...headers, Origin: ui }, body: query })).status, 403);
   assert.equal((await fetch(knowledgeSearch, { method: "POST", headers: { ...writeHeaders, "Content-Type": "application/json" }, body: query })).status, 200);
+  for (const tail of ["wiki/topics", "wiki/topic", "graph/one-hop"]) {
+    const libraryPath = "/knowledge-bases/" + adminId + "/" + tail;
+    const memberPath = ui + "/api/v1" + libraryPath;
+    const adminPath = ui + "/api" + workspacePath + libraryPath;
+    const memberWrite = { ...workspaceHeaders, Origin: ui, "Content-Type": "application/json" };
+    const adminWrite = { ...writeHeaders, "Content-Type": "application/json" };
+    const request = (headers) => ({ method: "POST", headers, body: "{}" });
+    assert.equal((await fetch(memberPath, request(memberWrite))).status, 200);
+    assert.equal((await fetch(memberPath, request(adminFeedbackHeaders))).status, 403);
+    assert.equal((await fetch(adminPath, request(memberWrite))).status, 403);
+    assert.equal((await fetch(adminPath, request(adminWrite))).status, 200);
+  }
   assert.deepEqual(calls, [
     ["/v1/session-threads", "GET", `Bearer ${workspaceKey}`, undefined, undefined],
     ["/v1" + threadTurns, "GET", `Bearer ${workspaceKey}`, undefined, undefined],
     [turnFeedback, "POST", `Bearer ${workspaceKey}`, undefined, undefined],
-    [wikiTopicPath, "POST", `Bearer ${workspaceKey}`, undefined, undefined],
     [workspacePath + "/session-threads", "GET", "Bearer deployment-secret", undefined, undefined],
     [workspacePath + threadTurns, "GET", "Bearer deployment-secret", undefined, undefined],
     [workspacePath + "/keys?limit=1", "GET", "Bearer deployment-secret", undefined, undefined],
     [workspacePath + "/keys", "POST", "Bearer deployment-secret", undefined, undefined],
     [workspacePath + "/keys/" + adminId, "DELETE", "Bearer deployment-secret", undefined, undefined],
     [workspacePath + "/knowledge-search", "POST", "Bearer deployment-secret", undefined, undefined],
+    ...["wiki/topics", "wiki/topic", "graph/one-hop"].flatMap((tail) => {
+      const path = "/knowledge-bases/" + adminId + "/" + tail;
+      return [
+        ["/v1" + path, "POST", "Bearer " + workspaceKey, undefined, undefined],
+        [workspacePath + path, "POST", "Bearer deployment-secret", undefined, undefined],
+      ];
+    }),
   ]);
 });
 

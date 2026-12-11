@@ -7,7 +7,6 @@ mod http;
 mod knowledge_review;
 mod mcp_http;
 mod memory_promotion;
-mod wiki;
 pub(crate) use foundation::skill_discovery_response;
 pub use http::{router, router_with_mcp};
 pub use mcp_http::McpHttpConfig;

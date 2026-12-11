@@ -88,6 +88,12 @@ pub struct SourcePassage {
     pub title: String,
     pub labels: ApplicabilityLabels,
 }
+#[derive(Clone, Copy)]
+pub(crate) enum DerivedLookup<'a> {
+    Exact(&'a [String]),
+    WikiTopicPrefix(&'a str),
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct CheckedUnit {
     pub generation: Uuid,
@@ -481,15 +487,33 @@ impl Service {
         {
             return Err(AppError::Invalid("derived query exceeds bounds".into()));
         }
+        self.checked_derived_candidates(
+            a,
+            library,
+            kind,
+            DerivedLookup::Exact(lookup_keys),
+            labels,
+            limit,
+        )
+        .await
+    }
+
+    pub(crate) async fn checked_derived_candidates(
+        &self,
+        a: &AuthContext,
+        library: Uuid,
+        kind: DerivedKind,
+        lookup: DerivedLookup<'_>,
+        labels: &ApplicabilityLabels,
+        limit: usize,
+    ) -> Result<Vec<CheckedUnit>> {
         let mut tx = self.read(a, Permission::Read).await?;
         if !self.engine.relational().has_derived_schema() {
             tx.require_knowledge_base(Some(library)).await?;
             tx.commit().await?;
             return Ok(Vec::new());
         }
-        let candidates = tx
-            .derived_candidates(library, kind, lookup_keys, 32)
-            .await?;
+        let candidates = tx.derived_candidates(library, kind, lookup, 32).await?;
         // Inspect a bounded candidate window before applying the delivery limit.
         // A withdrawn or unauthorized first unit must not consume the last result slot.
         let mut remaining_proofs = 256;
@@ -521,9 +545,7 @@ impl Service {
             Err(e) => return Err(e),
         };
         let mut tx = self.read(a, Permission::Read).await?;
-        let latest = tx
-            .derived_candidates(library, kind, lookup_keys, 32)
-            .await?;
+        let latest = tx.derived_candidates(library, kind, lookup, 32).await?;
         let live = tx.derived_proof_hits(library, &proofs, labels).await?;
         let allowed: HashSet<_> = latest.iter().map(|(g, u)| (*g, u.key.as_str())).collect();
         let mut out = Vec::new();

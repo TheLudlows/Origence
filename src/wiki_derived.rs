@@ -1,6 +1,9 @@
 //! Opt-in Wiki adapter for the shared publication worker and authority read.
 use crate::{
-    derived::{BuildInput, DerivedCompiler, DerivedKind, DerivedUnit, SourcePassage, SourceProof},
+    derived::{
+        BuildInput, CheckedUnit, DerivedCompiler, DerivedKind, DerivedLookup, DerivedUnit,
+        SourcePassage, SourceProof,
+    },
     error::{AppError, Result},
     service::Service,
     storage::hash,
@@ -243,7 +246,58 @@ pub struct WikiTopic {
     pub claims: Vec<WikiClaim>,
 }
 
+fn verified_labels(
+    unit: &CheckedUnit,
+    filter: &ApplicabilityLabels,
+) -> Result<Option<ApplicabilityLabels>> {
+    let proofs: Vec<_> = unit.sources.iter().map(|(proof, _)| proof).collect();
+    let digest = hash(serde_json::to_vec(&proofs).map_err(anyhow::Error::from)?);
+    let Some(selected) = unit.data["alternatives"].as_array().and_then(|entries| {
+        entries
+            .iter()
+            .find(|entry| entry["proofs"].as_str() == Some(digest.as_str()))
+    }) else {
+        return Ok(None);
+    };
+    let labels: ApplicabilityLabels =
+        serde_json::from_value(selected["labels"].clone()).map_err(anyhow::Error::from)?;
+    Ok(labels.matches_filter(filter).then_some(labels))
+}
+
 impl Service {
+    /// Bounded topic navigation. Only names backed by a deliverable claim are disclosed.
+    pub async fn wiki_topics(
+        &self,
+        auth: &AuthContext,
+        library: Uuid,
+        prefix: &str,
+        labels: &ApplicabilityLabels,
+    ) -> Result<BTreeSet<String>> {
+        if prefix.len() > 256 || prefix.chars().any(char::is_control) {
+            return Err(AppError::Invalid("invalid Wiki topic prefix".into()));
+        }
+        let units = self
+            .checked_derived_candidates(
+                auth,
+                library,
+                DerivedKind::Wiki,
+                DerivedLookup::WikiTopicPrefix(prefix),
+                labels,
+                32,
+            )
+            .await?;
+        let mut names = BTreeSet::new();
+        for unit in units {
+            if let Some(topic) = unit.data["topic"].as_str()
+                && topic.starts_with(prefix)
+                && verified_labels(&unit, labels)?.is_some()
+            {
+                names.insert(topic.to_owned());
+            }
+        }
+        Ok(names)
+    }
+
     /// Exact topic navigation for explicit Wiki callers only. AnySeek's raw
     /// retrieval is kept separate. Never copies the unchecked model page body.
     pub async fn wiki_topic(
@@ -270,20 +324,9 @@ impl Service {
             if u.data.get("topic").and_then(Value::as_str) != Some(topic) || seen.contains(&u.key) {
                 continue;
             }
-            let proofs: Vec<_> = u.sources.iter().map(|(p, _)| p).collect();
-            let proof_digest = hash(serde_json::to_vec(&proofs).map_err(anyhow::Error::from)?);
-            let Some(selected) = u.data["alternatives"].as_array().and_then(|entries| {
-                entries
-                    .iter()
-                    .find(|entry| entry["proofs"].as_str() == Some(&proof_digest))
-            }) else {
+            let Some(applicability_labels) = verified_labels(&u, labels)? else {
                 continue;
             };
-            let applicability_labels: ApplicabilityLabels =
-                serde_json::from_value(selected["labels"].clone()).map_err(anyhow::Error::from)?;
-            if !applicability_labels.matches_filter(labels) {
-                continue;
-            }
             seen.insert(u.key.clone());
             claims.push(WikiClaim {
                 claim_id: u.key,

@@ -164,20 +164,21 @@ impl DerivedCompiler for DeclaredOneHop {
 }
 
 #[derive(Clone, Debug, Serialize)]
-struct Witness {
-    edge: Edge,
-    generation: Uuid,
-    sources: Vec<(SourceProof, String)>,
+pub struct RelationWitness {
+    pub edge: Edge,
+    pub generation: Uuid,
+    pub sources: Vec<(SourceProof, String)>,
 }
 
 impl Service {
-    async fn one_hop_witnesses(
+    /// Read up to four one-hop relations and their verified original citations.
+    pub async fn graph_one_hop(
         &self,
         auth: &AuthContext,
         library: Uuid,
         query: &str,
         labels: &ApplicabilityLabels,
-    ) -> Result<Vec<Witness>> {
+    ) -> Result<Vec<RelationWitness>> {
         let terms = key(query);
         // Full display-name match plus a bounded set of exact word matches.
         // Neighbor endpoints are never used as follow-up lookup keys.
@@ -207,7 +208,7 @@ impl Service {
         if checked.len() == 16 {
             return Ok(Vec::new());
         }
-        Ok(select_edges(checked, &keys))
+        Ok(select_edges(checked, &keys).into_iter().take(4).collect())
     }
 
     pub(crate) async fn graph_resolve_blocks(
@@ -221,10 +222,9 @@ impl Service {
         let mut body = String::new();
         let mut sources = Vec::new();
         for witness in self
-            .one_hop_witnesses(auth, library, query, labels)
+            .graph_one_hop(auth, library, query, labels)
             .await?
             .into_iter()
-            .take(4)
         {
             let marker = format!("[relation:{}]", witness.edge.unit_key());
             let block = format!("{marker} {}\n\n", json!(witness));
@@ -246,10 +246,10 @@ impl Service {
         limit: usize,
     ) -> Result<Vec<EvidenceItem>> {
         Ok(self
-            .one_hop_witnesses(auth, library, query, labels)
+            .graph_one_hop(auth, library, query, labels)
             .await?
             .into_iter()
-            .take(limit.min(4))
+            .take(limit)
             .map(|w| {
                 let id = w.edge.unit_key();
                 let title = format!(
@@ -290,7 +290,7 @@ impl Service {
     }
 }
 
-fn select_edges(checked: Vec<CheckedUnit>, keys: &[String]) -> Vec<Witness> {
+fn select_edges(checked: Vec<CheckedUnit>, keys: &[String]) -> Vec<RelationWitness> {
     let mut matches = BTreeMap::<String, BTreeSet<(String, String)>>::new();
     let mut candidates = Vec::new();
     for unit in checked {
@@ -318,7 +318,7 @@ fn select_edges(checked: Vec<CheckedUnit>, keys: &[String]) -> Vec<Witness> {
             candidates.push((
                 unit.key,
                 exact,
-                Witness {
+                RelationWitness {
                     edge,
                     generation: unit.generation,
                     sources: unit.sources,
