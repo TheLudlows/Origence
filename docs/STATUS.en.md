@@ -2,7 +2,7 @@
 
 **English** · [简体中文](STATUS.md)
 
-Updated 2026-12-10 against main `a6314fe`. See the [roadmap](ROADMAP.en.md) for product goals and [VALIDATION](VALIDATION.md) for recent test results and their scope.
+Updated 2026-12-10 against main `b209f57` and the Knowledge view changes. See the [roadmap](ROADMAP.en.md) for product goals and [VALIDATION](VALIDATION.md) for recent test results and their scope.
 
 | Area | Current capabilities | Pending acceptance |
 | --- | --- | --- |
@@ -11,7 +11,7 @@ Updated 2026-12-10 against main `a6314fe`. See the [roadmap](ROADMAP.en.md) for 
 | Skills | Drafts can use a pinned knowledge or Learning version. Review binds selected evidence and the exact package. Online downloads recheck sources. [Candidate CLI](SKILL-CANDIDATE-CLI.md) · [Skill contract](contracts/skills.md) | Cross-client reuse on unseen tasks, independent verification, and managed online reloading |
 | Sessions and feedback | Claude Code and Codex plugins support configurable private archiving. Native clients verified reads under the same logical key in a public synthetic environment. The turn-end hook persists a local queue, then a background process delivers and retries. Explicit feedback, Retain and Improve are available. [Client setup](CLIENTS.en.md#automatic-session-archiving) · [#87](https://github.com/TheLudlows/Origence/issues/87) | Formal pilot across two scenarios and independent business sign-off |
 | Retrieval | AnySeek produces lexical, vector, and one-hop graph candidates. Origence checks permissions, versions, and sources. Context returns evidence with pinned citations within the request budget. [EvidenceBundle contract](contracts/evidence-bundle.md) | Retrieval quality with real models, capacity, and latency for the current backend |
-| Console | Supports workspace key and deployment administrator sign-in. Displays sessions, memory, knowledge, ingestion progress, reviews, Skills, and keys. The Knowledge page creates and selects new libraries in a dialog, detects upload formats by extension, and suggests an editable title. Members and administrators can search published knowledge and open the exact versions returned. [Console guide](../ui/README.en.md) | End-to-end checks on the frozen tasks in [#91](https://github.com/TheLudlows/Origence/issues/91) |
+| Console | Supports workspace key and deployment administrator sign-in. Displays sessions, memory, knowledge, ingestion progress, reviews, Skills, and keys. The Knowledge page creates and selects new libraries in a dialog, detects upload formats by extension, and suggests an editable title. Members and administrators can search published knowledge, browse cited Wiki topics, look up one-hop relations by entity and open pinned versions. [Console guide](../ui/README.en.md) | End-to-end checks on the frozen tasks in [#91](https://github.com/TheLudlows/Origence/issues/91) |
 
 ## Integration and operation
 
