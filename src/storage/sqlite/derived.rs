@@ -1,6 +1,8 @@
 //! Library-scoped derived manifests. Every method runs in its caller's checked transaction.
 use super::*;
-use crate::derived::{BuildInput, DerivedKind, DerivedPolicy, DerivedUnit, SourceProof};
+use crate::derived::{
+    BuildInput, DerivedKind, DerivedLookup, DerivedPolicy, DerivedUnit, SourceProof,
+};
 use crate::types::{ApplicabilityLabels, SearchHit};
 use std::collections::BTreeSet;
 
@@ -359,13 +361,33 @@ impl SqliteTx {
         &mut self,
         library: Uuid,
         kind: DerivedKind,
-        keys: &[String],
+        lookup: DerivedLookup<'_>,
         limit: usize,
     ) -> StorageResult<Vec<(Uuid, DerivedUnit)>> {
         let policy = self.derived_policy(library, kind).await?;
         if !policy.enabled {
             return Ok(Vec::new());
         }
+        let topics;
+        let (keys, per_key) = match lookup {
+            DerivedLookup::Exact(keys) => (keys, limit),
+            DerivedLookup::WikiTopicPrefix(prefix) => {
+                // The indexed term order keeps matching prefixes contiguous.
+                // Check multiple shards per term without letting one topic take the window.
+                let terms: Vec<String> = scoped!(self, sqlite_db::query_scalar(
+                    "SELECT DISTINCT term FROM oc_derived_lookup WHERE tenant_id=? AND workspace_id=? AND library=? AND kind=? AND revision=? AND term>=? ORDER BY term LIMIT 16"))
+                    .bind(library)
+                    .bind(kind.token())
+                    .bind(policy.revision)
+                    .bind(prefix)
+                    .fetch_all(&mut *self.tx).await.map_err(sqlite_err)?;
+                topics = terms
+                    .into_iter()
+                    .take_while(|term| term.starts_with(prefix))
+                    .collect::<Vec<_>>();
+                (topics.as_slice(), limit.div_ceil(topics.len().max(1)))
+            }
+        };
         let mut selected = BTreeSet::new();
         for key in keys {
             let rows: Vec<(Uuid,i64,Uuid)> = scoped!(self,sqlite_db::query_as(
@@ -374,7 +396,7 @@ impl SqliteTx {
             .bind(kind.token())
             .bind(policy.revision)
             .bind(key)
-            .bind(limit as i64)
+            .bind(per_key as i64)
             .fetch_all(&mut *self.tx).await.map_err(sqlite_err)?;
             selected.extend(rows);
         }

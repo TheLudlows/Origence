@@ -150,7 +150,7 @@ export function deploymentConsole(root: HTMLElement, account: string, signal: Ab
     });
     const assets = (kind: Asset["kind"]) => show(label(kind), (target, viewSignal) => {
       const bases = kind === "knowledge" ? knowledgeBaseControls(base, viewSignal, () => {
-        finder?.clear();
+        finder?.refreshScope();
         loadKnowledge();
       }) : undefined;
       if (!bases) {

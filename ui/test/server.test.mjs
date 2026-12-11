@@ -212,6 +212,17 @@ test("only administrator sessions can manage member keys or search selected work
   const query = JSON.stringify({ query: "policy", routes: [{ route: "knowledge" }] });
   assert.equal((await fetch(knowledgeSearch, { method: "POST", headers: { ...headers, Origin: ui }, body: query })).status, 403);
   assert.equal((await fetch(knowledgeSearch, { method: "POST", headers: { ...writeHeaders, "Content-Type": "application/json" }, body: query })).status, 200);
+  for (const tail of ["wiki/topics", "wiki/topic", "graph/one-hop"]) {
+    const libraryPath = "/knowledge-bases/" + adminId + "/" + tail;
+    const memberPath = ui + "/api/v1" + libraryPath;
+    const adminPath = ui + "/api" + workspacePath + libraryPath;
+    const memberWrite = { ...workspaceHeaders, Origin: ui, "Content-Type": "application/json" };
+    const adminWrite = { ...writeHeaders, "Content-Type": "application/json" };
+    const request = (headers) => ({ method: "POST", headers, body: "{}" });
+    assert.equal((await fetch(memberPath, request(memberWrite))).status, 200);
+    assert.equal((await fetch(adminPath, request(memberWrite))).status, 403);
+    assert.equal((await fetch(adminPath, request(adminWrite))).status, 200);
+  }
   assert.deepEqual(calls, [
     ["/v1/session-threads", "GET", `Bearer ${workspaceKey}`, undefined, undefined],
     ["/v1" + threadTurns, "GET", `Bearer ${workspaceKey}`, undefined, undefined],
@@ -221,6 +232,13 @@ test("only administrator sessions can manage member keys or search selected work
     [workspacePath + "/keys", "POST", "Bearer deployment-secret", undefined, undefined],
     [workspacePath + "/keys/" + adminId, "DELETE", "Bearer deployment-secret", undefined, undefined],
     [workspacePath + "/knowledge-search", "POST", "Bearer deployment-secret", undefined, undefined],
+    ...["wiki/topics", "wiki/topic", "graph/one-hop"].flatMap((tail) => {
+      const path = "/knowledge-bases/" + adminId + "/" + tail;
+      return [
+        ["/v1" + path, "POST", "Bearer " + workspaceKey, undefined, undefined],
+        [workspacePath + path, "POST", "Bearer deployment-secret", undefined, undefined],
+      ];
+    }),
   ]);
 });
 

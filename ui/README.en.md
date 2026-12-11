@@ -42,7 +42,7 @@ The browser uses an HttpOnly session cookie and must sign in again after a resta
 - **Workspace overview** shows the workspace ID and service readiness.
 
 - **Memory** searches loaded entries by title, text, subject or property. Type filters select standalone evidence or entries with an explicit identity. Loading another page keeps the filters. Standalone evidence with a default title displays its own text. Administrators can open the original archived question and answer from the source tab. Workspace key access also supports exact catalog filters, retrieval, explicit and semantic writes, text extraction, and fixed-version comparison.
-- **Knowledge** lets members and deployment administrators search published knowledge by keyword or question, with optional library and applicability filters. Results show matching passages, exact versions, and original citations. The page also supports Text/Markdown/PDF uploads, asynchronous publication, updates, job lookup, retry and cancellation, and authorized restore or withdrawal. Published Markdown opens in a formatted view with a source toggle. It does not execute embedded HTML or load images; version comparison, citation location, and downloads still use source content.
+- **Knowledge** offers Original Search, Wiki, and Graph to members and deployment administrators. Select a named library to browse model-generated Wiki topics with original citations or look up declared one-hop relations by entity name. Select an entity to explore its relations. All three views can filter by the approved environment labels on published versions and open the exact cited version. The unrestricted environment includes unlabeled documents. The page also supports Text/Markdown/PDF uploads, asynchronous publication, updates, job lookup, retry and cancellation, and authorized restore or withdrawal. Published Markdown opens in a formatted view with a source toggle. It does not execute embedded HTML or load images; version comparison, citation location, and downloads still use source content.
 - **Context workbench** displays new query previews, source details, budgets, and omission counts. Budgets are always in UTF-8 bytes.
 - **Sessions** lists Codex and Claude Code threads by latest archive time, newest first, with the client, turn count, and latest archive time. A client thread with a Q&A sync in the past three minutes is marked online until the window expires. Refresh the list to load new syncs and update the order. Select a thread to page through questions, answers, and turn timestamps, in light or dark mode and narrow layouts. Questions and answers render as Markdown with line breaks preserved within paragraphs. Embedded HTML displays as text and images show their alt text. Owners and administrators can expand extraction status, memory text, and the receipt. Turns without a client thread are grouped by logical key.
 
@@ -57,7 +57,8 @@ src/server.ts              固定上游、路径白名单、请求大小/超时�
 src/client/api.ts          授权、取消、错误与身份失效
 src/client/app.ts          应用框架、导航、登录与主题
 src/client/assets.ts       记忆/知识目录与详情
-src/client/knowledge-search.ts  Knowledge search and matching passages
+src/client/knowledge-search.ts   Knowledge views, library and filters
+src/client/knowledge-derived.ts  Wiki claims, graph relations and pinned citations
 src/client/asset-editor.ts 写入与提取表单，保持重试幂等身份
 src/client/jobs.ts         有界任务轮询与操作
 src/client/context.ts      上下文预览

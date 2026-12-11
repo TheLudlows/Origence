@@ -32,7 +32,17 @@
 
 ## 显式查询 Wiki 主题
 
-两种部署均注册默认配方 `wiki-claims:v1` 和 `declared-one-hop-v1`。Wiki 使用已配置的提取模型生成带原文引文的陈述。图谱从文档中的 `@relation` 声明构建一跳关系。读取图谱证据还需在请求中显式传入 `one_hop_graph: true`。原有 Search、Resolve、Bundle 及其默认行为不变。
+两种部署均注册默认配方 `wiki-claims:v1` 和 `declared-one-hop-v1`。Wiki 使用已配置的提取模型生成带原文引文的陈述。图谱从文档中的 `@relation` 声明构建一跳关系。在 Resolve 或 Bundle 中附带图谱证据需要显式传入 `one_hop_graph: true`。
+
+控制台「知识管理」选定知识库后可打开 Wiki 和图谱。成员使用 `/v1/knowledge-bases/{library}`，
+部署管理员使用 `/admin/deployment/workspaces/{workspace}/knowledge-bases/{library}`。
+三个只读 POST 均支持 `applicability_labels`，并逐条复核当前权限和来源。
+
+| 相对路径 | 请求与结果 |
+|---|---|
+| `/wiki/topics` | 可选 `prefix`，按主题名称的开头匹配，区分大小写。返回 `{"topics":[...]}`。每次检查最多 16 个候选主题名并复核最多 32 条候选陈述，仅展示仍有可交付引文支持的主题。 |
+| `/wiki/topic` | 提交精确 `topic` 和可选 `limit`，默认 8，最多 16 条陈述。 |
+| `/graph/one-hop` | 提交实体名称 `query`。返回 `{"relations":[...]}`，最多四条一跳关系。关系含方向、构建代和原文引句，可点端点继续查询。此查询直接读取经终检的关系。 |
 
 成员鉴权后可调用 `POST /v1/knowledge-bases/{library}/wiki/topic`，
 例如 `{"topic":"ticket","limit":8,"applicability_labels":{"region":["cn"]}}`。

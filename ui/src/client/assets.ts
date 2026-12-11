@@ -126,7 +126,7 @@ export async function assetsPage(
   const search = input("按标题筛选");
   let catalogRead: AbortController | undefined;
   const bases = kind === "knowledge" ? knowledgeBaseControls("/v1", ctx.signal, () => {
-    finder?.clear();
+    finder?.refreshScope();
     reloadKnowledge();
   }) : undefined;
   const finder = bases ? knowledgeSearch(ctx, "/v1", bases) : undefined;

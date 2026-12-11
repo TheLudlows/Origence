@@ -2,6 +2,20 @@
 
 更新于 2026-12-10。按主题保留最近一次有记录的验证；每项结果仅对应所列环境和基线。当前能力与验收缺口见 [STATUS](STATUS.md)，旧记录见[清理前的固定版本](https://github.com/TheLudlows/Origence/blob/f41e27a41c5bf57d39510e67f7a2ab98a1339c78/docs/VALIDATION.md)。
 
+## 控制台 Wiki 和图谱
+
+2026-12-10，以 main `b209f577c3fdf74330a858c219ee477339e21d9e` 为基线。Linux x86-64 使用 Node.js 24.22.3、Rust 1.98.0、嵌入式 AnySeek 和新建测试库。32 项 UI 测试及 8 项定向 Rust 集成测试通过。覆盖工作空间隔离、成员与部署管理员代理鉴权、Wiki 主题前缀、环境筛选、原文固定版本和来源撤回后立即停止返回相关结果。新 SQLite 查询只读当前库和策略修订的查找表，复用两次权威快照之间的 AnySeek 原文验证。
+
+```sh
+npm --prefix ui run check
+npm --prefix ui test
+cargo fmt --all -- --check
+cargo clippy --locked --offline --all-targets -j 2 -- -D warnings
+cargo test --locked --offline --test local -j 2 -- wiki_derived:: graph_257:: derived_lifecycle:: deployment_knowledge_search_is_knowledge_only_and_scoped --test-threads=2
+```
+
+Chromium 156.0.8078.129 通过回环 HTTP 夹具，在 390 像素成员页面与 1360 像素部署管理员页面操作 Wiki、切换适用环境、核对 UTF-8 引用、点击实体重查及打开固定历史版本。Windows、独立 AnySeek 部署和真实模型的主题质量未在本轮验证。
+
 ## 控制台知识检索
 
 2026-12-10，基于 main `da727a8`，Linux x86-64、Node.js 24.22.1、Rust 1.98.0。`npm --prefix ui run check` 与 `npm --prefix ui test` 通过，31 项 UI 测试覆盖按库和适用环境构造请求、编辑条件后清除旧结果、错误与重试、固定版本及管理员转发权限。

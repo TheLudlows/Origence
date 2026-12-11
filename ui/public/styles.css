@@ -665,6 +665,56 @@ form > button {
 .catalog-tools {
   align-items: start;
 }
+.knowledge-view-controls [aria-pressed="true"],
+.knowledge-topic-list [aria-pressed="true"] {
+  background: var(--soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.knowledge-topic-list:empty {
+  display: none;
+}
+.knowledge-topic-list button,
+.knowledge-graph-node,
+.knowledge-graph-predicate,
+.knowledge-search-results > h3,
+.knowledge-claim {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.knowledge-graph-edge {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.knowledge-graph-node {
+  background: var(--soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.knowledge-graph-predicate {
+  text-align: center;
+}
+.knowledge-citations {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.knowledge-citation {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+  border-inline-start: 2px solid var(--line);
+  padding-inline-start: 12px;
+}
+.knowledge-citation blockquote {
+  margin: 0;
+  white-space: pre-wrap;
+}
 .knowledge-search-results {
   display: grid;
   gap: 12px;

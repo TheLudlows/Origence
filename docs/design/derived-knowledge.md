@@ -32,8 +32,18 @@ Adapters must be registered on the Service before the router and worker clone it
 
 ## Explicit Wiki topic navigation
 
-Both host modes register the default recipes `wiki-claims:v1` and `declared-one-hop-v1`. Wiki uses the configured extraction model to generate claims with original quotes. Graph builds one-hop relations from `@relation` declarations in the document. Graph evidence also requires an explicit `one_hop_graph: true` request. Existing Search,
-Resolve, Bundle and their defaults remain unchanged.
+Both host modes register the default recipes `wiki-claims:v1` and `declared-one-hop-v1`. Wiki uses the configured extraction model to generate claims with original quotes. Graph builds one-hop relations from `@relation` declarations in the document. To include graph evidence in Resolve or Bundle, send `one_hop_graph: true`.
+
+In the console, select a named library on the Knowledge page to open Wiki or Graph.
+Members use `/v1/knowledge-bases/{library}`. Deployment administrators use
+`/admin/deployment/workspaces/{workspace}/knowledge-bases/{library}`.
+All three read-only POST routes accept `applicability_labels` and verify current access and citations.
+
+| Relative path | Request and response |
+|---|---|
+| `/wiki/topics` | Optional case-sensitive `prefix`. Returns `{"topics":[...]}` after considering up to 16 candidate names and verifying up to 32 candidate claims. A name appears only when at least one claim has deliverable citations. |
+| `/wiki/topic` | Exact `topic` and optional `limit` (eight by default, at most 16 claims). |
+| `/graph/one-hop` | Entity name as `query`. Returns `{"relations":[...]}` with up to four directed relations, their generations and original quotes. Select an endpoint to look up its own neighbors. The read uses verified relation records directly. |
 
 For an authenticated member, `POST /v1/knowledge-bases/{library}/wiki/topic` accepts
 `{"topic":"ticket","limit":8,"applicability_labels":{"region":["cn"]}}`.

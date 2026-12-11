@@ -2,7 +2,7 @@
 
 **简体中文** · [English](API.en.md)
 
-每个知识库默认启用 Wiki（`wiki-claims:v1`）和图谱（`declared-one-hop-v1`），部署管理员可以按库分别关闭。文档成功发布时为该库启用的能力排队。工作空间成员可通过 `POST /v1/knowledge-bases/{library}/wiki/topic` 读取当前有原文支持的陈述。要读取按库的一跳关系，在 HTTP 或 MCP 的 Resolve、Context Bundle 请求中传入 `knowledge_base_id`、`mode: "hybrid"` 和 `one_hop_graph: true`。实际生效的检索模式须为 hybrid。Bundle 还需启用 knowledge 路由、有可用字节预算，且不传 `as_of_ms`。省略这些选项沿用普通检索。每条返回的证明都复核现行来源的访问权限、版本与适用标签。详见[派生策略、状态和定向修复](design/derived-knowledge.zh-CN.md)。
+每个知识库默认启用 Wiki（`wiki-claims:v1`）和图谱（`declared-one-hop-v1`），部署管理员可以按库分别关闭。文档成功发布时为该库启用的能力排队。控制台及 HTTP 调用方可按库浏览 Wiki 主题、读取主题陈述和查询一跳图谱。要在 HTTP 或 MCP 的 Resolve、Context Bundle 中附带一跳关系，请传入 `knowledge_base_id`、`mode: "hybrid"` 和 `one_hop_graph: true`。实际生效的检索模式须为 hybrid。Bundle 还需启用 knowledge 路由、有可用字节预算，且不传 `as_of_ms`。省略这些选项沿用普通检索。每条返回的证明都复核现行来源的访问权限、版本与适用标签。详见[派生策略、状态和定向修复](design/derived-knowledge.zh-CN.md)。
 
 适用本地宿主 SQLite 控制状态以及 AnySeek 正文、摘要、全文、向量与一跳图投影。本文负责 HTTP v1 与公开库接口契约；进度见 [STATUS](STATUS.md)，操作步骤见 [OPERATIONS](OPERATIONS.md)，精确版本验证见 [VALIDATION](VALIDATION.md)。
 

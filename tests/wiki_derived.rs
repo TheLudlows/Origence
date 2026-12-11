@@ -72,6 +72,7 @@ async fn model(request: Value, wrong_inputs: Arc<AtomicUsize>) -> Json<Value> {
 
     if let Some(a) = ca.clone() {
         claims.push(claim("maximum 80", json!([[a]])));
+        claims.push(json!({"topic":"上限","statement":"cap 80","groups":[[a]]}));
     }
     if let Some(b) = cb.clone() {
         claims.push(claim("retries are allowed", json!([[b]])));
@@ -209,6 +210,87 @@ async fn wiki_http_answers_from_checked_quotes_while_worker_is_stopped() {
             .bearer_auth(token)
             .json(&json!({"topic":"ticket"}))
     };
+    let topics = |token: &str, library, input: Value| {
+        client
+            .post(format!("{url}/v1/knowledge-bases/{library}/wiki/topics"))
+            .bearer_auth(token)
+            .json(&input)
+    };
+    assert_eq!(
+        s.wiki_topics(&r.auth, r.library, "上", &Default::default())
+            .await
+            .unwrap()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        ["上限"]
+    );
+    let names: Value = topics(&r.token, r.library, json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(names, json!({"topics":["ticket", "上限"]}));
+    let filtered: Value = topics(
+        &r.token,
+        r.library,
+        json!({"applicability_labels":{"environment":["production"]}}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(filtered, json!({"topics":[]}));
+
+    let admin_library = format!(
+        "{url}/admin/deployment/workspaces/{}/knowledge-bases/{}",
+        r.space, r.library
+    );
+    for (route, input) in [
+        ("wiki/topics", json!({"prefix":"上"})),
+        ("wiki/topic", json!({"topic":"上限"})),
+        ("graph/one-hop", json!({"query":"Atlas"})),
+    ] {
+        let admin_call = client.post(format!("{admin_library}/{route}")).json(&input);
+        let reply: Value = admin_call
+            .try_clone()
+            .unwrap()
+            .bearer_auth(&r.admin)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        match route {
+            "wiki/topics" => assert_eq!(reply, json!({"topics":["上限"]})),
+            "wiki/topic" => assert_eq!(reply["claims"][0]["sources"][0][1], A),
+            _ => {
+                let relation = &reply["relations"][0];
+                assert_eq!(relation["edge"]["predicate"], "routes_to");
+                assert_eq!(relation["sources"][0][0]["asset_id"], first["asset_id"]);
+                assert_eq!(relation["sources"][0][1], RELATION);
+            }
+        }
+        assert!(
+            admin_call
+                .bearer_auth(&r.token)
+                .send()
+                .await
+                .unwrap()
+                .status()
+                .is_client_error()
+        );
+    }
     let before: Value = topic(&r.token, r.library)
         .send()
         .await
@@ -249,6 +331,15 @@ async fn wiki_http_answers_from_checked_quotes_while_worker_is_stopped() {
             .as_u16(),
         404
     );
+    assert_eq!(
+        topics(&other.token, r.library, json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16(),
+        404
+    );
     assert_eq!(wrong.load(Ordering::Relaxed), 0);
     s.delete(
         &r.auth,
@@ -258,7 +349,34 @@ async fn wiki_http_answers_from_checked_quotes_while_worker_is_stopped() {
     )
     .await
     .unwrap();
-    // Do not advance the worker. SQLite's final snapshot must suppress only the affected claim.
+    // Do not advance the worker. The last authority check hides the withdrawn
+    // theme and relation, while the other claims of the shared topic survive.
+    let names: Value = topics(&r.token, r.library, json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(names, json!({"topics":["ticket"]}));
+    let relations: Value = client
+        .post(format!(
+            "{url}/v1/knowledge-bases/{}/graph/one-hop",
+            r.library
+        ))
+        .bearer_auth(&r.token)
+        .json(&json!({"query":"Atlas"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(relations, json!({"relations":[]}));
     let after: Value = topic(&r.token, r.library)
         .send()
         .await
