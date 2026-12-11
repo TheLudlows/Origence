@@ -72,7 +72,8 @@ async function run() {
       if (path === `${base}/${singleWorkspace}/session-threads`) return send(threads);
       if (path === `${base}/${singleWorkspace}/${threadPath}` ||
           path === `${base}/${singleWorkspace}/sessions/${singleWorkspace}/turns`)
-        return send({ turns: [{ sequence: 1, session_id: singleWorkspace, turn_id: beta, source_event_id: excluded, created_at: 1770000000000, question: "管理员可见问题", answer: "管理员查看原始会话" }], next_after: null });
+        return send({ turns: [{ sequence: 1, session_id: singleWorkspace, turn_id: beta, source_event_id: excluded,
+          created_at: 1770000000000, question: "管理员可见问题", answer: "管理员查看原始会话", used_evidence: [], feedback: [] }], next_after: null });
       if (path === `${base}/${singleWorkspace}/assets`)
         return send({ items: [{ asset_id: alpha, title: "Unnormalized evidence", version: 1 }], next_after: null });
       if (path === `${base}/${singleWorkspace}/assets/${alpha}`)
@@ -88,8 +89,11 @@ async function run() {
       if (path === "/v1/workspaces") return send({ workspaces: [{ workspace_id: singleWorkspace, name: "Alpha space", role: "workspace", is_default: true }] });
       if (path === `/v1/assets/${alpha}`) return send(knowledge);
       if (path === "/v1/assets") return send({ items: [knowledge], next_after: null });
-      if (path === "/v1/search")
-        return send({ hits: [{ ...knowledge, scope: "workspace", locator: { byte_start: 0 } }] });
+      if (path === "/v1/context")
+        return send({ effective_mode: "keyword", warnings: [], routes: [{ route: "knowledge", omitted_for_budget: 0 }],
+          items: [{ route: "knowledge", title: knowledge.title, content: knowledge.content, provenance: {
+            type: "asset_chunk", asset_id: knowledge.asset_id, asset_version: knowledge.version,
+          } }] });
       if (path === "/v1/global-knowledge" && req.method === "POST") {
         assert.deepEqual(await readJson(), { asset_id: alpha, version: 1 });
         submission ??= { publication_id: publication, workspace_id: singleWorkspace, title: knowledge.title,
@@ -100,7 +104,7 @@ async function run() {
       if (path === "/v1/session-threads") return send(threads);
       if (path === `/v1/${threadPath}`)
         return send({ turns: [{ sequence: 1, created_at: 1770000000000, turn_id: singleWorkspace,
-          question: "**归档问题**\n补充说明", answer: "### 归档原文\n\n```text\n保留代码\n```" }],
+          question: "**归档问题**\n补充说明", answer: "### 归档原文\n\n```text\n保留代码\n```", used_evidence: [], feedback: [] }],
           next_after: null, through_sequence: "1" });
       return send({}, 404);
     }
@@ -197,7 +201,7 @@ async function run() {
     await threadRow.click();
     await keyPage.getByText("归档原文", { exact: true }).waitFor();
     assert.equal(await keyPage.evaluate(() => localStorage.length), 0);
-    console.log("PASS workspace Key sign-in, legacy bookmark redirect, and read-only session controls (synthetic HTTP, Chromium)");
+    console.log("PASS workspace Key sign-in, legacy bookmark redirect, and private session navigation (synthetic HTTP, Chromium)");
     await keyPage.goto(`${keyBase}/#asset/${alpha}?version=1`);
     await keyPage.getByRole("button", { name: "提交到全局知识审核" }).click();
     await keyPage.getByText("全局知识 v1 · 待审核", { exact: true }).waitFor();
@@ -241,9 +245,9 @@ async function run() {
     await keyField.fill(workspaceKey);
     await keyPage.getByRole("button", { name: "使用 Key 登录", exact: true }).click();
     await keyPage.getByRole("button", { name: "知识管理", exact: true }).click();
-    await keyPage.getByLabel("查询", { exact: true }).fill("运维");
-    await keyPage.getByRole("button", { name: "检索预览", exact: true }).click();
-    await keyPage.getByRole("button", { name: "查看命中版本 v1", exact: true }).click();
+    await keyPage.getByLabel("搜索内容", { exact: true }).fill("运维");
+    await keyPage.getByRole("button", { name: "检索", exact: true }).click();
+    await keyPage.getByRole("button", { name: "查看版本 v1", exact: true }).click();
     await keyPage.waitForURL(`**/#asset/${alpha}?version=1`);
     assert.equal(await keyPage.getByRole("navigation", { name: "主导航" })
       .getByRole("button", { name: "全局知识", exact: true }).count(), 0);

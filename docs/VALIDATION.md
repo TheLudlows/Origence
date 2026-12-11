@@ -1,6 +1,29 @@
 # Origence · 当前验证
 
-更新于 2026-12-10。按主题保留最近一次有记录的验证；每项结果仅对应所列环境和基线。当前能力与验收缺口见 [STATUS](STATUS.md)，旧记录见[清理前的固定版本](https://github.com/TheLudlows/Origence/blob/f41e27a41c5bf57d39510e67f7a2ab98a1339c78/docs/VALIDATION.md)。
+更新于 2026-12-11。按主题保留最近一次有记录的验证；每项结果仅对应所列环境和基线。当前能力与验收缺口见 [STATUS](STATUS.md)，旧记录见[清理前的固定版本](https://github.com/TheLudlows/Origence/blob/f41e27a41c5bf57d39510e67f7a2ab98a1339c78/docs/VALIDATION.md)。
+
+## 控制台上下文与知识视图合并复验
+
+2026-12-11，使用 Linux x86-64，将控制台 PR #269 的 `862f1b5` 与已含 Wiki 和图谱的 main `d8e6734` 合并复验。保留统一的 Wiki 和图谱入口。前端类型检查与 32 项 UI 测试通过，覆盖主题前缀、切库清理、固定版本、图谱与上下文冲突联动、会话反馈重试和角色隔离。7 项客户端归档与知识上传用例通过。Rust 源码和锁定依赖与 main 一致，Rust 1.98.0 格式检查通过。
+
+```sh
+npm --prefix ui run check
+npm --prefix ui test
+node --disable-warning=ExperimentalWarning --test tools/plugin-hook.test.mjs tools/knowledge-upload.test.mjs
+cargo fmt --all -- --check
+```
+
+Chromium 156.0.8078.149 复跑 `ui/scripts/check-context-knowledge-browser.cjs` 和 `ui/scripts/check-console-session-browser.cjs`。使用合成回环 HTTP 验证原文 UTF-8 高亮、固定引用、角色内归档、导航和登录。
+
+## 控制台上下文、Wiki 与会话反馈
+
+2026-12-10，基于 main `b209f577c3fdf74330a858c219ee477339e21d9e`，Linux x86-64、Node.js 24.22.1、Rust 1.98.0。`npm --prefix ui run check` 和 `npm --prefix ui test` 通过，共 32 项 UI 测试，覆盖请求配置、冲突与证据联动、Wiki 库范围和固定版本、反馈转发权限与幂等重试。`cargo fmt --all -- --check`、`cargo clippy --locked --offline --all-targets -j 3 -- -D warnings` 通过。下列定向 Rust 回归通过 28 项。
+
+```sh
+cargo test --locked --offline --test local -j 3 -- evidence_bundle:: session_feedback:: wiki_derived:: --test-threads=1
+```
+
+Chromium 156.0.8078.79 和 Playwright 1.62.1 通过真实 Origence 与嵌入式 AnySeek，在 1440 和 390 像素宽度验证限定知识库和正式环境、混合检索降级、精确引文、Wiki 主题回读，以及回执丢失后只记录一次反馈。同工作区其他 Key 看不到该归档。部署管理员可回读反馈。Wiki 与记忆时点测试使用回环合成模型，另通过原文核验、撤回后重读、登录与导航、明暗主题和窄屏版本页浏览器回归。外部模型质量、生产数据和 Windows 控制台未在本轮验证。
 
 ## 控制台 Wiki 和图谱
 

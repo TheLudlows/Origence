@@ -88,6 +88,7 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
   let knowledgeBase;
   let delayedKnowledgeSearch;
   const knowledgeQueries = [];
+  const contextQueries = [];
   const derivedQueries = [];
   const quote = "中文 🦀 é <img src=x>";
   const preamble = "目录\n";
@@ -198,7 +199,7 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
     if (path.pathname.startsWith(libraryPath + "/")) {
       const view = path.pathname.slice(libraryPath.length);
       derivedQueries.push({ view, body });
-      if (view === "/wiki/topics") return response({ topics: ["发布策略"] });
+      if (view === "/wiki/topics") return response({ topics: "发布策略".startsWith(body.prefix) ? ["发布策略"] : [] });
       if (view === "/wiki/topic") return response({ topic: body.topic, claims: [{
         statement: "发布前核对原文", applicability_labels: { environment: ["production"] }, sources: citations,
       }] });
@@ -243,7 +244,7 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
       return response({ state: jobState, outcome: jobState === "completed" ? "published" : null,
         result: jobState === "completed" ? { asset_id: ids.asset, version: 1 } : undefined });
     if (path.pathname === "/api/v1/context") {
-      if (body.routes.length === 1 && body.routes[0].route === "knowledge") {
+      if (body.routes.length === 1 && body.routes[0].route === "knowledge" && body.budget === 32_000) {
         knowledgeQueries.push(body);
         const bundle = {
           routes: [{ route: "knowledge", omitted_for_budget: 0 }],
@@ -257,34 +258,34 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
         if (body.query === "慢查询") await delayedKnowledgeSearch.promise;
         return response(bundle);
       }
-      assert.equal(body.budget, 4000);
+      contextQueries.push(body);
+      const tuned = body.query === "Atlas 范围验证";
+      const primary = {
+        evidence_id: "current-rule",
+        title: asset.title,
+        route: "memory",
+        content: asset.content,
+        provenance: { type: "asset_chunk", asset_id: ids.asset, asset_version: 1 },
+        normalization_status: "explicit_identity",
+      };
       return response({
-        budget: 4000,
+        budget: body.budget,
         used_bytes: 32,
-        routes: [
-          {
-            route: "memory",
-            retained: 1,
-            used_bytes: 32,
-            omitted_for_budget: 0,
-          },
-        ],
-        items: [
-          {
-            title: asset.title,
-            route: "memory",
-            content: asset.content,
-            provenance: {
-              type: "asset_chunk",
-              asset_id: ids.asset,
-              asset_version: 1,
-            },
-            normalization_status: "explicit_identity",
-          },
-        ],
-        warnings: [],
+        routes: body.routes.map(route => ({
+          ...route, candidates: 2, retained: 1, used_bytes: 32, omitted_for_budget: 1, invalidated_before_render: 0,
+        })),
+        items: tuned ? [primary,
+          { ...primary, evidence_id: "other-rule", title: "另一条发布证据", semantic_status: "conflict" },
+          { ...primary, evidence_id: "learning", route: "learning", title: "历史发布经验",
+            conditions: ["发布团队已确认"], applicability: "caller_context_exact_match" },
+        ] : [primary],
+        conflicts: tuned ? [
+          { identity: asset.identity, evidence_ids: ["current-rule", "other-rule"], warning: "保留双方引用" },
+        ] : [],
+        omitted_conflict_groups: tuned ? 1 : 0,
+        warnings: tuned ? ["embedding unavailable; used keyword retrieval"] : [],
         effective_mode: "keyword",
-        requested_mode: "keyword",
+        requested_mode: body.mode,
         rendered_context: asset.content,
       });
     }
@@ -328,6 +329,7 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
     assert.equal(document.querySelector("h1").textContent, "工作区概览");
     assert.equal(document.querySelector("main header code").textContent, ids.asset);
     assert.match(document.querySelector("nav").textContent, /会话/);
+    assert.equal(document.querySelector('main a[href="#contexts"]').textContent.startsWith("预览上下文"), true);
     assert.doesNotMatch(document.querySelector("nav").textContent, /调用链路|Agent 连接/);
     assert.equal(window.localStorage.length, 0);
     assert.equal(window.sessionStorage.length, 0);
@@ -532,17 +534,33 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
     assert.deepEqual(derivedQueries.at(-1), {
       view: "/wiki/topics", body: { prefix: "", applicability_labels: { environment: ["production"] } },
     });
+    const topicName = control("主题名称");
+    topicName.value = "发布";
+    topicName.form.requestSubmit();
+    await wait(() => document.querySelector(".knowledge-topic-list button"));
+    assert.deepEqual(derivedQueries.at(-1), {
+      view: "/wiki/topics", body: { prefix: "发布", applicability_labels: { environment: ["production"] } },
+    });
     click("发布策略");
     await wait(() => document.querySelector(".knowledge-claim")?.textContent === "发布前核对原文");
-    assert.equal(derivedQueries.at(-1).body.topic, "发布策略");
+    assert.deepEqual(derivedQueries.at(-1), {
+      view: "/wiki/topic", body: { topic: "发布策略", applicability_labels: { environment: ["production"] } },
+    });
     const citation = document.querySelector(".knowledge-citation");
     assert.equal(citation.querySelector("img"), null);
     click("核验原始引用", citation);
     await wait(() => citation.querySelector("mark"));
     assert.equal(citation.querySelector("mark").textContent, quote);
 
-    click("图谱");
+    library.value = "";
+    library.dispatchEvent(new Event("change"));
     assert.equal(document.querySelector(".knowledge-claim"), null);
+    assert.equal(document.querySelector(".knowledge-topic-list button"), null);
+    assert.equal(topicName.disabled, true);
+    library.value = ids.library;
+    library.dispatchEvent(new Event("change"));
+
+    click("图谱");
     const entity = control("实体名称");
     entity.value = "发布服务";
     entity.form.requestSubmit();
@@ -553,6 +571,11 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
     click("网关");
     await wait(() => document.querySelector(".knowledge-graph-edge"));
     assert.equal(derivedQueries.at(-1).body.query, "网关");
+
+    click("Wiki");
+    await wait(() => document.querySelector(".knowledge-topic-list button"));
+    click("发布策略");
+    await wait(() => document.querySelector(".knowledge-claim"));
     click("查看版本 v1");
     await wait(() => document.querySelector("h1")?.textContent === "历史手册");
     assert.equal(location.hash, "#asset/" + ids.reportedAsset + "?version=1");
@@ -671,7 +694,7 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
     },
   );
   await t.test(
-    "context renders byte accounting and untrusted content as text",
+    "context preserves default scope, sends requested options and exposes linked conflicts and byte accounting",
     async () => {
       click("上下文工作台");
       await wait(
@@ -686,8 +709,62 @@ test("workspace DOM flows preserve API contracts, retry identity, version links 
       await wait(() =>
         document.body.textContent.includes("32 / 4,000 UTF-8 字节"),
       );
+      assert.deepEqual(contextQueries.at(-1).routes, ["memory", "knowledge", "learning"].map(route => ({
+        route, limit: 20, max_bytes: 4000,
+      })));
       assert.equal(document.querySelector("img"), null);
-      assert.ok(document.body.textContent.includes("不代表客户端已收到"));
+      assert.ok(document.body.textContent.includes("本次为独立预览"));
+
+      const workbench = document.querySelector("main form");
+      const change = (node, value) => {
+        if (typeof value === "boolean") node.checked = value;
+        else node.value = value;
+        node.dispatchEvent(new window.Event("change", { bubbles: true }));
+      };
+      change(control("任务与查询"), "Atlas 范围验证");
+      assert.match(workbench.textContent, /条件已更改/);
+      assert.equal(document.querySelector(".context-results").children.length, 0);
+      const advanced = workbench.querySelector("details");
+      advanced.open = true;
+      advanced.dispatchEvent(new window.Event("toggle"));
+      await wait(() => !control("知识库").disabled);
+      change(control("知识库"), ids.library);
+      change(control("检索方式"), "hybrid");
+      change(control("知识适用环境"), "production");
+      change(control("总预算（UTF-8 字节）"), "9000");
+      const [memory, knowledge, learning, session] = workbench.querySelectorAll(".context-sources input");
+      change(session, true);
+      change(control("经验适用条件"), "发布团队已确认\n保持原样 ");
+      change(advanced.querySelector('input[type="checkbox"]'), true);
+      const knowledgeLimits = [...advanced.querySelectorAll("fieldset")].find(group => group.firstChild.textContent === "知识");
+      change(control("候选项", knowledgeLimits), "7");
+      change(control("预算（UTF-8 字节）", knowledgeLimits), "1200");
+      const prior = contextQueries.length;
+      change(control("记忆业务日期（UTC）"), "2026-12-10");
+      workbench.requestSubmit();
+      await wait(() => workbench.textContent.includes("不能同时筛选"));
+      assert.equal(contextQueries.length, prior);
+      change(control("记忆业务日期（UTC）"), "");
+      change(session, false);
+      workbench.requestSubmit();
+      await wait(() => document.body.textContent.includes("保留双方引用"));
+      assert.deepEqual(contextQueries.at(-1), {
+        query: "Atlas 范围验证", mode: "hybrid", allow_partial: true, budget: 9000,
+        routes: [{ route: "memory", limit: 20, max_bytes: 9000 }, { route: "knowledge", limit: 7, max_bytes: 1200 },
+          { route: "learning", limit: 20, max_bytes: 9000 }],
+        knowledge_base_id: ids.library, applicability_labels: { environment: ["production"] },
+        applicability_context: ["发布团队已确认", "保持原样 "],
+      });
+      assert.match(document.body.textContent, /实际检索 关键词.*请求 混合检索/);
+      assert.match(document.body.textContent, /1 组冲突因预算整体省略/);
+      assert.match(document.body.textContent, /输入条件逐项匹配/);
+      click("另一条发布证据");
+      assert.equal(document.activeElement.closest("details").open, true);
+      assert.match(document.activeElement.textContent, /另一条发布证据/);
+      for (const control of [memory, knowledge, learning]) change(control, false);
+      workbench.requestSubmit();
+      await wait(() => workbench.textContent.includes("请至少选择一种来源"));
+      assert.equal(contextQueries.length, prior + 1);
     },
   );
   await t.test("PDF source distinguishes page locator from unavailable page text", async () => {

@@ -196,6 +196,15 @@ test("only administrator sessions can manage member keys or search selected work
     "X-Origence-Workspace": adminWorkspace };
   for (const path of ["/v1/session-threads", "/v1" + threadTurns])
     assert.equal((await fetch(ui + "/api" + path, { headers: workspaceHeaders })).status, 200);
+  const turnFeedback = `/v1/sessions/${adminId}/turns/${readerWorkspace}/feedback`;
+  const feedbackHeaders = { ...workspaceHeaders, "Idempotency-Key": adminId, "Content-Type": "application/json" };
+  const feedbackBody = JSON.stringify({ feedback_id: adminId, target: { type: "turn" }, rating: "neutral" });
+  assert.equal((await fetch(ui + "/api" + turnFeedback, { method: "POST", headers: feedbackHeaders, body: feedbackBody })).status, 403);
+  assert.equal((await fetch(ui + "/api" + turnFeedback, { method: "POST", headers: { ...feedbackHeaders, Origin: ui }, body: feedbackBody })).status, 200);
+  const adminFeedbackHeaders = { Cookie: administrator.headers.Cookie,
+    "X-Origence-Session": administrator.session.binding, Origin: ui };
+  assert.equal((await fetch(ui + "/api" + turnFeedback, { method: "POST", headers: adminFeedbackHeaders, body: feedbackBody })).status, 403);
+  assert.equal((await fetch(ui + "/api" + workspacePath + turnFeedback.slice(3), { method: "POST", headers: adminFeedbackHeaders, body: feedbackBody })).status, 404);
   for (const path of [workspacePath + "/session-threads", workspacePath + threadTurns]) {
     assert.equal((await fetch(ui + "/api" + path, { headers })).status, 403);
     assert.equal((await fetch(ui + "/api" + path, { headers: administrator.headers })).status, 200);
@@ -220,12 +229,14 @@ test("only administrator sessions can manage member keys or search selected work
     const adminWrite = { ...writeHeaders, "Content-Type": "application/json" };
     const request = (headers) => ({ method: "POST", headers, body: "{}" });
     assert.equal((await fetch(memberPath, request(memberWrite))).status, 200);
+    assert.equal((await fetch(memberPath, request(adminFeedbackHeaders))).status, 403);
     assert.equal((await fetch(adminPath, request(memberWrite))).status, 403);
     assert.equal((await fetch(adminPath, request(adminWrite))).status, 200);
   }
   assert.deepEqual(calls, [
     ["/v1/session-threads", "GET", `Bearer ${workspaceKey}`, undefined, undefined],
     ["/v1" + threadTurns, "GET", `Bearer ${workspaceKey}`, undefined, undefined],
+    [turnFeedback, "POST", `Bearer ${workspaceKey}`, undefined, undefined],
     [workspacePath + "/session-threads", "GET", "Bearer deployment-secret", undefined, undefined],
     [workspacePath + threadTurns, "GET", "Bearer deployment-secret", undefined, undefined],
     [workspacePath + "/keys?limit=1", "GET", "Bearer deployment-secret", undefined, undefined],

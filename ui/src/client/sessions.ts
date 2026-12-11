@@ -1,6 +1,7 @@
 import { api, idempotencyKey } from "./api.js";
 import { badge, button, code, cursor, date, el, empty, heading, message, paged, short } from "./components.js";
 import { markdownBody } from "./markdown-body.js";
+import { turnFeedback, type SessionFeedbackData } from "./session-feedback.js";
 
 interface MemoryExtraction {
   id?: string;
@@ -10,7 +11,9 @@ interface MemoryExtraction {
 }
 
 interface SessionTurnsPage {
-  turns: { sequence: number; created_at: number; question: string; answer: string; feedback?: unknown[]; memory_extraction?: MemoryExtraction }[];
+  turns: (SessionFeedbackData & {
+    sequence: number; created_at: number; question: string; answer: string; memory_extraction?: MemoryExtraction;
+  })[];
   next_after: number | null;
 }
 
@@ -83,11 +86,13 @@ export function sessionsPage(root: HTMLElement, base: string, signal: AbortSigna
       });
       catalog.hidden = true;
       details.hidden = false;
-      details.replaceChildren(heading(label, `${thread.turn_count} 轮对话 · 最近归档 ${date(thread.last_turn_at)}`, back),
-        el("p", "session-note muted", "原始问答与提取候选均按 Key 隔离。确认某条候选后，才会保存为私有长期记忆。"));
+      const member = base === "/v1";
+      details.replaceChildren(heading(label, `${thread.turn_count} 轮对话 · 最近归档 ${date(thread.last_turn_at)}`, back));
+      if (member) details.append(el("p", "session-note muted", "问答、反馈和提取候选按 Key 归档。确认候选后可保存为私有长期记忆。"));
       back.focus();
-      const path = `${base}/sessions/${encodeURIComponent(thread.session_id)}/threads/${encodeURIComponent(thread.thread_id)}/turns`;
-      void sessionHistory(details, path, base === "/v1", AbortSignal.any([signal, view.signal]));
+      const session = `${base}/sessions/${encodeURIComponent(thread.session_id)}`;
+      const path = `${session}/threads/${encodeURIComponent(thread.thread_id)}/turns`;
+      void sessionHistory(details, base, path, member ? session : null, AbortSignal.any([signal, view.signal]));
     }
   }
 }
@@ -140,7 +145,7 @@ function extractionView(job: MemoryExtraction, canConfirm: boolean, signal: Abor
   return view;
 }
 
-async function sessionHistory(root: HTMLElement, path: string, canConfirm: boolean, signal: AbortSignal) {
+async function sessionHistory(root: HTMLElement, base: string, path: string, memberSession: string | null, signal: AbortSignal) {
   const status = el("div", "");
   status.setAttribute("role", "status");
   const turns = el("div", "session-history");
@@ -163,11 +168,12 @@ async function sessionHistory(root: HTMLElement, path: string, canConfirm: boole
       for (const turn of page.turns) {
         const timestamp = el("time", "", date(turn.created_at));
         timestamp.dateTime = new Date(turn.created_at).toISOString();
+        const feedbackPath = memberSession && `${memberSession}/turns/${encodeURIComponent(turn.turn_id)}/feedback`;
         turns.append(el("article", "session-turn",
           el("header", "turn-header", el("h2", "", `第 ${turn.sequence} 轮`), timestamp),
           ...questionAnswer(turn.question, turn.answer),
-          turn.feedback?.length ? el("details", "", el("summary", "", "反馈"), code(turn.feedback)) : null,
-          turn.memory_extraction ? extractionView(turn.memory_extraction, canConfirm, signal) : null,
+          turnFeedback(turn, base, feedbackPath, signal),
+          turn.memory_extraction ? extractionView(turn.memory_extraction, memberSession !== null, signal) : null,
         ));
       }
       more.hidden = after === null;

@@ -52,6 +52,7 @@ const rules: [string, RegExp][] = [
   ["PUT", promotionDraft],
   ["POST", new RegExp(`^/v1/memory-promotions/${uuid}/review$`)],
   ["GET", new RegExp(`^/v1/sessions/${uuid}/(?:threads/${uuid}/)?turns$`)],
+  ["POST", new RegExp(`^/v1/sessions/${uuid}/turns/${uuid}/feedback$`)],
   ["DELETE", new RegExp(`^/v1/sessions/${uuid}(?:/turns/${uuid})?$`)],
   [
     "POST",

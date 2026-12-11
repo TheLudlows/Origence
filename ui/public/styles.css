@@ -89,6 +89,7 @@ button:disabled {
   cursor: default;
 }
 button:focus-visible,
+a:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 select:focus-visible,
@@ -578,9 +579,28 @@ small {
   overflow-wrap: anywhere;
   user-select: all;
 }
-.overview-note {
-  border-top: 1px solid var(--line);
-  padding-top: 14px;
+.overview-links {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 14px;
+}
+.overview-link {
+  display: grid;
+  gap: 6px;
+  padding: 17px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  text-decoration: none;
+  align-content: start;
+}
+.overview-link strong {
+  color: var(--accent);
+  font-size: 15px;
+}
+.overview-link:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 .actions {
   display: flex;
@@ -650,6 +670,120 @@ form > button {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 13px;
+}
+.context-query {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 13px;
+}
+.context-sources,
+.context-route-limits,
+.context-route-limit,
+.turn-feedback-fields {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+}
+.context-sources,
+.context-route-limits {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 10px;
+}
+.context-sources legend,
+.context-route-limits legend,
+.turn-feedback-fields legend {
+  margin-block-end: 8px;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--muted);
+}
+.checkline {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 9px;
+  cursor: pointer;
+}
+.checkline input {
+  flex: 0 0 auto;
+  accent-color: var(--accent);
+}
+.context-sources .checkline {
+  padding-inline: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.context-sources .checkline:has(input:checked) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.query-disclosure {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.query-disclosure summary,
+.context-rendered summary,
+.turn-feedback summary {
+  cursor: pointer;
+  font-weight: 620;
+}
+.query-disclosure-body,
+.context-route-limit,
+.context-results,
+.context-conflict,
+.turn-feedback-fields {
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+}
+.query-disclosure-body {
+  margin-top: 12px;
+}
+.context-conflict {
+  border-inline-start: 3px solid var(--error);
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+}
+.context-library-status:empty,
+.context-status:empty,
+.context-results:empty,
+.overview-key-result:empty,
+.turn-feedback-list:empty {
+  display: none;
+}
+.context-route-limit input {
+  min-width: 0;
+}
+.turn-feedback {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.turn-feedback[open] {
+  display: grid;
+  gap: 12px;
+}
+.turn-feedback-fields .primary {
+  justify-self: start;
+}
+.turn-feedback-list,
+.turn-references {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.turn-feedback-list > li,
+.turn-references > li {
+  padding-block: 7px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.turn-feedback-list time {
+  color: var(--muted);
+  font-size: 12px;
 }
 .empty {
   padding: 29px 10px;
@@ -935,6 +1069,11 @@ tbody tr:hover {
   cursor: pointer;
   font-size: 12px;
 }
+.source-location summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+}
 .source summary .badge {
   margin-left: 8px;
 }
@@ -1159,7 +1298,8 @@ ins {
   .panel {
     padding: 15px;
   }
-  .form-grid {
+  .form-grid,
+  .context-query {
     grid-template-columns: minmax(0, 1fr);
   }
   th,
@@ -1204,10 +1344,17 @@ ins {
   }
   select,
   input,
+  .query-disclosure summary,
+  .context-rendered summary,
+  .turn-feedback summary,
+  .source-location summary,
   .source summary {
     min-height: 44px;
   }
-  .source summary {
+  .source summary,
+  .query-disclosure summary,
+  .context-rendered summary,
+  .turn-feedback summary {
     padding-block: 10px;
   }
   input,
