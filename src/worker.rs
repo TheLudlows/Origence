@@ -220,6 +220,7 @@ async fn extract_archive_memories(
         .await;
     }
     let source = json!({"question":record.body.question,"answer":record.body.answer}).to_string();
+    guard_model_call(service, claim, payload).await?;
     let memories = service.models.extract_archive_memory(&source).await?;
     let mut seen = std::collections::HashSet::new();
     let candidates: Vec<_> = memories
@@ -657,7 +658,7 @@ async fn process_message_batch(
     publish_prepared(service, claim, payload, publication).await
 }
 
-// An earlier model call can outlive cancellation, revocation or withdrawal.
+// A source read or previous model call can outlive cancellation or revocation.
 // Recheck the same publication guards before sending more source material.
 // Never hold a database transaction across a model request.
 async fn guard_model_call(

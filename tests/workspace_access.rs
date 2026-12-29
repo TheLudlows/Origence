@@ -1146,6 +1146,40 @@ async fn workspace_archive_extracts_once_across_restart_and_rotation() {
     let candidates = result["result"]["candidates"].as_array().unwrap();
     assert_eq!(candidates.len(), 2);
     assert!(!origence::worker::process_next(&service).await.unwrap());
+
+    // A second turn is cancelled after claim, during the worker's body read.
+    let mut second = input.clone();
+    second.turn_id = Uuid::new_v4();
+    let pending = service
+        .archive_turn(&auth, "second", session, second)
+        .await
+        .unwrap();
+    let cancelled = serde_json::from_value(pending["memory_job_id"].clone()).unwrap();
+    let gate = crate::support::fixture(dir.path(), None).pause_next_content_read();
+    let cancel = async {
+        gate.entered.notified().await;
+        assert_eq!(
+            service.job(&auth, cancelled).await.unwrap()["state"],
+            "processing"
+        );
+        let receipt = service
+            .job_action(&auth, "stop", cancelled, "cancel")
+            .await
+            .unwrap();
+        assert_eq!(receipt["state"], "cancelled");
+        gate.resume.notify_one();
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        let (worked, ()) = tokio::join!(origence::worker::process_next(&service), cancel);
+        assert!(worked.unwrap());
+    })
+    .await
+    .unwrap();
+    let stopped = service.job(&auth, cancelled).await.unwrap();
+    assert_eq!(stopped["state"], "cancelled");
+    assert!(stopped["result"].is_null());
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
     let before = service
         .evidence_bundle(
             &auth,

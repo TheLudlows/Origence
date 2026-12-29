@@ -355,55 +355,62 @@ async fn cross_tenant_idempotency_is_isolated() {
 async fn ready_workspaces_rotate_without_reordering_local_jobs_or_promoting_derived_work() {
     let dir = tempfile::tempdir().unwrap();
     let store = SqliteStore::open(dir.path().join("oc.db")).await.unwrap();
+    let item = |kind: &str| WorkItem {
+        job_id: Uuid::new_v4(),
+        kind: kind.into(),
+        payload: json!(null),
+        asset: None,
+        source: None,
+    };
     let mut expected = std::collections::HashMap::new();
-    let mut deferred = None;
-    for name in ["hot", "cold", "other"] {
-        let p = provision(&store, name).await;
+    let hot = provision(&store, "hot").await;
+    let sender = hot.auth.clone();
+    for p in [
+        hot,
+        provision(&store, "cold").await,
+        provision(&store, "other").await,
+    ] {
         let mut tx = store.begin(p.auth).await.unwrap();
         tx.check_permission(Permission::Write).await.unwrap();
         tx.begin_command("capture", "k", "h").await.unwrap();
-        let mut jobs = std::collections::VecDeque::new();
-        for kind in ["build_derived", "publish", "publish"] {
-            let job_id = Uuid::new_v4();
-            if kind == "build_derived" {
-                if deferred.is_some() {
-                    continue;
-                }
-                deferred = Some(job_id);
-            } else {
-                jobs.push_back(job_id);
-            }
-            tx.enqueue(WorkItem {
-                job_id,
-                kind: kind.into(),
-                payload: json!(null),
-                asset: None,
-                source: None,
-            })
-            .await
-            .unwrap();
+        let [build, plan, first, second] =
+            ["build_derived", "replan_derived", "publish", "publish"].map(item);
+        expected.insert(
+            p.scope,
+            [first.job_id, second.job_id, build.job_id, plan.job_id],
+        );
+        for work in [build, plan, first, second] {
+            tx.enqueue(work).await.unwrap();
         }
         tx.commit().await.unwrap();
-        expected.insert(p.scope, jobs);
     }
-    for _ in 0..2 {
+    for round in 0..4 {
         let mut observed = std::collections::HashSet::new();
         for _ in 0..expected.len() {
+            // Repeated arrivals in one workspace must not rewind the derived ring.
+            if round >= 2 {
+                let urgent = item("publish");
+                let id = urgent.job_id;
+                let mut tx = store.begin(sender.clone()).await.unwrap();
+                tx.check_permission(Permission::Write).await.unwrap();
+                tx.begin_command("capture", &id.to_string(), "h")
+                    .await
+                    .unwrap();
+                tx.enqueue(urgent).await.unwrap();
+                tx.commit().await.unwrap();
+                let claim = store.claim_next().await.unwrap().unwrap();
+                assert_eq!(claim.job_id, id);
+                store.settle(claim, JobFinish::Completed).await.unwrap();
+            }
             let claim = store.claim_next().await.unwrap().unwrap();
             assert!(
                 observed.insert(claim.scope),
                 "one workspace monopolized the queue"
             );
-            assert_eq!(
-                expected.get_mut(&claim.scope).unwrap().pop_front(),
-                Some(claim.job_id)
-            );
+            assert_eq!(claim.job_id, expected[&claim.scope][round]);
             store.settle(claim, JobFinish::Completed).await.unwrap();
         }
     }
-    let last = store.claim_next().await.unwrap().unwrap();
-    assert_eq!(Some(last.job_id), deferred);
-    store.settle(last, JobFinish::Completed).await.unwrap();
     assert!(store.claim_next().await.unwrap().is_none());
 }
 

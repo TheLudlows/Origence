@@ -65,6 +65,23 @@ python3 tools/anyseek_smoke.py --anyseek-binary "$peer" --run python3 evals/retr
 
 ## 单宿主多工作区与模型故障
 
+### 普通归档取消与两类作业轮转
+
+2026-12-29，Linux x86-64，Rust 1.98.0。以 #288 `67e946774c58450e05703e3b261454e9a2e518f8` 为基线，产品改动 `14ccb59`，AnySeek 3.4.1 固定 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。两项扩展回归均在基线失败。修复后下列 24 项定向测试通过，覆盖调用前取消、作业领取与重试、未完成作业恢复和原有权限检查。格式检查、全目标 Clippy（拒绝警告）和仅 SQLite 的库检查通过。
+
+```sh
+cargo test --locked --offline --test local -j 2 -- sqlite_store:: sqlite_ledger:: storage_recovery:: \
+  workspace_archive_extracts_once invalidated_ingest_stops authority_changes_during_content_read \
+  global_knowledge:: pre_derivation_instance_starts http_policy_and_worker_prioritize malformed_durable_jobs --test-threads=2
+```
+
+另用隔离新库进行以下本地检查。使用合成问答和回环固定模型响应，无外部模型费用。未验收真实模型、Windows 或连续两小时运行。
+
+- 实际 `origence serve` 通过 HTTP 顺序提交三轮归档。首轮模型请求在途时取消。独立 AnySeek 用已有代理暂停第二轮原文响应，确认作业为 `processing`，调用 `POST /v1/jobs/{id}/cancel` 并读回 `cancelled` 后放行。第二轮模型请求由 1 次降到 0 次。嵌入式普通构建在第二轮排队时取消。另在隔离的嵌入式测试副本中只在 Origence 适配器收到真实 SDK 的 `read_groups` 结果后暂停返回，确认第二轮在 `processing` 时取消，放行后同样未收到该轮请求。暂停点未提交。两种模式前两项均取消且无结果，第三项正常进入 `awaiting_retain`。调用前复核与发包仍有竞争窗口。
+- 用仓库的 `oc_jobs` 表、优先级索引和领取选择语句在 SQLite 3.53.1 复放交替到达的普通作业 A 和已就绪的派生作业 B、C。顺序从 `A0 B0 A1 B1 A2 B2 A3 B3 C0` 变为 `A0 B0 A1 C0 A2 B1 A3 B2 B3`。手工复核两种结构的查询，均为单表，仍在原事务领取。普通作业持续就绪时仍可阻塞派生作业。
+
+### 原有入库与负载检查
+
 2026-12-29，冻结 #283 `b33a1c02cca679f3c9a1bf71963b4a0c68161c0c`，复核代码和工具 `67c36bac1f85ee358b8cf863acf1c4fd2f30746d`。Linux x86-64 云测试机共享 4 核 CPU 配额、16 GiB 内存，进程文件描述符软限额 16384，Rust 1.98.0、Python 3.12。Origence 用 `cargo build --locked --offline --bin origence` 构建调试版，复编译 SHA-256 均为 `66f5440cb767ec55e87b45bd4f82181e9854a3fc6d535e320fc0adef01461e06`。AnySeek 3.4.1 固定 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`，独立进程复用下文 SHA-256 为 `8bd055be…1131aa` 的本机构建。每端独立新库、单 Worker，HTTP 管理入口创建三个工作区，样本取 `evals/retrieval/corpus.jsonl` 的生产发布、回滚、备份三条合成规则，回环模型按控制信号延迟并返回固定内容。无外部模型请求。
 
 - 暂停首个摘要，在 HTTP 请求取消作业或撤回来源得到确认后放行。两个后端原先每种操作均再发 8 次该文档的模型请求，修复后均为 0 次。作业已取消、资产读取 404、另一空间入库成功。该检查覆盖失效已可见时的后续请求，不保证复核与发包之间不存在竞争。

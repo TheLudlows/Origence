@@ -23,29 +23,38 @@ impl JobQueue for SqliteStore {
         .execute(&mut *tx)
         .await
         .map_err(sqlite_err)?;
-        // Walk ready scopes in a ring within each priority class. The cursor
-        // changes only on a committed claim. Keep large payloads out of sorting.
-        let mut cursor = self.last_claimed_scope.lock().await;
-        let claim_sql = if self.has_derived_schema {
-            "SELECT tenant_id, workspace_id, id FROM oc_jobs INDEXED BY oc_jobs_derived_priority \
-             WHERE state IN ('pending', 'retry_wait') AND NOT cancel_requested \
-               AND (next_retry_at IS NULL OR next_retry_at <= ?) \
-             ORDER BY (operation IN ('build_derived','replan_derived')), \
-                      (tenant_id, workspace_id) <= (?, ?), tenant_id, workspace_id, created_at, rowid LIMIT 1"
-        } else {
-            "SELECT tenant_id, workspace_id, id FROM oc_jobs \
-             WHERE state IN ('pending', 'retry_wait') AND NOT cancel_requested \
-               AND (next_retry_at IS NULL OR next_retry_at <= ?) \
-             ORDER BY (tenant_id, workspace_id) <= (?, ?), tenant_id, workspace_id, created_at, rowid LIMIT 1"
-        };
-        let row: Option<(Uuid, Uuid, Uuid)> = sqlite_db::query_as(claim_sql)
+        // Each class resumes after its own last committed claim. Keep large
+        // payloads out of sorting and use the priority index when present.
+        let mut cursors = self.claim_cursors.lock().await;
+        let query = if self.has_derived_schema {
+            sqlite_db::query_as(
+                "SELECT tenant_id, workspace_id, id, operation IN ('build_derived','replan_derived') AS derived \
+                 FROM oc_jobs INDEXED BY oc_jobs_derived_priority \
+                 WHERE state IN ('pending', 'retry_wait') AND NOT cancel_requested \
+                   AND (next_retry_at IS NULL OR next_retry_at <= ?) \
+                 ORDER BY derived, CASE WHEN derived THEN (tenant_id, workspace_id) <= (?, ?) \
+                                        ELSE (tenant_id, workspace_id) <= (?, ?) END, \
+                          tenant_id, workspace_id, created_at, rowid LIMIT 1",
+            )
             .bind(now)
-            .bind(cursor.0)
-            .bind(cursor.1)
+            .bind(cursors.derived.0)
+            .bind(cursors.derived.1)
+        } else {
+            sqlite_db::query_as(
+                "SELECT tenant_id, workspace_id, id, 0 FROM oc_jobs \
+                 WHERE state IN ('pending', 'retry_wait') AND NOT cancel_requested \
+                   AND (next_retry_at IS NULL OR next_retry_at <= ?) \
+                 ORDER BY (tenant_id, workspace_id) <= (?, ?), tenant_id, workspace_id, created_at, rowid LIMIT 1",
+            )
+            .bind(now)
+        };
+        let row: Option<(Uuid, Uuid, Uuid, bool)> = query
+            .bind(cursors.ordinary.0)
+            .bind(cursors.ordinary.1)
             .fetch_optional(&mut *tx)
             .await
             .map_err(sqlite_err)?;
-        let Some((tenant_id, workspace_id, job_id)) = row else {
+        let Some((tenant_id, workspace_id, job_id, derived)) = row else {
             tx.commit().await.map_err(sqlite_err)?;
             return Ok(None);
         };
@@ -67,8 +76,12 @@ impl JobQueue for SqliteStore {
         else {
             return Ok(None);
         };
-        *cursor = (tenant_id, workspace_id);
-        drop(cursor);
+        if derived {
+            cursors.derived = (tenant_id, workspace_id);
+        } else {
+            cursors.ordinary = (tenant_id, workspace_id);
+        }
+        drop(cursors);
         // Recovery payloads may include a complete publication plan. Decode
         // outside both the storage transaction and the async executor thread;
         // malformed JSON still reaches the Worker's ordinary failure path.
