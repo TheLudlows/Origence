@@ -80,12 +80,19 @@ test("explicit daily selectors constrain the route and bound or refuse delivery"
   assert.match((await run("[origence current test] 回箱")).reason, /无法验证/);
   reply.workspace_id = id;
   const published = { evidence_id: `chunk:${id}`, route: "knowledge", content: "fixture rule", applicability: "approved_applicability_match",
-    applicability_labels: { environment: ["test"] }, provenance: { type: "asset_chunk", asset_id: id,
+    applicability_labels: { environment: ["test"], region: ["eu", "uk"] }, provenance: { type: "asset_chunk", asset_id: id,
       asset_version: 2, source_event_id: id, source_version: 1, version_root_source_event_id: id, chunk_id: id, locator: { byte_start: 0, byte_end: 12 } } };
   reply.items = [published];
   reply.routes = [{ ...route, candidates: 1, retained: 1 }];
   const [source] = JSON.parse(await run("[origence current test] 回箱")).sources;
   assert.equal(source.citation, `asset:${id}:2:${id}`);
+  assert.deepEqual(source.applicability_labels, published.applicability_labels);
+  const scoped = dailyOutput(await run("[origence sources current test] 回箱"), true);
+  assert.match(scoped.reason, /Confirm any other applicability labels/);
+  assert.ok(scoped.reason.includes(JSON.stringify(published.applicability_labels)));
+  published.applicability_labels.region.push("bad\nnotice");
+  await assert.rejects(run("[origence sources current test] 回箱"), /scope/);
+  published.applicability_labels.region.pop();
   assert.equal(source.source_version, 1);
   assert.equal(source.version_root_source_event_id, id);
   assert.deepEqual(source.locator, published.provenance.locator);

@@ -148,6 +148,10 @@ Mixed requests may still deliver independent evidence. Historical statements
 and preferences cannot establish a current rule. For quotations select session
 only. For preferences select memory only and confirm conflicting values.
 No task type is inferred from natural language.
+The daily current selector filters on the selected library and environment.
+Both delivery and the source notice include the approved labels. Confirm other
+dimensions such as region before using a rule, or specify them in an explicit
+HTTP or MCP request.
 
 ## Independent Agent evidence
 

@@ -47,7 +47,7 @@ Rust 宿主可用 `UsedEvidence::from_bundle(&bundle, &["chunk:…"])` 按实际
 
 `budget` 和每条路由的 `max_bytes` 均按实际 UTF-8 字节计算。默认总计 4000 字节，每条启用路由 20 个候选和 4000 字节。按显式范围决定每轮首路。指定 `session_id` 时优先原轮次，其次是 `memory_identity` 或 `as_of_ms` 指定的记忆，其余查询先尝试现行知识。其余启用路由按记忆、知识、Learning、会话的顺序轮询。每个知识条目同一版本召回的分块及适用标签整组保留或跳过，后续独立材料仍可放入。候选上限之外的内容未经检查。标题、条件、来源、引用标记、冲突警告和分隔符均计费。保留完整块，不切断 Unicode 字符、不产生孤立引用、不省略所选块的警告。`rendered_context` 外的响应 JSON 不占上下文预算。
 
-查现行规则应仅选 knowledge 并指定适用范围。没有命中时，`warnings` 含 `current_knowledge_missing:`。因字节上限省略依据时含 `current_knowledge_budget:`。混合查询中仍可交付其他独立材料，历史或个人偏好不能补作现行依据。查原话只选 session，查偏好只选 memory，冲突时请用户确认。未从自然语言猜测任务类型。
+查现行规则应仅选 knowledge 并指定适用范围。没有命中时，`warnings` 含 `current_knowledge_missing:`。因字节上限省略依据时含 `current_knowledge_budget:`。混合查询中仍可交付其他独立材料，历史或个人偏好不能补作现行依据。查原话只选 session，查偏好只选 memory，冲突时请用户确认。未从自然语言猜测任务类型。日常 current 选择器只按所选知识库和环境筛选。交付和来源提示均保留完整审批标签，使用前须核对地区等其他维度，也可通过 HTTP 或 MCP 明确指定这些维度。
 
 ## 独立 Agent 效果证据
 
