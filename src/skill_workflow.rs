@@ -2,7 +2,7 @@
 use crate::{
     client::HostClient,
     error::{AppError, Result},
-    skill::{SkillCandidateInput, SkillReviewInput, SkillTarget},
+    skill::{SkillCandidateInput, SkillPackage, SkillReviewInput, SkillTarget},
     skill_candidate::{SelectedExperience, selected_basis},
 };
 use clap::{Parser, Subcommand};
@@ -12,8 +12,10 @@ use serde_json::{Value, json};
 use std::{io::Read, path::PathBuf};
 use uuid::Uuid;
 
+mod project;
+
 #[derive(Parser)]
-#[command(about = "Explicit selected-experience Skill drafting and review; never auto-publishes")]
+#[command(about = "Draft, review and install explicitly selected Skills")]
 pub struct SkillCli {
     #[arg(
         long,
@@ -59,6 +61,14 @@ enum Command {
     Review { review_id: Uuid },
     /// Explicitly publish the exact approved packet, subject to live permission/source checks.
     Publish { review_id: Uuid, digest: String },
+    /// Find authorized published Skills by name or task description.
+    Discover {
+        query: String,
+        #[arg(long)]
+        limit: Option<usize>,
+    },
+    /// Manage exact approved versions in the current project. Refresh before each new session.
+    Project(project::Project),
     /// Fetch an exact online package; source/Skill withdrawal denies subsequent fetches.
     Package { skill_id: Uuid, version: u32 },
     /// Withdraw one online version. Does not remove exported offline copies.
@@ -67,14 +77,26 @@ enum Command {
 
 impl SkillCli {
     pub async fn run(self) -> Result<Value> {
-        let token = std::env::var("OC_API_KEY").map_err(|_| AppError::Unauthorized)?;
-        let client = HostClient::new(&self.server_url, token)?;
+        let client = std::env::var("OC_API_KEY")
+            .map_err(|_| AppError::Unauthorized)
+            .and_then(|token| HostClient::new(&self.server_url, token));
         match self.command {
+            Command::Project(project) => project.run(client).await,
+            Command::Discover { query, limit } => {
+                client?
+                    .call(
+                        Method::POST,
+                        "/v1/skills/discover",
+                        Some(&json!({"query":query,"limit":limit})),
+                        None,
+                    )
+                    .await
+            }
             Command::AssetSource { asset_id, version } => {
                 if version <= 0 {
                     return Err(AppError::Invalid("positive exact version required".into()));
                 }
-                let value = client
+                let value = client?
                     .call(
                         Method::GET,
                         &format!("/v1/assets/{asset_id}?version={version}"),
@@ -96,7 +118,7 @@ impl SkillCli {
             } => {
                 let selection: SelectedExperience = read_input(input).await?;
                 let candidate = selection.candidate()?;
-                client
+                client?
                     .call(
                         Method::PUT,
                         &format!("/v1/skill-candidates/{candidate_id}"),
@@ -106,7 +128,7 @@ impl SkillCli {
                     .await
             }
             Command::Candidate { candidate_id } => {
-                client
+                client?
                     .call(
                         Method::GET,
                         &format!("/v1/skill-candidates/{candidate_id}"),
@@ -124,6 +146,7 @@ impl SkillCli {
                 skill_id,
                 version,
             } => {
+                let client = client?;
                 let current = client
                     .call(
                         Method::GET,
@@ -159,7 +182,7 @@ impl SkillCli {
                     .await
             }
             Command::Review { review_id } => {
-                client
+                client?
                     .call(
                         Method::GET,
                         &format!("/v1/skill-reviews/{review_id}"),
@@ -169,7 +192,7 @@ impl SkillCli {
                     .await
             }
             Command::Publish { review_id, digest } => {
-                client
+                client?
                     .call(
                         Method::POST,
                         &format!("/v1/skill-reviews/{review_id}/publish"),
@@ -179,17 +202,10 @@ impl SkillCli {
                     .await
             }
             Command::Package { skill_id, version } => {
-                client
-                    .call(
-                        Method::GET,
-                        &format!("/v1/skills/{skill_id}/versions/{version}/package"),
-                        None,
-                        None,
-                    )
-                    .await
+                Ok(json!(fetch_package(&client?, skill_id, version).await?))
             }
             Command::Withdraw { skill_id, version } => {
-                client
+                client?
                     .call(
                         Method::DELETE,
                         &format!("/v1/skills/{skill_id}/versions/{version}"),
@@ -200,6 +216,24 @@ impl SkillCli {
             }
         }
     }
+}
+
+async fn fetch_package(client: &HostClient, skill_id: Uuid, version: u32) -> Result<SkillPackage> {
+    let value = client
+        .call(
+            Method::GET,
+            &format!("/v1/skills/{skill_id}/versions/{version}/package"),
+            None,
+            None,
+        )
+        .await?;
+    let package: SkillPackage = serde_json::from_value(value)
+        .map_err(|_| AppError::Unavailable("invalid Skill package".into()))?;
+    package.validate()?;
+    if package.manifest.skill_id != skill_id || package.manifest.version != version {
+        return Err(AppError::Conflict("unexpected Skill ID or version".into()));
+    }
+    Ok(package)
 }
 
 async fn read_input<T: DeserializeOwned + Send + 'static>(path: PathBuf) -> Result<T> {

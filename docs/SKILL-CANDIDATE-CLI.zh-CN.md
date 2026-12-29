@@ -65,12 +65,37 @@ origence-skill publish REVIEW_UUID EXACT_PACKET_DIGEST
 
 提交时，服务端在读取后再次检查当前修订。并发编辑会阻止提交。审阅包只包含生成的包、选定依据以及审阅和目标标识。审阅不授予访问原始归档的权限。发布是独立步骤，再次检查当前修订、凭据、来源与摘要权威。已审阅方法在显式发布前仍是提议，其指令不授予工具执行权限，也不能证明自报结果真实。
 
+## 在项目使用已发布版本
+
+进入可信、私有的项目根目录。通过现有密钥管理方式配置 `OC_SERVER_URL` 和有权读取发布工作区的 `OC_API_KEY`。先检查返回的工作区、指令、引用文件和版本。安装使用 `package` 返回的**包级** `digest`，请与审阅包摘要、各文件的 SHA-256 区分。
+
 ```sh
+origence-skill discover "报销审核" --limit 5
 origence-skill package SKILL_UUID 1
-origence-skill withdraw SKILL_UUID 1
-# Subsequent online package fetch now fails.
+origence-skill project codex install SKILL_UUID 1 PACKAGE_DIGEST
+origence-skill project claude install SKILL_UUID 1 PACKAGE_DIGEST
 ```
 
-撤回来源也会拒绝在线获取。已下载的离线副本由调用方管理。离线副本无法远程清理或立即收回。此次没有新增原生客户端加载、自动发布、共享导航、结构迁移。
+按需选择客户端。[Codex](https://developers.openai.com/codex/skills/) 使用 `.agents/skills/NAME/`，[Claude Code](https://code.claude.com/docs/en/skills) 使用 `.claude/skills/NAME/`。安装文件是明文。每个项目的每个客户端最多固定同一工作区的 16 个包。`.origence/skills/CLIENT/` 保存清单和摘要，不保存 Key。安装前把这些本地目录排除在版本控制、共享构建和同步范围外。操作期间关闭相关客户端，避免其他程序同时写入。在其他目录操作时，把 `--dir PATH` 放在客户端名之后。
+
+**每次开启受管新会话前都要刷新。** 在项目根目录运行对应命令，仅在成功后启动客户端。在新会话里用 Codex 的 `$NAME` 或 Claude Code 的 `/NAME` 显式调用。加载、上下文限制和执行权限由客户端控制，所需 MCP 工具另行配置。下载或写入文件成功不能证明实际调用。
+
+```sh
+origence-skill project codex refresh && codex
+origence-skill project claude refresh && claude
+```
+
+刷新先停用受管文件，再逐个在线重新授权下载固定版本。全部通过清单、包及每个文件的校验后才重新启用。刷新不会自动选新版本。服务离线、Key 吊销、版本撤回或来源失效都会阻止启动。固定记录在中断后保留。恢复访问后重试 `refresh`，或离线移除失效记录，再刷新其余包。文件冲突或写入中断可能留下部分文件。遇到任何错误都应停止启动。若发现手动修改、额外文件或链接，先检查并保留自己的工作，再重试。同一客户端有并发写操作时，等前一个完成再重试。
+
+```sh
+origence-skill project codex list
+origence-skill package SKILL_UUID 2
+origence-skill project codex install SKILL_UUID 2 NEW_DIGEST --replace PACKAGE_DIGEST
+origence-skill project codex remove SKILL_UUID NEW_DIGEST
+```
+
+把客户端名换成 `claude` 即可对 Claude Code 操作。升级和回退都要提供当前固定摘要，目标版本仍须在线授权。若 Skill 改名，先移除旧记录。重复安装相同版本会重新验证权限。`list` 和 `remove` 支持离线操作。列表只表示固定意图，移除本地副本不改变服务端发布状态。有权撤回的发布者可另行执行 `origence-skill withdraw SKILL_UUID 1`，阻止此后下载版本 1。
+
+刷新由用户显式触发，无后台代理或启动钩子。直接打开客户端仍可能读到上次的文件。服务端撤回不能清除既有上下文、独立副本或离线文件。应关闭旧会话，在**每个项目的每个客户端**分别刷新或移除。
 
 测试结果及验收范围见 [Issue 88 历史验证](https://github.com/TheLudlows/Origence/blob/a56246406a0688f646a45a85cc2954fb14a8d28a/docs/validation/issue-88-skill.md)。
