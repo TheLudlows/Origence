@@ -14,7 +14,7 @@ or background orchestrator. Deterministic fixtures establish engineering behavio
 they do not establish factual truth, real-model quality, or Agent benefit.
 
 The caller explicitly submits `experience.session_id` and a stable `improve_id`
-with nonempty applicability conditions through [Retain](memory-consolidation.md).
+with nonempty applicability conditions through [Retain](memory-consolidation.en.md).
 The current logical key must own that private session. The model cannot
 broaden conditions. Positive feedback is evidence of usefulness, never proof of
 truth. Untrusted turn text, feedback and model responses cannot grant authority.

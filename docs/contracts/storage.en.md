@@ -8,6 +8,23 @@ This page defines the data semantics the current code must preserve. See [implem
 
 Local mode uses the Rust SDK to open `OC_DATA_DIR/anyseek` in the host process. Cloud mode configures a remote endpoint and service credential. Both route from authenticated `Scope` to the tenant_id canonical UUID string and a `ws_<workspace_id.simple()>` collection. There is no default namespace, collection setting, or cross-workspace fallback. Remote data requests use `X-AnySeek-Tenant = tenant_id` and `apikey`. Startup opens the local Catalog or checks remote connectivity and credentials, and verifies workspace collections with existing publications. On first use, a new workspace creates a collection using fixed schema. Verify unknown creation outcomes through strict readback. A missing or incompatible published collection or changed analysis digest fails rather than serving an empty collection. Origence still authoritatively checks candidate scope, source, and version. The `origence-content-backend-v2` binding pins target, routing, model space, and analysis digest on first use. It contains no credential. Refuse to open a directory with publications and no initialized digest. AnySeek neither stores nor issues tenant keys.
 
+<a id="adapter-gate"></a>
+## Adapter requirements before backend replacement
+
+**Decision.** Keep AnySeek `3.4.1` (`8b535a7e8d305b1b6c3fbe81070b7c4589690eba`) pinned in [Cargo.toml](../../Cargo.toml) and [Cargo.lock](../../Cargo.lock). [Embedded](../../src/storage/anyseek/local.rs) calls `read_groups`, `replace_group` and `withdraw_group`. [Remote](../../src/storage/anyseek.rs) uses `/api/v1/index/{id}/group/{read,replace,withdraw}`. Judge any v2-only candidate against the existing [group protocol and recovery](../design/current-implementation.en.md#anyseek-p1-group-protocol) and [private archive](../../src/storage/anyseek/private_archive.rs). Changing a URL or dependency cannot establish equivalence. Keep the pin to protect original Q&A and prevent partial document delivery.
+
+**Minimal mapping.** Business identity is a scoped item and pinned version or a private turn. Check source version, index generation and business version independently. A collection UID binds a physical instance. Name reuse or alias changes cannot silently rebind it. Use DocID only as a conditional token for a record revision within that instance. Never use it as a citation, group version or idempotency key. Atomic batches, multi-get and row conditions alone cannot prove complete group membership and version at one cut.
+
+| Inject on fresh databases through both SDK and HTTP | Required equivalent observation |
+| --- | --- |
+| First write, replacement, oversize or interrupted write | One group per immutable version. Commit all chunks, summaries and projections atomically. Private turn body and search members become visible together. Never split into partial successes. |
+| Concurrent replacement during read, missing, duplicate or foreign members, UID change | Read group identity, version and complete membership at one cut. Distinguish absence, versioned empty and unavailable. Check text, source, locator, vector profile and graph anchor. Reject mixed generations. Pages can use distinct cuts. |
+| Stale CAS, partial or repeated withdrawal and delayed writes | Guard exact member removal or replacement with expected group version. Preserve survivors and required graph anchors. Conflicts change nothing. SQLite hides withdrawn data before cleanup. Cleanup cannot resurrect it. |
+| Lost or expired receipt, changed request under one key, restart | Bind operation identity, request digest and CAS. Reject parameter changes. An old receipt proves only a past commit. Confirm only after matching the current complete group to the frozen plan. Only a live job facing a safely rebuildable empty group may rebuild under the original epoch and current CAS. Other unknown outcomes stay unavailable. Never retry blindly with a new ID. |
+| Interrupt after Blob persistence, pending ledger, external commit or final commit | Restore the paired, stopped, same-version stores. Compare original hashes, SQLite sources and owners, AnySeek members and projections. Require final authorization, job, source and version checks before visibility. Reject mismatches without reinterpreting history or migrating old directories. |
+
+Extend the [backend checks](../../tools/anyseek_smoke.py) and [archive checks](../../tools/private_archive_smoke.py) for missing fault cases. Compare visible text, pinned citations, denials, error classes and retries for identical inputs through an independent Rust caller and HTTP/MCP. Require equivalent service authentication and tenant isolation. Keep the pin if any evidence is missing. Do not build a transaction coordinator.
+
 ## SQLite and minimal metadata
 
 Authority data and jobs use bundled SQLite 3.54.1 (rusqlite 0.43.0, defaults off and bundled enabled), with no ORM or separate async database dependency. `SqliteStore` / `SqliteTx` are the only local relational implementation. Engine marker is `origence-sqlite-v2`. The old engine has no adapter, alias, or fallback path.
@@ -22,7 +39,7 @@ Persist only business facts, authorization evidence, and recovery state that can
 
 - The adapter calculates and stores version and chunk `content_hash` from the original UTF-8 bytes, binding immutable AnySeek text. The host rehashes on read. A version joins chunks in ordinal order without another complete text copy. HTTP and Skill evidence hash fields are unchanged.
 - The publication ledger uses its existing complete primary key for idempotent registration. It no longer stores a concatenated `idempotency_key` or makes the Worker carry the redundant string. External publication retains frozen plans and original operation epoch.
-- Command request digests, private Run/Skill snapshot digests, original-file hashes, parser/model provenance, frozen retrieval terms, and owner/index/ledger each support validation or recovery and cannot be removed as duplicates.
+- Command request digests, Skill review packet digests, original-file hashes, parser/model provenance, frozen retrieval terms, and owner/index/ledger each support validation or recovery and cannot be removed as duplicates.
 
 Writable connections explicitly use WAL, `synchronous=FULL`, foreign keys, and a 5-second busy timeout. Each pool has at most five exclusive leases. Synchronous SQLite I/O runs on ordered blocking connection threads. Cancelling an await cannot hard-stop SQL. Later operations reject that lease, while queued rollback runs after the original operation and returns the connection. Shutdown waits for leases, rollback, and handles before releasing the host lock, with no additional durable Worker. An issued COMMIT may complete without caller confirmation. Check the original idempotency key and durable state to resolve uncertainty. Await cancellation cannot undo committed data.
 
@@ -32,7 +49,7 @@ With the host stopped and no nonempty WAL, read-only admission uses an immutable
 
 Each `origence-content-sha256-v1` Record represents one chunk. `payload` is stored unindexed JSON with original UTF-8 text, full locator, optional summary, and model version. The same Record supplies `terms`, a dedicated `summary_terms` field, vector, and graph to their retrieval branches. SQLite removes the `oc_summaries` table and separate summary owners. Summary model versions live in the chunk payload.
 
-SQL retains source and visibility locators, Run/Skill receipts, and recovery metadata.
+SQL retains source and visibility locators, archive proofs and Skill review records, and recovery metadata.
 Private AnySeek collections hold complete Q&A, the turn directory, and search fields. SQLite
 holds workspace and logical-key ownership, session sequence allocation, command receipts, and
 proofs for actual dependencies. AnySeek deletes each body and its index as one group and retains the
@@ -60,7 +77,7 @@ Parse AnySeek payload outside transactions and compare chunk hash and full locat
 | artifact owner | Exact source/version ownership of an artifact. Shared artifacts may have multiple owners. |
 | index entry | Index readiness and dimension for artifact, field, profile, and generation |
 | publication ledger | External publication status and recovery identity for source, version, surface, and generation |
-| Private session / Run / Skill | Logical-key ownership, immutable events and revisions, designated review credentials, and published versions |
+| Private session / Skill | Logical-key ownership, immutable events and revisions, designated review credentials, and published versions |
 
 `index entry` and `publication ledger` have distinct keys, states, and lifecycles. They cannot substitute for each other. ready plus committed does not establish visibility. Reads still check permissions, current content item version, sources, owner, and semantic snapshot or Learning supports. Job generation, business version, model profile, and execution run_token are independent identities.
 

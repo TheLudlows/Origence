@@ -66,3 +66,15 @@ candidate/review/publication endpoints. Selected basis is revision-bound in a
 private notes envelope; submitting a different basis for that envelope conflicts
 until the owner appends a candidate revision. No private supports are auto-copied,
 no model is required, and saving never submits, approves or publishes.
+
+<a id="skill-evolution"></a>
+## From one correction to the next task (target acceptance)
+
+**Establish value first.** Ratings describe usefulness. They cannot establish truth or change ranking directly. Check the error, exact version and independently verified outcome after correction. Use [explicit Improve](learning.md) to freeze feedback, validate literal support and separately verify applicability. Skip turns with unknown usage. Learning stays private to the original key and becomes ineligible when support fails. Keep individual preferences in memory and policy changes in knowledge. Draft only methods with repeatable steps and checkable outcomes under matching conditions.
+
+1. The owner selects one authorized, verified experience version and digest. Draft privately with the existing CLI. Include preconditions, steps, counterexamples, stop conditions and verifiable results. Describe changes from the prior version, reasons and unresolved failures. Confirm each disclosure.
+2. Use [existing review and publication](../../src/storage/sqlite/skill.rs). The deployment administrator checks the selected packet. The owner or administrator separately publishes an immutable version. Changes require fresh approval. Tool calls remain subject to host and business permissions. A Skill cannot consent for a user.
+3. Give an unseen variant to the other client in a new session. Check discovery, authorized download, native load, execution of steps and completion separately. Match version and package digest to native records or independently verifiable inputs. Compare against no package and the prior version for repeated mistakes, rescues, regressions and time. Download, self-report or unconfirmed loading cannot establish verified reuse. [Per-case evaluation](../Origence_效果评估与对比标准.en.md#versioned-evaluation)
+4. Block new downloads of the version after withdrawal or support invalidation. If clients repeatedly reload stale copies, require a managed adapter to verify scope, version, digest and sources online before every load and stop on failure. Existing offline copies and content already in context cannot be reliably recalled.
+
+**Trigger for automatic proposals.** Only after independent tasks demonstrate benefits and repeated drafting costs significant time, generate private candidate diffs from owner-selected related corrections and counterexamples. Deduplicate by base version, evidence and policy. Measure edits, acceptance, review time and regressions on unseen tasks. Stop on missing evidence, unresolved counterexamples or invalid sources. Never automatically submit, approve, publish or execute.

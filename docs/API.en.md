@@ -14,7 +14,7 @@ Existing command-style mutations need a 1–200 ASCII character `Idempotency-Key
 
 ## Private sessions and Skills
 
-`GET /v1/session` returns `{tenant_id,workspace_id,key_id,session_id}` and resolves a private session for the workspace and logical Key. The turn, feedback, and Improve endpoints use the archive of the current logical Key. Published Learning text and conditions are available for retrieval in the same workspace. Private archive, Improve, and support record pointers are returned only to their logical Key. The member rotates their own active credential using `POST /v1/key/rotate`. The replacement retains the original logical Key and workspace and revokes the old credential. Clients use the same private boundary through [`context_session` / `context_turn_archive` / `context_turn_get`](CLIENTS.en.md).
+`GET /v1/session` returns `{tenant_id,workspace_id,key_id,session_id}` and resolves a private session for the workspace and logical Key. The turn, feedback, and Improve endpoints use the archive of the current logical Key. Published Learning text and conditions stay private to their owning logical Key. Private archive, Improve, and support record pointers are returned only to their logical Key. The member rotates their own active credential using `POST /v1/key/rotate`. The replacement retains the original logical Key and workspace and revokes the old credential. Clients use the same private boundary through [`context_session` / `context_turn_archive` / `context_turn_get`](CLIENTS.en.md).
 
 | Skill endpoint | Input and result |
 | --- | --- |
@@ -54,14 +54,6 @@ EvidenceBundle `retrieval` may include `context_query_embedding`. It captures on
 
 Diagnostics belong to the current response. For a dated memory view, use `POST /v1/context` or MCP `recall`.
 
-## Knowledge document environments
-
-Authors set `document.applicability_labels` on the review draft. It maps each dimension to one or more allowed values, for example `{"environment":["production","staging"],"region":["cn"]}`. Each document may have up to 16 dimensions, with 1–16 unique values per dimension. Keys and values are exact lowercase ASCII tokens of up to 64 bytes. They start with a letter or digit and may also contain `-` and `_`. Wildcards are unsupported. Split a manual when its sections apply in different circumstances. The author selects the labels explicitly. Classification, document prose, and access controls have their own contracts.
-
-The approval digest binds the complete label map to the exact revision. Successful explicit publication activates it for the new version and source. Direct writes cannot set approved labels or replace a currently annotated document. Creating or editing a review for a tagged current version requires the complete map. Omission or `null` returns 422 and preserves the draft and current version. Send the existing map to retain it or `{}` to intentionally clear every label after approval and explicit publication. A review reads back `null` for an unspecified choice and `{}` for a deliberately empty choice. Fixed historical reads continue to enforce authorization and source validity and expose the labels approved for that version.
-
-HTTP and MCP Search, Resolve, and EvidenceBundle accept optional `applicability_labels`. The filter `{"environment":["production","staging"],"region":["cn"]}` requests a document that applies in production or staging, and in cn. At least one value must match in every requested dimension. A missing dimension fails the filter. Omission or `{}` preserves ordinary retrieval. A nonempty filter delivers evidence only from authorized current published knowledge with a valid source. Bundle uses the knowledge route. Scoped results carry the approved `applicability_labels`, and Bundle sets the item's `applicability` to `approved_applicability_match`. Workspace, library, and Key protections still apply. The console offers production, staging, and test environment choices, displays other labels, and preserves them during ordinary revision edits.
-
 ## Unified AnySeek retrieval
 
 A workspace's full-text, vector, and one-hop graph candidates use one AnySeek collection. The adapter encodes Origence's pretokenized text as fixed SHA-256 terms and preserves AND semantics. Origence generates vectors, and the directory binding fixes the model profile and dimension. AnySeek stores published chunk text and summaries. SQLite holds permissions, published versions, sources, and content hashes. Blob preserves original files. Origence verifies text, permissions, versions, and sources before return.
@@ -88,7 +80,7 @@ The old standalone graph storage API and graph traversal were removed. `StorageE
 
 ## Roles
 
-A workspace can issue multiple member Keys. Each logical member has one active credential. Authentication returns `role: "workspace"`. Members read published content in their workspace and maintain content they created. Private archives, feedback and unconfirmed candidates are scoped to the member. The sole deployment administrator can select and inspect any workspace in the deployment. The source endpoint rejects withdrawal of original archived turns.
+A workspace can issue multiple member Keys. Each logical member has one active credential. Authentication returns `role: "workspace"`. Members can read their own memories and published workspace knowledge, create content and correct their own knowledge and memory. Archives, feedback, memories and experiences are isolated by logical member. The sole deployment administrator can inspect and withdraw content in a selected workspace but cannot create ownerless memories. Use exact memory IDs for the same identity under multiple owners. The source endpoint rejects withdrawal of original archived turns.
 
 ## Endpoints
 
@@ -252,7 +244,7 @@ The Node.js UI uses these and the HTTP endpoints below. It never opens databases
 | `POST /v1/memories/identified` | `{identity:{subject:{kind,stable_id},predicate,context:{}},content}` → `asset_id` / `source_event_id` / `job_id`. The same scoped identity reuses the content item. `conflict` indicates an existing version. |
 | `POST /v1/memories/semantic` | Write a fact using a registered property, an explicit operation, and a source quote. Determinate facts check the expected version. |
 | `POST /v1/memories/lookup` | Complete `{subject,predicate,context:{}}`, readable with a Workspace Key. Returns the same current published view as `GET /v1/assets/{id}`. No Idempotency-Key or content item creation. |
-| `POST /v1/memories/retain` | Entry point for memory writes in new Agent integrations. Submit fact text, confirm a selected private archive candidate, request verification of feedback from your private session, or submit an experience with human confirmation or a pinned document version. Returns a job receipt. [Long-term memory contract](contracts/memory-consolidation.md) |
+| `POST /v1/memories/retain` | Entry point for memory writes in new Agent integrations. Submit fact text, confirm a selected private archive candidate, request verification of feedback from your private session, or submit an experience with human confirmation or a pinned document version. Returns a job receipt. [Long-term memory contract](contracts/memory-consolidation.en.md) |
 | `POST /v1/memories/long-term/lookup` | Read a fact by complete identity with `{identity,version?,as_of_ms?}`. MCP uses `context_memory_recall` for the same lookup. |
 | `GET /v1/memories/long-term/{id}` | Read a fact by ID. Optional `version` and `as_of_ms` query parameters select the revision and business time. |
 | `POST /v1/captures/semantic` | `{content,targets:[{identity}]}` → source/job. Bounded model classification reuses memory semantics, described below. |
@@ -474,7 +466,7 @@ Locators use the original source and byte ranges from memory semantics. New extr
 
 ## Session archiving and idempotent feedback
 
-Callers explicitly submit SessionTurn archives. `state:"archived"` confirms archival and `state:"recorded"` confirms feedback. Use Retain to [submit experience directly](contracts/memory-consolidation.md#写入) or [derive Learning from feedback](#use-retain-to-derive-learning-from-feedback).
+Callers explicitly submit SessionTurn archives. `state:"archived"` confirms archival and `state:"recorded"` confirms feedback. Use Retain to [submit experience directly](contracts/memory-consolidation.en.md#writes) or [derive Learning from feedback](#use-retain-to-derive-learning-from-feedback).
 
 Reading and writing archive turns and feedback require the Workspace Key. `session_id` must be bound to the authenticated logical key. Tenant, workspace, and logical key are authentication-derived. Reads, writes, and retries recheck credential validity. session_id, turn_id, feedback_id, and evidence UUIDs must be non-nil. POST requires `Idempotency-Key`. Unknown fields, missing required fields, and unknown enum values are rejected.
 
@@ -545,7 +537,7 @@ New databases only. Existing extraction configuration provides proposals and ind
 
 - Send `{"experience":{"session_id":"<private session UUID>","improve":{"improve_id":"<operation UUID>","conditions":["staging releases only"],"max_feedback":32}}}` to `POST /v1/memories/retain` with a Workspace Key and `Idempotency-Key`. MCP `context_memory_retain` takes the same `experience` and an `idempotency_key`. `improve_id` must be a non-nil UUID. Reuse the same payload on retry. `conditions` requires 1–8 distinct nonblank entries of up to 256 UTF-8 bytes each. `max_feedback` defaults to 32 and accepts 1–32.
 - `GET /v1/improvements/{improve_id}` (Workspace Key). Returns status, parent job, frozen watermark, counts, persisted proposal/verification state, Learning child jobs, and safe errors. Frozen Q&A and raw model responses are omitted. These administrative fields remain readable after dependency withdrawal.
-- `GET /v1/learnings/{learning_id}` (original logical key only). Returns still-valid published Learning with public statement, conditions, and private support pointers without original Q&A quotes. The owning logical key can reuse the content and conditions through Search/Bundle; workspace sharing requires knowledge promotion.
+- `GET /v1/learnings/{learning_id}` (original logical key only). Returns still-valid published Learning with its statement, conditions, and private support pointers without original Q&A quotes. The owning logical key can reuse the content and conditions through Search/Bundle; workspace sharing requires knowledge promotion.
 
 Feedback uses a monotonic workspace-transaction feedback_sequence. Identity remains tenant/workspace/principal/feedback_id. Equal or backward timestamps do not affect batching. A freeze contains up to 32 feedback entries and 128 KiB JSON. An oversized first entry fails without consuming the watermark. Each fully serialized proposal or verification model request is also capped at 128 KiB. A verification request that exceeds it after adding candidates fails before sending and without consuming the watermark. Cancel and retry with a smaller batch. Turns invalid at freeze keep only skip IDs, without hidden text. At most one accepted/publishing run per session. Repeating a command or improve_id reuses its domain result and changed requests return 409.
 
@@ -560,6 +552,14 @@ Learning is independent knowledge without a memory identity. Each chunk's locato
 All support turns must be wholly valid, including actual citations not selected by a candidate, exact historical versions, root sources, and all original semantic-memory member sources. Recheck on proposal/plan replay, indexing, final commit, search, get, resolve, graph, and original-source reads. Candidate budgets apply after invalidation filtering. If a Learning is supported by turns referring to another Learning, transitive validation is capped at 64 distinct Learning/turn nodes. Cycles or over-limit chains fail without truncation. Withdrawal hides immediately before asynchronous cleanup. New versions and restore cannot resurrect invalid historical support.
 
 Deterministic fixtures establish engineering flow only. Real verification accuracy, fact quality, and Agent gains require independent acceptance. See EvidenceBundle below for unified context. Real Agent comparisons remain separate.
+
+## Knowledge document environments
+
+Authors set `document.applicability_labels` on the review draft. It maps each dimension to one or more allowed values, for example `{"environment":["production","staging"],"region":["cn"]}`. Each document may have up to 16 dimensions, with 1–16 unique values per dimension. Keys and values are exact lowercase ASCII tokens of up to 64 bytes. They start with a letter or digit and may also contain `-` and `_`. Wildcards are unsupported. Split a manual when its sections apply in different circumstances. The author selects the labels explicitly. Classification, document prose, and access controls have their own contracts.
+
+The approval digest binds the complete label map to the exact revision. Successful explicit publication activates it for the new version and source. Direct writes cannot set approved labels or replace a currently annotated document. Creating or editing a review for a tagged current version requires the complete map. Omission or `null` returns 422 and preserves the draft and current version. Send the existing map to retain it or `{}` to intentionally clear every label after approval and explicit publication. A review reads back `null` for an unspecified choice and `{}` for a deliberately empty choice. Fixed historical reads continue to enforce authorization and source validity and expose the labels approved for that version.
+
+HTTP and MCP Search, Resolve, and EvidenceBundle accept optional `applicability_labels`. The filter `{"environment":["production","staging"],"region":["cn"]}` requests a document that applies in production or staging, and in cn. At least one value must match in every requested dimension. A missing dimension fails the filter. Omission or `{}` preserves ordinary retrieval. A nonempty filter delivers evidence only from authorized current published knowledge with a valid source. Bundle uses the knowledge route. Scoped results carry the approved `applicability_labels`, and Bundle sets the item's `applicability` to `approved_applicability_match`. Workspace, library, and Key protections still apply. The console offers production, staging, and test environment choices, displays other labels, and preserves them during ordinary revision edits.
 
 ## EvidenceBundle for unified context
 

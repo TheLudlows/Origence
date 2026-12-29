@@ -1,6 +1,22 @@
 # Origence · 当前验证
 
-更新于 2026-12-11。按主题保留最近一次有记录的验证；每项结果仅对应所列环境和基线。当前能力与验收缺口见 [STATUS](STATUS.md)，旧记录见[清理前的固定版本](https://github.com/TheLudlows/Origence/blob/f41e27a41c5bf57d39510e67f7a2ab98a1339c78/docs/VALIDATION.md)。
+更新于 2026-12-29。按主题保留最近一次有记录的验证；每项结果仅对应所列环境和基线。当前能力与验收缺口见 [STATUS](STATUS.md)，旧记录见[清理前的固定版本](https://github.com/TheLudlows/Origence/blob/f41e27a41c5bf57d39510e67f7a2ab98a1339c78/docs/VALIDATION.md)。
+
+## 可信上下文与经验复用设计复核
+
+2026-12-29，基于 main `884e0786ee980ccc33dccf5c38368669b2626ecb`，Linux x86-64、Rust 1.98.0。只改文档。Pandoc 3.1.11.1 按 GFM 解析，核对双语章节、表格、示例、相对链接、锚点和固定提交引用，JSON 与 Shell 示例通过语法检查。`git diff --check`、格式检查与 Clippy 通过。
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --offline --all-targets -j 2 -- -D warnings
+cargo test --locked --offline -j 2 --test local --test memory-consolidation --test skill-workflow -- --test-threads=2
+python3 tools/directory_sync_smoke.py --binary target/debug/origence
+python3 -m unittest discover -s evals -p 'test_*.py'
+python3 -m unittest discover -s evals/agent -p 'test_*.py'
+python3 -m unittest discover -s evals/pilot -p 'test_*.py'
+```
+
+Rust 三个目标分别通过 216、7、2 项。目录同步在临时新库和嵌入式后端通过合成回环检查。Python 三次发现分别通过 44、33、52 项，发现范围有重叠。以上只验证基线和工具。本轮未验证 Windows、独立服务等价性、新后端适配、真实模型效果或客户端未见任务，未使用生产数据。自动私有归纳和扩展引用等提案尚未实现，正式试点与独立签认仍为 `NOT_RUN`。
 
 ## 控制台上下文与知识视图合并复验
 

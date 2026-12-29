@@ -2,7 +2,7 @@
 
 **English** · [简体中文](current-implementation.md)
 
-Product and storage boundaries reviewed against main `d4867aa` on 2026-11-27. See [API](../API.en.md) for contracts, [OPERATIONS](../OPERATIONS.en.md) for operation and recovery, [STATUS](../STATUS.en.md) for progress, and [VALIDATION](../VALIDATION.md) for acceptance. A1–A6 numbers and explicit anchors are retained for source-code references. Historical designs are in Git. The [architecture plan](agent-data-foundation.en.md) describes first-release goals and acceptance contracts.
+Product and storage boundaries reviewed against [main `884e078`](https://github.com/TheLudlows/Origence/tree/884e0786ee980ccc33dccf5c38368669b2626ecb) on 2026-12-29. See [API](../API.en.md) for contracts, [OPERATIONS](../OPERATIONS.en.md) for operation and recovery, [STATUS](../STATUS.en.md) for progress, and [VALIDATION](../VALIDATION.md) for acceptance. A1–A6 numbers and explicit anchors are retained for source-code references. Historical designs are in Git. The [architecture plan](agent-data-foundation.en.md) describes first-release goals and acceptance contracts.
 
 ## 1. Product scope
 
@@ -25,7 +25,6 @@ flowchart TD
     K --> A
     K --> E[Explicit package export]
     E --> C
-    O --> A
     W[Single Worker] --> A
     W --> B[Blob original files]
     W --> R[RetrievalStore]
@@ -103,7 +102,7 @@ One atomic AnySeek group commits a new private turn's body, directory data, and 
 The console thread catalog uses the grouping ID, client type, and archive sequence saved in the final archive proof transaction. Reading a thread loads the AnySeek bodies outside the transaction and rechecks archive scope, group membership, sequence, and source proofs before delivery.
 
 <a id="anyseek-p1-group-protocol"></a>
-#### AnySeek group protocol requirements for P1
+#### Group protocol in the pinned AnySeek revision
 
 The pinned SDK and HTTP API expose group replacement, version lookup, and group reads at one cut. Origence uses group reads for individual private turns and paging. Regular publication recovery and cleanup also read the group version and complete membership at one cut. Recovery compares the members with the saved plan. Cleanup verifies that the previously discovered records still belong to the group and protects its graph anchor. Partial withdrawal submits the exact Record IDs with the group version as the CAS. On an explicit `group_withdrawal_unsupported` response it atomically replaces the group with its retained members at the original version. Clearing a whole group still uses group replacement. Rejection, conflict, and unknown outcomes keep their existing handling.
 
@@ -130,16 +129,16 @@ Record engineering regressions, actual engine and Streamable HTTP MCP, real Clau
 
 Explicit memory identity comprises scope + subject + predicate + canonical context. Similarity does not authorize replacement. The [identity specification](../contracts/memory.en.md) defines single/multi-value state, conflict evidence, and whole-snapshot withdrawal. SessionTurn explicitly archives evidence actually used. Original conversations are retained by logical member. The durable worker automatically extracts candidates and saves only those explicitly confirmed by the owning key; deployment administrators retain inspection access. Reprocessing the same source preserves memory deletions. Feedback is idempotent without automatic ranking changes. Improve explicitly proposes, verifies, and publishes Learning via ordinary knowledge publication. It preserves conditions and complete support closure, without learning from all interactions automatically or a separate Guidance lifecycle.
 
-Long-term facts retain versions, sources, and effective times in SQLite. Ordinary Context can evaluate them at a business time. Experience retrieval uses currently visible published Learning. Dated queries use ordinary Context or the long-term memory APIs. [Long-term memory](../contracts/memory-consolidation.md)
+Long-term facts retain versions, sources, and effective times in SQLite. Ordinary Context can evaluate them at a business time. Experience retrieval uses Learning [visible to the current logical key](../../src/storage/sqlite/private_session.rs) with valid support. Dated queries use ordinary Context or the long-term memory APIs. [Long-term memory](../contracts/memory-consolidation.en.md)
 
 Workspace writers can also publish experience on the same publication path with human confirmation or a pinned knowledge version.
 New experience source events keep identity and visibility metadata. Ingest and the source reader render the same text from the immutable candidate. Completed Improve runs discard proposal content and retain the count, verification decisions, and child receipts.
 
-EvidenceBundle gives memory, knowledge, and Learning independent retrieval and UTF-8 byte budgets. Session defaults off and only a writer on the current key can read it. Only explicit single-value identity conflicts are recognized. General prose contradictions are not inferred. Session references must not be fabricated as chunk/entity/relation archive references. See the [memory](../contracts/memory.en.md), [learning](../contracts/learning.md), and [context](../contracts/evidence-bundle.md) contracts.
+EvidenceBundle gives memory, knowledge, and Learning independent retrieval and UTF-8 byte budgets. With `routes` omitted, HTTP/Rust enable these three routes. MCP `recall` adds session, which requires write permission for the current key. Nonempty `applicability_labels` restrict retrieval to knowledge. Only explicit single-value identity conflicts are recognized. General prose contradictions are not inferred. Session references must not be fabricated as chunk/entity/relation archive references. See the [memory](../contracts/memory.en.md), [learning](../contracts/learning.md), and [context](../contracts/evidence-bundle.md) contracts.
 
 ## A4. Skills
 
-The caller submits Skill candidates. The selected-experience CLI can populate a candidate from a supplied method and one exact source, such as a published knowledge or Learning version. Candidates, revisions, and notes are private. Owners select a review package for named reviewers. Approval binds exact package and destination. Immutable publications point to the approved review record and package digest. Distribution revalidates sources and can export two client-specific directory formats. Export does not prove native loading or recall of offline copies. See the [Skill contract](../contracts/skills.md) and [selected-experience CLI](../SKILL-CANDIDATE-CLI.md).
+The caller submits Skill candidates. The selected-experience CLI can populate a candidate from a supplied method and one exact source, such as a published knowledge or Learning version. Candidates, revisions, and notes are private. Owners select a review package for the deployment administrator. Approval binds exact package and destination. Immutable publications point to the approved review record and package digest. Distribution revalidates sources and can export two client-specific directory formats. Export does not prove native loading or recall of offline copies. See the [Skill contract](../contracts/skills.md) and [selected-experience CLI](../SKILL-CANDIDATE-CLI.md).
 
 
 ## A5. Data model and sources of constraints

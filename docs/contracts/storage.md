@@ -11,6 +11,23 @@
 
 本地模式在宿主进程内通过 Rust SDK 打开 `OC_DATA_DIR/anyseek`。云上模式配置远端 endpoint 和服务间凭据。两者都由已鉴权 `Scope` 自动路由到规范 UUID 字符串的 tenant_id 和 `ws_<workspace_id.simple()>` 集合，无默认命名空间、集合配置或跨 workspace 回退。远端数据请求用 `X-AnySeek-Tenant = tenant_id` 和 `apikey`。启动时打开本地 Catalog 或检查远端连通性及凭据，并检查已有发布的 workspace 集合。新 workspace 首次使用时创建固定 schema 集合，创建结果未知时严格回读。已发布集合缺失、不兼容或分析摘要变化必须失败，不能以空集合继续服务。候选仍须通过 Origence 的权威范围、来源和版本复核。`origence-content-backend-v2` 后端绑定固定目标、路由、模型空间和首次使用时的分析摘要，不含服务凭据。已有发布但没有已初始化摘要时拒绝打开。AnySeek 不保存或签发租户 Key。
 
+<a id="adapter-gate"></a>
+## 后端替换前的适配门槛
+
+**决定。** 继续使用 [Cargo.toml](../../Cargo.toml) 与 [Cargo.lock](../../Cargo.lock) 固定的 AnySeek `3.4.1`（`8b535a7e8d305b1b6c3fbe81070b7c4589690eba`）。[嵌入式](../../src/storage/anyseek/local.rs) 调用 `read_groups`、`replace_group`、`withdraw_group`，[远端](../../src/storage/anyseek.rs) 走 `/api/v1/index/{id}/group/{read,replace,withdraw}`。已有[组协议与恢复](../design/current-implementation.md#anyseek-p1-group-protocol)和[私有归档](../../src/storage/anyseek/private_archive.rs)是判断标准。仅提供 v2 接口的候选后端须重新证明等价，不能只换 URL 或依赖。未证明时继续锁定，避免丢失原问答或交付半份新文档。
+
+**最小映射。** 业务身份是作用域内的条目和精确版本或私有轮次。来源版本、索引 generation 与业务版本分别校验。集合 UID 绑定物理集合实例，同名重建或别名切换不得续用。DocID 只作该实例内记录修订的条件令牌，不能充当引用、组版本或幂等键。原子批写、批量点读和逐行条件更新各自不足以证明组成员全集与版本在同一切点一致。
+
+| 在新库分别对 SDK 与 HTTP 注入 | 必须观察到的相同结果 |
+| --- | --- |
+| 写入首版、换版、超限、半途失败 | 每个不可变版本一个组，全部 chunk、摘要及投影原子提交。每个私有轮次的正文和检索成员同时可见。不能拆批后部分成功。 |
+| 读组时并发替换、缺件、重复、跨组或 UID 改变 | 同切点得到组身份、版本及完整成员，区分不存在、有版本的空组与不可用。逐项校验正文、来源、locator、向量 profile 和图锚。拒绝混合代次，分页不声称跨页同切点。 |
+| 过期 CAS、部分撤回、重复撤回、迟到写 | 预期组版本约束精确成员删除或整组替换，保留其余成员与必要图锚。冲突不得修改，撤回先在 SQLite 隐藏，清理不得复活。 |
+| 丢回执、同键异参、重启或回执过期 | 原操作身份、请求摘要与 CAS 绑定。拒绝参数漂移。原回执只证明曾经提交。核对当前完整组与冻结计划，一致才确认。仅有效作业面对可安全重建的空组时按原 epoch 和当前 CAS 重建。其余未知保持不可用，禁止换 ID 盲写。 |
+| Blob 落盘、账本 pending、外部提交、最终提交各处中断 | 按同版本停机配套恢复，核对原件哈希、SQLite 来源与归属、AnySeek 成员与投影。最终事务复核权限、作业、来源及版本才可见。错配拒绝交付，不重解析历史、不迁移旧目录。 |
+
+复用[后端检查](../../tools/anyseek_smoke.py)和[归档检查](../../tools/private_archive_smoke.py)，补足故障项。用独立 Rust 调用方和 HTTP/MCP 对比同一输入的可见正文、精确引用、授权拒绝、错误分类和重试结果。服务身份与租户隔离亦须等价。任何一项缺证就不切换，不另造事务协调器。
+
 ## SQLite 与最小元数据
 
 权威数据和任务队列统一使用 bundled SQLite 3.54.1（rusqlite 0.43.0，关闭默认
@@ -36,7 +53,7 @@ SQLite 是可选库能力。`--no-default-features` 的核心接口、解析、�
   HTTP/Skill 证据中的哈希字段保持不变。
 - 发布账本使用现有完整主键保证登记幂等，不再保存由这些列拼接的 `idempotency_key`，
   也不要求 Worker 携带该重复字符串。外部发布仍使用冻结计划和原 operation epoch。
-- 命令请求摘要、私有 Run/Skill 的快照摘要、原始文件哈希、解析/模型 provenance、
+- 命令请求摘要、Skill 审阅包摘要、原始文件哈希、解析/模型 provenance、
   冻结检索词项、owner/index/ledger 仍各有校验或恢复职责，不能当作镜像删除。
 
 每个可写连接显式使用 WAL、`synchronous=FULL`、外键和 5 秒 busy timeout。
@@ -57,7 +74,7 @@ JSON（原始 UTF-8 正文、完整 locator、可选摘要及模型版本）；�
 独立的 `summary_terms`、vector 与 graph 供相应分支检索。各分支共用分块 Record。
 SQLite 移除 `oc_summaries` 表及单独的摘要所有者。摘要模型版本随 payload 保存。
 
-SQL 保留来源与可见性判断所需的 locator、Run/Skill 凭据与恢复信息。
+SQL 保留来源与可见性判断所需的 locator、归档证明与 Skill 审阅凭据与恢复信息。
 AnySeek 私有集合保存完整问答、轮次目录和检索字段。SQLite 保存工作区与逻辑 key 归属、
 会话序号分配、请求幂等记录和实际使用的依赖证明。AnySeek 按组删除正文与索引并保留版本防止迟到写入。
 数据目录绑定与 collection schema 同时换代。
@@ -93,7 +110,7 @@ GET、Search、Context 在远端 IO 后使用新事务复核权限及来源/发�
 | artifact owner | 精确来源/版本对产物的归属；共享对象可有多个 owner |
 | index entry | 产物、field、profile、generation 的索引就绪及维度信息 |
 | publication ledger | 来源、版本、surface、generation 的外部发布状态与恢复身份 |
-| 私有会话 / Run / Skill | 逻辑 key 归属、不可变事件与修订、指定审阅凭据及发布版本 |
+| 私有会话 / Skill | 逻辑 key 归属、不可变事件与修订、指定审阅凭据及发布版本 |
 
 `index entry` 和 `publication ledger` 的键、状态与生命周期不同，不能互相替代。
 ready + committed 仍不足以证明可见：读取还要检查权限、当前内容条目版本、来源、owner

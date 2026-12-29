@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.md)
 
-Origence is the unified data foundation for AI agents, covering memory, knowledge, and Skills. AnySeek provides full-text, vector, and one-hop graph retrieval. SQLite holds authoritative metadata and durable records. Blob storage preserves original files.
+Origence supplies trustworthy context so existing agents can reuse long-term memory, revised knowledge and verified methods across sessions. AnySeek provides full-text, vector, and one-hop graph retrieval. SQLite holds authoritative metadata and durable records. Blob storage preserves original files.
 
 The first release targets pilot use by internal engineering and business teams on enterprise intranets, initially with Claude Code and Codex.
 
@@ -13,7 +13,7 @@ The first release targets pilot use by internal engineering and business teams o
 | Build and start | [Project README](../README.md) |
 | Node.js management UI | [Startup, configuration, and testing](../ui/README.en.md) |
 | Product positioning, core data, and milestones | [Product roadmap](ROADMAP.en.md) |
-| Confirmed product scope, target architecture, and initial acceptance | [Architecture plan](design/agent-data-foundation.en.md) |
+| Workflow, target architecture and acceptance stages | [Architecture plan](design/agent-data-foundation.en.md) |
 | What is implemented, blockers, and next steps | [STATUS](STATUS.en.md) |
 | Current components, storage responsibilities, and consistency | [Implementation architecture](design/current-implementation.en.md) |
 | HTTP, MCP, and public library interfaces | [API](API.en.md) |
@@ -27,6 +27,8 @@ The target architecture describes the product to be delivered. Implementation st
 
 | Domain contract | Responsibilities |
 | --- | --- |
+| [Knowledge management and evolution](design/derived-knowledge.md) | Incremental sync, review and activation, Wiki and one-hop invalidation |
+| [Long-term memory](contracts/memory-consolidation.en.md) | Explicit Retain, business time and proposed automatic private consolidation |
 | [Memory identity and semantics](contracts/memory.en.md) | Identity, conditions, versions, single or multiple values, and source withdrawal |
 | [Controlled extraction](contracts/semantic-capture.en.md) | Model candidates, explicit authorization, source text validation, and durable plans |
 | [Improve / Learning](contracts/learning.md) | Learning from explicit feedback, applicability conditions, and the complete support chain |
