@@ -21,6 +21,7 @@ FORMATS = {".txt": "text", ".md": "markdown", ".markdown": "markdown", ".pdf": "
 MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 MAX_FILES = 1000
+PUBLICATION_BATCH = 100
 TERMINAL_JOBS = {"failed", "cancelled", "superseded"}
 
 
@@ -182,12 +183,37 @@ def key(operation, stage):
     return "directory-sync-" + sha256(f"{operation}:{stage}".encode()).hexdigest()
 
 
-def current(api, library, asset, version, source):
-    view = api.request("/v1/assets/" + asset)
-    if (view["asset_id"], view["knowledge_base_id"], view["version"], view["source_event_id"]) != (
+def check_publication(view, library, asset, version, source):
+    if not view or (view["asset_id"], view["knowledge_base_id"], view["version"], view["source_event_id"]) != (
             asset, library, version, source):
-        raise SyncError("The current publication changed outside this sync; the local baseline was preserved.")
-    return view
+        raise SyncError("The current publication changed or is unavailable. The local baseline was preserved.")
+
+
+def current(api, library, asset, version, source):
+    check_publication(api.request("/v1/assets/" + asset), library, asset, version, source)
+
+
+def verify_unchanged(api, library, rows):
+    # Check live authority even when the local digest matches. Keep the full
+    # content read for publication receipts and before changing a document.
+    unchanged = [row for row in rows if row["state"] == "unchanged"]
+    for start in range(0, len(unchanged), PUBLICATION_BATCH):
+        batch = unchanged[start:start + PUBLICATION_BATCH]
+        query = urlencode({"kind": "knowledge", "knowledge_base_id": library,
+                           "asset_ids": ",".join(id_string(row["asset_id"]) for row in batch)})
+        try:
+            page = api.request("/v1/assets?" + query)
+            current_by_id = {view["asset_id"]: view for view in page["items"]}
+        except SyncError as error:
+            for row in batch:
+                row.update(state="error", error=str(error))
+            continue
+        for row in batch:
+            try:
+                check_publication(current_by_id.get(row["asset_id"]), library, row["asset_id"],
+                                  row["version"], row["source_event_id"])
+            except SyncError as error:
+                row.update(state="error", error=str(error))
 
 
 def id_string(value):
@@ -368,13 +394,13 @@ def sync_file(api, journal, root, library, name, path, item, use_review, wait):
     if operation is None:
         published = item.get("published")
         if published:
-            current(api, library, id_string(published["asset_id"]),
-                    published["version"], id_string(published["source_event_id"]))
             if published["digest"] == digest:
                 if "pending" in item:
                     item.pop("pending")
                     journal()
                 return "published" if published_now else "unchanged"
+            current(api, library, id_string(published["asset_id"]),
+                    published["version"], id_string(published["source_event_id"]))
         if use_review and item.get("reserved_asset"):
             raise SyncError("A failed unversioned direct write cannot be converted to a new review automatically.")
         operation = {"id": str(uuid4()), "digest": digest, "review": use_review,
@@ -457,7 +483,9 @@ def synchronize(api, root, output, workspace, library, review, wait):
             if field in item.get("pending", {}):
                 row[field] = item["pending"][field]
         rows.append(row)
+    verify_unchanged(api, library, rows)
     return rows
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
