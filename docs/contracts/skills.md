@@ -54,7 +54,9 @@ business tool permissions.
 ## Client boundary
 
 The authorized package endpoint rechecks scope, version, and approved source on each
-download. Callers manage any local files created from the response. See
+download. Use [project refresh](../SKILL-CANDIDATE-CLI.md#use-a-published-version-in-a-project)
+before each managed Codex or Claude Code session. Only launch on success.
+A direct client launch bypasses this check. Callers control exported copies. See
 [CLIENTS](../CLIENTS.en.md) for supported client entry points. Current results belong in [VALIDATION](../VALIDATION.md).
 
 ## Selected-experience drafting entry point

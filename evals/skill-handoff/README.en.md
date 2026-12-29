@@ -4,16 +4,16 @@
 
 ## Public engineering check
 
-Run from the repository root with Git, Python 3, Rust and a Codex CLI supporting native Skills and MCP namespaces. Cache locked dependencies before offline replay. Record the checkout SHA and binary hashes alongside the JSON summary.
+Run from the repository root with Git, Python 3, Rust and a Codex CLI supporting native Skills and MCP namespaces. Cache locked dependencies before offline replay. Record the checkout SHA and binary hashes alongside the JSON summary. Append `--claude /absolute/path/to/claude` to the second command for optional Claude Code coverage. Omitting it records `NOT_RUN`.
 
 ```sh
 cargo build --locked --offline --bin origence --bin origence-skill --example native_fixture
 CARGO_NET_OFFLINE=true python3 tools/skill_handoff_smoke.py --binary target/debug/origence
 ```
 
-The [fixture](../../tools/skill_handoff_smoke.py) uses synthetic keys and hand-written knowledge, steps and review examples in a fresh temporary store. It checks the source hash, rejection of stale approval after editing and refusal to overwrite a published version. A second member discovers the Skill through MCP and downloads it online. The check independently verifies the target, package digest and single file against the [contract](../../docs/contracts/skills.md). Codex explicitly invokes the Skill in a fresh project. A loopback responder checks the path and full text in native input and requests a real read-only `context_get`. The fixture compares the completion event, tool result and subsequent request.
+The [fixture](../../tools/skill_handoff_smoke.py) uses synthetic keys and hand-written knowledge, steps and review examples in a fresh temporary store. It checks the source hash, rejection of stale approval after editing and refusal to overwrite a published version. A second member discovers the Skill through MCP and the [Skill CLI](../../docs/SKILL-CANDIDATE-CLI.md), downloads it online and installs it. The check independently verifies the target, package digest and single file against the [contract](../../docs/contracts/skills.md). Codex explicitly invokes the Skill in a fresh project. A loopback responder checks the path and full text in native input and requests a real read-only `context_get`. The fixture compares the completion event, tool result and subsequent request.
 
-After withdrawal the same prompt runs in another clean project and session. The download must return 404 and the Skill must be absent from the new host input. The old file remains until temporary project cleanup. Coverage starts with a fresh online fetch. Offline copies and prior context cannot be recalled, and managed cache reload remains untested. Responses are scripted. Model judgment, business impact, Claude Code and the formal pilot are `NOT_RUN`. This covers the Skill row of the [shared card](https://github.com/TheLudlows/Origence/blob/940b41ea8d0c45a3c51abc6f9ad5c08e4bf4e662/evals/pilot/RUNBOOK.en.md#shared-card). Keep the synthetic summary outside formal denominators.
+Restarting the server on the same store exercises both clients’ managed `project refresh` paths. If Claude Code is supplied, the check invokes the native slash command with tools disabled and verifies its registry and actual outgoing instructions. Withdrawal must block both refreshes and remove both managed files. Claude Code must omit the Skill in a new session of that project. Codex repeats the same prompt in another clean project and session. The download must return 404 and the Skill must be absent from native input. An independent exported file remains. Responses are scripted. Model judgment, business impact and the formal pilot are `NOT_RUN`. This covers the Skill row of the [shared card](https://github.com/TheLudlows/Origence/blob/940b41ea8d0c45a3c51abc6f9ad5c08e4bf4e662/evals/pilot/RUNBOOK.en.md#shared-card). Keep the synthetic summary outside formal denominators.
 
 ## Independent held-out task card
 

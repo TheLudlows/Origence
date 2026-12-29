@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-const MAX_TEXT: usize = 256 * 1024;
+pub(crate) const MAX_REFERENCES: usize = 16;
+pub(crate) const MAX_TEXT: usize = 256 * 1024;
 const MAX_PACKAGE: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -133,7 +134,7 @@ fn text(value: &str, limit: usize) -> bool {
             })
         })
 }
-fn slug(value: &str) -> bool {
+pub(crate) fn slug(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 64
         && !matches!(value, "con" | "prn" | "aux" | "nul")
@@ -144,7 +145,7 @@ fn slug(value: &str) -> bool {
             .bytes()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
 }
-fn digest(value: &str) -> bool {
+pub(crate) fn digest(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()
@@ -177,7 +178,7 @@ impl SkillDraft {
         if !slug(&self.name)
             || !text(&self.description, 1024)
             || !text(&self.body, MAX_TEXT)
-            || self.references.len() > 16
+            || self.references.len() > MAX_REFERENCES
         {
             return Err(StorageError::InvalidArgument(
                 "invalid text-only Skill draft",

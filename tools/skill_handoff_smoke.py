@@ -1,5 +1,6 @@
-"""Synthetic approved Skill → real Codex → loopback Origence MCP. No external model."""
+"""Approved Skills in real Codex and optional Claude Code with loopback requests. No external model."""
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -114,31 +115,95 @@ class LoopbackResponses(BaseHTTPRequestHandler):
             self.wfile.write(f"event: {event}\ndata: {json.dumps({'type': event, **payload})}\n\n".encode())
 
 
-def codex_turn(codex, project, env, host, prompt, lookup):
-    with ThreadingHTTPServer(("127.0.0.1", 0), LoopbackResponses) as server:
+@contextmanager
+def loopback(handler):
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         server.requests = []
-        server.lookup = lookup
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            output = execute([codex, "exec", "--ephemeral", "--json", "--ignore-user-config", "--sandbox",
-                              "read-only", "-m", "gpt-5.4-mini", "-c", 'approval_policy="never"',
-                              "-c", 'model_provider="fixture"', "-c", 'model_providers.fixture.name="Fixture"',
-                              "-c", f'model_providers.fixture.base_url="http://127.0.0.1:{server.server_port}/v1"',
-                              "-c", 'model_providers.fixture.env_key="ORIGENCE_CODEX_FIXTURE_KEY"',
-                              "-c", f'mcp_servers.origence.url="{host.base}/mcp"',
-                              "-c", 'mcp_servers.origence.bearer_token_env_var="OC_API_KEY"',
-                              "-c", 'mcp_servers.origence.enabled_tools=["context_get"]',
-                              "-c", 'mcp_servers.origence.tools.context_get.approval_mode="approve"', prompt],
-                             project, env, host.forbidden)
+            yield server
         finally:
             server.shutdown()
             thread.join()
 
+
+class LoopbackMessages(BaseHTTPRequestHandler):
+    """Observe Claude's native prompt, with tools disabled and no model inference."""
+    def log_message(self, *_args):
+        pass
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "-1"))
+        if self.path.split("?")[0] != "/v1/messages" or not 0 < length <= MAX_BYTES or self.server.requests:
+            self.send_error(400)
+            return
+        raw = self.rfile.read(length)
+        self.server.requests.append(raw)
+        events = [
+            {"type": "message_start", "message": {"id": "msg_fixture", "type": "message", "role": "assistant",
+             "content": [], "model": json.loads(raw)["model"], "usage": {"input_tokens": 1, "output_tokens": 1}}},
+            {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+            {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Fixture ended."}},
+            {"type": "content_block_stop", "index": 0},
+            {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 1}},
+            {"type": "message_stop"},
+        ]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for event in events:
+            self.wfile.write(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
+
+
+def claude_session(claude, home, project, forbidden, withdrawn=False):
+    if not claude:
+        return "NOT_RUN"
+    home.mkdir()
+    prompt = "Check USD 90." if withdrawn else f"/{NAME} Check USD 90."
+    with loopback(LoopbackMessages) as server:
+        env = dict(child_environment(), HOME=str(home), USERPROFILE=str(home), CLAUDE_CONFIG_DIR=str(home / "cfg"),
+                   ANTHROPIC_BASE_URL=f"http://127.0.0.1:{server.server_port}", ANTHROPIC_API_KEY="fixture-local-only",
+                   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_TELEMETRY="1", DISABLE_AUTOUPDATER="1")
+        output = execute([claude, "-p", "--no-session-persistence", "--output-format", "stream-json", "--verbose",
+                          "--tools", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+                          "--model", "claude-sonnet-4-6", prompt], project, env, forbidden)
+    events = [json.loads(line) for line in output.splitlines()]
+    init, = [e for e in events if e.get("subtype") == "init"]
+    raw, = server.requests
+    messages = json.loads(raw)["messages"]
+    sanitized(messages, forbidden)
+    require(not init["tools"] and not init["mcp_servers"] and (NAME in init["skills"]) == (not withdrawn),
+            "Unexpected Claude registry")
+    if withdrawn:
+        sanitized(messages, [STEPS, NAME, DESCRIPTION])
+    else:
+        require(STEPS in json.dumps(messages), "Claude did not send approved Skill instructions")
+    result, = [e for e in events if e["type"] == "result"]
+    require(not result["is_error"] and result["result"] == "Fixture ended.", "Incomplete Claude turn")
+    return {"version": init["claude_code_version"], "session_id": init["session_id"], "tool": "NOT_RUN",
+            "project": project.parent.name, "scripted_output": result["result"],
+            "prompt_sha256": digest(prompt), "request_sha256": sha256(raw).hexdigest(),
+            "native_load": "ABSENT" if withdrawn else "OBSERVED", "instructions_sha256": None if withdrawn else digest(STEPS)}
+
+
+def codex_turn(codex, project, env, host, prompt, lookup):
+    with loopback(LoopbackResponses) as server:
+        server.lookup = lookup
+        output = execute([codex, "exec", "--ephemeral", "--json", "--ignore-user-config", "--sandbox",
+                          "read-only", "-m", "gpt-5.4-mini", "-c", 'approval_policy="never"',
+                          "-c", 'model_provider="fixture"', "-c", 'model_providers.fixture.name="Fixture"',
+                          "-c", f'model_providers.fixture.base_url="http://127.0.0.1:{server.server_port}/v1"',
+                          "-c", 'model_providers.fixture.env_key="ORIGENCE_CODEX_FIXTURE_KEY"',
+                          "-c", f'mcp_servers.origence.url="{host.base}/mcp"',
+                          "-c", 'mcp_servers.origence.bearer_token_env_var="OC_API_KEY"',
+                          "-c", 'mcp_servers.origence.enabled_tools=["context_get"]',
+                          "-c", 'mcp_servers.origence.tools.context_get.approval_mode="approve"', prompt],
+                         project, env, host.forbidden)
     return [json.loads(line) for line in output.splitlines()], server.requests
 
 
-def session(codex, home, host, approved, policy, withdrawn=False):
+def session(codex, home, host, approved, policy, cli, withdrawn=False):
     start = time.monotonic()
     project = home / "project"
     config = home / "codex"
@@ -151,14 +216,19 @@ def session(codex, home, host, approved, policy, withdrawn=False):
     target = approved["target"]
     download = f"/v1/skills/{target['skill_id']}/versions/{target['version']}/package"
     hits = Mcp(host.base, host.token, host.forbidden).tool("context_skill_discover", {"query": NAME})["hits"]
+    require(cli("discover", NAME, token=host.token)["hits"] == hits, "CLI and MCP discovery disagree")
     status, package = request(host.base, download, token=host.token)
+    install = ("project", "codex", "install", target["skill_id"], str(target["version"]), approved["package"]["digest"])
     if withdrawn:
         require(not hits and status == 404, "Withdrawn Skill still discoverable or downloadable")
+        cli(*install, cwd=project, token=host.token, expected="NOT_FOUND")
     else:
         require(len(hits) == 1 and hits[0]["download_path"] == download, "Wrong discovered version")
         require(status == 200 and package == approved["package"], "Download differs from approved package")
-        path.parent.mkdir(parents=True)
-        path.write_bytes(package["files"]["SKILL.md"].encode())
+        installed = cli(*install, cwd=project, token=host.token)["installed"]
+        refreshed = cli("project", "codex", "refresh", cwd=project, token=host.token)["refreshed"]
+        require(refreshed == [installed] and installed["digest"] == package["digest"]
+                and installed["manifest"] == package["manifest"], "CLI did not install the selected package")
         require(sha256(path.read_bytes()).hexdigest() == package["manifest"]["artifact_sha256"]["SKILL.md"],
                 "Installed file does not match approved hash")
 
@@ -203,6 +273,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--codex", default="codex")
+    parser.add_argument("--claude", help="Optional Claude Code CLI name or absolute path")
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
     skill = binary.with_name("origence-skill" + binary.suffix)
@@ -211,15 +282,16 @@ def main():
         owner = workspace(env, "Synthetic Skill")
         admin = admin_env(env)
         forbidden = [owner["token"], admin]
+
+        def cli(*args, expected=None, token=owner["token"], cwd=root):
+            env = dict(child_environment(), OC_API_KEY=token, OC_SERVER_URL=host.base)
+            raw = execute([skill, *args], cwd, env, forbidden, expected=expected)
+            return None if expected else json.loads(raw)
+
         with Host(binary, env, admin, forbidden, serve_args=("--local",)) as host:
             peer = host.request(f"/admin/deployment/workspaces/{owner['workspace_id']}/keys", {})["token"]
             forbidden.append(peer)
             host.token = owner["token"]
-
-            def cli(*args, expected=None):
-                raw = execute([skill, *args], root, dict(child_environment(), OC_API_KEY=owner["token"],
-                              OC_SERVER_URL=host.base), forbidden, expected=expected)
-                return None if expected else json.loads(raw)
 
             source, candidate, packet = publish(host, root, owner, admin, peer, cli)
             asset = host.wait_for_publication(host.request("/v1/knowledge", {
@@ -233,19 +305,41 @@ def main():
             require(policy["asset_id"] == asset and policy["version"] == 2 and policy["content"] == POLICY
                     and policy["content_hash"] == digest(POLICY)
                     and policy["source_event_id"] == updated["source_event_id"], "Wrong policy")
-            before = session(args.codex, root / "active", host, packet, policy)
+            before = session(args.codex, root / "active", host, packet, policy, cli)
+            project = root / "active" / "project"
+            offline = root / "offline.txt"
+            offline.write_bytes((project / SKILL_PATH).read_bytes())
+            cli("project", "claude", "install", packet["target"]["skill_id"], "1",
+                packet["package"]["digest"], cwd=project, token=peer)
+            host.check_stderr()
+
+        # Restart the actual authority, using the same database and a new loopback port.
+        with Host(binary, env, peer, forbidden, serve_args=("--local",)) as host:
+            clients = {"codex": SKILL_PATH, "claude": Path(".claude", "skills", NAME, "SKILL.md")}
+            for client, path in clients.items():
+                cli("project", client, "refresh", cwd=project, token=peer)
+                require((project / path).read_bytes() == offline.read_bytes(), "Wrong file after host restart")
+            claude_before = claude_session(args.claude, root / "claude-active", project, forbidden)
             cli("withdraw", packet["target"]["skill_id"], "1")
-            after = session(args.codex, root / "withdrawn", host, packet, policy, withdrawn=True)
+            for client, path in clients.items():
+                cli("project", client, "refresh", cwd=project, token=peer, expected="NOT_FOUND")
+                require(not (project / path).exists(), "Withdrawn managed copy remained active")
+            claude_after = claude_session(args.claude, root / "claude-removed", project, forbidden, withdrawn=True)
+            if args.claude:
+                require(claude_before["session_id"] != claude_after["session_id"], "Reused Claude session")
+            after = session(args.codex, root / "withdrawn", host, packet, policy, cli, withdrawn=True)
             require(before["thread_id"] != after["thread_id"], "Reused the original session")
-            old = root / "active" / "project" / SKILL_PATH
             manifest = packet["package"]["manifest"]
-            require(sha256(old.read_bytes()).hexdigest() == manifest["artifact_sha256"]["SKILL.md"],
+            require(sha256(offline.read_bytes()).hexdigest() == manifest["artifact_sha256"]["SKILL.md"],
                     "Offline copy changed")
             host.check_stderr()
             print(json.dumps({"case": "skill-handoff", "scope": "CALIBRATION_ONLY",
                               "utc": datetime.now(timezone.utc).isoformat(), "reader": "same-workspace peer",
                               "provider": "scripted loopback", "formal_trial": "NOT_RUN",
-                              "model_result": "NOT_RUN", "managed_reload": "NOT_RUN", "claude_code": "NOT_RUN",
+                              "model_result": "NOT_RUN",
+                              "claude_code": [claude_before, claude_after] if args.claude else "NOT_RUN",
+                              "managed_files_after_restart": list(clients),
+                              "managed_reload": "DENIED_AFTER_WITHDRAWAL",
                               "codex": execute([args.codex, "--version"], root, child_environment(), forbidden).strip(),
                               "source": source, "candidate_id": candidate, "revision": packet["revision"],
                               "review_id": packet["review_id"],
