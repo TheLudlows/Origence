@@ -793,7 +793,10 @@ async fn automatic_preference_in_mixed_evidence_survives_ownerless_cleanup() {
         .await
         .unwrap();
     drain(&s).await;
+    let feedback_id = Uuid::new_v4();
+    feedback(&s, &owner, &saved, feedback_id).await;
     let read = s.session_turn(&owner, session, turn_id).await.unwrap();
+    assert_eq!(read["feedback"][0]["feedback_id"], json!(feedback_id));
     assert_eq!(
         read["used_evidence"][1]["locator"]["citations"][0]["source_event_id"],
         fact["source_event_id"]
@@ -802,7 +805,6 @@ async fn automatic_preference_in_mixed_evidence_survives_ownerless_cleanup() {
         read["used_evidence"][2]["locator"]["source_event_id"],
         original["source_event_id"]
     );
-    feedback(&s, &owner, &saved, Uuid::new_v4()).await;
     let dependent = id(&learn(&s, &owner, session).await, "learning_id");
     let rotated = s
         .engine
