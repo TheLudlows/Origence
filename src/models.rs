@@ -431,7 +431,12 @@ For an assertion or an explicit change return only {"candidates":[{"target":0,"o
         .await
         .map_err(|e| AppError::Internal(e.into()))?
     }
-    async fn post(&self, endpoint: &ModelEndpoint, path: &str, body: Value) -> Result<Value> {
+    async fn post(
+        &self,
+        endpoint: &ModelEndpoint,
+        path: &'static str,
+        body: Value,
+    ) -> Result<Value> {
         let mut request = self
             .client
             .post(format!("{}/{path}", endpoint.base_url))
@@ -439,11 +444,20 @@ For an assertion or an explicit change return only {"candidates":[{"target":0,"o
         if !endpoint.api_key.is_empty() {
             request = request.bearer_auth(&endpoint.api_key);
         }
+        // Log only the fixed API operation and transport category. A reqwest
+        // error may contain the configured endpoint, its query or credentials.
+        let unavailable = |stage: &'static str, error: reqwest::Error| {
+            tracing::debug!(target: "origence::models", operation = path, stage,
+                timeout = error.is_timeout(), connect = error.is_connect(), "model transport unavailable");
+            AppError::Unavailable(format!("model {stage} failed"))
+        };
         let mut response = request
             .send()
             .await
-            .map_err(|_| AppError::Unavailable("model request failed".into()))?;
+            .map_err(|e| unavailable("request", e))?;
         if !response.status().is_success() {
+            tracing::debug!(target: "origence::models", operation = path,
+                http_status = response.status().as_u16(), "model returned an error");
             return Err(AppError::Unavailable("model returned an error".into()));
         }
         if response.content_length().is_some_and(|n| n > 8_000_000) {
@@ -453,7 +467,7 @@ For an assertion or an explicit change return only {"candidates":[{"target":0,"o
         while let Some(chunk) = response
             .chunk()
             .await
-            .map_err(|_| AppError::Unavailable("model response failed".into()))?
+            .map_err(|e| unavailable("response", e))?
         {
             if bytes.len() + chunk.len() > 8_000_000 {
                 return Err(AppError::Unavailable("model response exceeds limit".into()));
