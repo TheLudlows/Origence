@@ -35,7 +35,7 @@ CREATE TABLE oc_long_term_memory_versions (
 CREATE TABLE oc_long_term_memory_facts (
     tenant_id BLOB NOT NULL, workspace_id BLOB NOT NULL, source_event_id BLOB NOT NULL,
     ordinal INTEGER NOT NULL CHECK (ordinal >= 0), memory_id BLOB NOT NULL,
-    statement TEXT NOT NULL, effective_at_ms INTEGER,
+    statement TEXT NOT NULL, effective_at_ms INTEGER, archive TEXT,
     introduced_version INTEGER NOT NULL, withdrawn_version INTEGER,
     CHECK (withdrawn_version IS NULL OR withdrawn_version > introduced_version),
     PRIMARY KEY (tenant_id, workspace_id, source_event_id, ordinal),

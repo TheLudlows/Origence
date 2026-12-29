@@ -275,10 +275,26 @@ mod host {
             session: Uuid,
             turn: Uuid,
         ) -> StorageResult<Option<i64>> {
-            sqlite_db::query_scalar("SELECT MIN(json_extract(response,'$.sequence')) FROM oc_commands WHERE tenant_id=? AND workspace_id=? AND operation='session.turn.archive' AND json_extract(response,'$.session_id')=? AND json_extract(response,'$.turn_id')=?")
+            Ok(self
+                .archive_turn_binding(session, turn)
+                .await?
+                .map(|(sequence, _)| sequence))
+        }
+
+        pub(crate) async fn archive_turn_binding(
+            &mut self,
+            session: Uuid,
+            turn: Uuid,
+        ) -> StorageResult<Option<(i64, Option<String>)>> {
+            sqlite_db::query_as(
+                "SELECT json_extract(response,'$.sequence'),json_extract(response,'$.indent')
+                 FROM oc_commands WHERE tenant_id=? AND workspace_id=? AND operation='session.turn.archive'
+                 AND json_extract(response,'$.session_id')=? AND json_extract(response,'$.turn_id')=?
+                 ORDER BY json_extract(response,'$.sequence'),created_at LIMIT 1"
+            )
                 .bind(self.scope.tenant_id).bind(self.scope.workspace_id)
                 .bind(session.to_string()).bind(turn.to_string())
-                .fetch_one(&mut *self.tx).await.map_err(sqlite_err)
+                .fetch_optional(&mut *self.tx).await.map_err(sqlite_err)
         }
 
         pub(crate) async fn archive_last_sequence(&mut self, session: Uuid) -> StorageResult<i64> {

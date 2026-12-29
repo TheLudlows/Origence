@@ -200,6 +200,16 @@ async fn extract_archive_memories(
     if claim.source != Some(record.source) {
         return Err(AppError::Conflict("archive source changed".into()));
     }
+    if let Some(plan) = claim.payload.get("consolidation_plan") {
+        return consolidation::process_indent(
+            service,
+            claim,
+            payload,
+            &record,
+            decode(plan.clone())?,
+        )
+        .await;
+    }
     let source = json!({"question":record.body.question,"answer":record.body.answer}).to_string();
     let memories = service.models.extract_archive_memory(&source).await?;
     let mut seen = std::collections::HashSet::new();

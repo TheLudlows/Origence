@@ -1,4 +1,6 @@
 use crate::fixture_keys::FixtureKeys;
+#[path = "memory_consolidation/indent.rs"]
+mod indent;
 mod support;
 
 use std::sync::{
@@ -47,6 +49,9 @@ struct Stub {
     output: Mutex<Value>,
     calls: AtomicUsize,
     unavailable: AtomicBool,
+    pause: AtomicBool,
+    entered: tokio::sync::Notify,
+    resume: tokio::sync::Notify,
 }
 
 impl Stub {
@@ -76,7 +81,7 @@ impl Fixture {
     }
 }
 
-async fn setup() -> Fixture {
+async fn stub_model() -> (Arc<Stub>, Server, Models) {
     let stub = Arc::new(Stub::default());
     let endpoint = stub.clone();
     let (base, server) = serve(Router::new().route(
@@ -85,6 +90,10 @@ async fn setup() -> Fixture {
             let endpoint = endpoint.clone();
             async move {
                 endpoint.calls.fetch_add(1, Ordering::SeqCst);
+                if endpoint.pause.load(Ordering::SeqCst) {
+                    endpoint.entered.notify_one();
+                    endpoint.resume.notified().await;
+                }
                 if endpoint.unavailable.load(Ordering::SeqCst) {
                     return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({})));
                 }
@@ -99,6 +108,11 @@ async fn setup() -> Fixture {
     .await;
     let models =
         Models::configured(base, "fixture".into(), None, Some("fixture".into()), 3).unwrap();
+    (stub, server, models)
+}
+
+async fn setup() -> Fixture {
+    let (stub, server, models) = stub_model().await;
     let dir = tempfile::tempdir().unwrap();
     let service = support::open_service(dir.path(), models).await.unwrap();
     let (auth, token) = provision(&service, Uuid::new_v4()).await;

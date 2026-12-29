@@ -32,7 +32,19 @@
 | `POST /v1/memories/identified` | 以完整身份和预期版本更正已确认正文，保留固定条目 ID 和版本历史。 |
 | `POST /v1/memories/semantic` | 提交经确认的语义事实，复核登记属性、原文引文和预期版本。 |
 | `POST /v1/captures/semantic` | 控制台使用调用方提供的候选身份和预期版本。服务核对目录与条件，按陈述状态发布或单独保留证据。 |
-| 会话后台提取 | 归档后 `ArchiveExtract` 自动提取候选，返回 `outcome:awaiting_retain` 与 `result.candidates:[{candidate_id,content}]`，不创建长期记忆。原逻辑 Key 明确选择后，通过 Retain 的 `archive_candidate:{job_id,candidate_id}` 创建独立来源及保存作业，完成后才可召回。同条候选重复确认沿用一个作业；撤回后禁止重放，原始问答独立保留。 |
+| 会话后台提取（默认） | 归档后 `ArchiveExtract` 自动提取候选，返回 `outcome:awaiting_retain` 与 `result.candidates:[{candidate_id,content}]`，不创建长期记忆。原逻辑 Key 明确选择后，通过 Retain 的 `archive_candidate:{job_id,candidate_id}` 创建独立来源及保存作业，完成后才可召回。同条候选重复确认沿用一个作业；撤回后禁止重放，原始问答独立保留。 |
+
+## 限定试验 · 私有 Rust 缩进偏好
+
+默认关闭，未达到业务准入和误写门槛前不作默认部署。只在获准的隔离新库中为一个本人专用的逻辑 Key 配置。事实表新增归档引用，旧结构不能直接打开，不提供迁移。
+
+1. 用本人 Key 调用 `GET /v1/session` 取得逻辑 `key_id`，在工作区通过 `POST /admin/memory-properties` 登记 `{"predicate":"code.indent","cardinality":"single","required_context":["language"]}`。
+2. 主机配置获准的提取模型，设置 `OC_PRIVATE_RUST_INDENT_KEY` 为上述 UUID 并重启。Rust 宿主可调用 `Models::with_private_rust_indent`。移除设置并重启后停止自动写入。未获准的 Key 以及启用前已受理的轮次仍走默认候选流程，禁止补写。显式保存和 Retain 始终可用。
+3. 仅将本人直接输入写到 `question`。服务校验认证身份、原件提交人和私有会话的归属。宿主须可信地分离用户输入和回答，不能用共享凭据推断自然人身份。试验只接受完整句式「我在 Rust 中偏好用2 个空格缩进。」或「我在 Rust 中的缩进偏好从2 个空格更正为4 个空格。」。可选值为「2 个空格」「4 个空格」「制表符」。主体是本 Key 内的 `user/我`，条件固定为 `language=Rust`。答案、推测、转述、额外文字、带密钥或限定时间的输入不参与自动归纳。试验 Key 的其他问答仍按原流程归档，跳过通用候选生成。
+
+首次分配归档序号时固定策略、原件摘要、提取配置和目标版本。持久 Worker 仅提交合格问题给事实抽取器，要求身份、值、条件、逐字全文及 UTF-8 字节区间全部一致。已保存的核验决定在重试时复用。提交时再核验权限、作业、归属、原件证明、属性和版本。单值明确更正须匹配当前无冲突旧值，新增版本并保留旧证据。无更正的异值并存为 `conflicting`。显式事实和已撤回位置受保护。
+
+从归档回执的 `memory_job_id` 查询作业。未获准或抽取器未确认返回 `skipped`，版本竞争或更正前提不成立返回 `needs_confirmation`，可核对原话后走显式入口。成功返回 `consolidated`。记忆证据的 `archive` 包含私有会话、轮次、原事件、序号、摘要、字段、策略以及更正目标版本（如有）。`DELETE /v1/events/{id}` 使用证据外层的独立 `source_event_id` 撤回记忆，原始问答独立保留。重放不能恢复已撤回事实。没有自动共享或知识发布。
 
 ## 统一召回
 
