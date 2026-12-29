@@ -190,8 +190,10 @@ def claude_session(claude, home, project, forbidden, withdrawn=False):
 def codex_turn(codex, project, env, host, prompt, lookup):
     with loopback(LoopbackResponses) as server:
         server.lookup = lookup
-        output = execute([codex, "exec", "--ephemeral", "--json", "--ignore-user-config", "--sandbox",
-                          "read-only", "-m", "gpt-5.4-mini", "-c", 'approval_policy="never"',
+        # Native project Skills need no marketplace. A background plugin clone can
+        # outlive the client and race temporary project cleanup on a failed check.
+        output = execute([codex, "exec", "--disable", "plugins", "--ephemeral", "--json", "--ignore-user-config",
+                          "--sandbox", "read-only", "-m", "gpt-5.4-mini", "-c", 'approval_policy="never"',
                           "-c", 'model_provider="fixture"', "-c", 'model_providers.fixture.name="Fixture"',
                           "-c", f'model_providers.fixture.base_url="http://127.0.0.1:{server.server_port}/v1"',
                           "-c", 'model_providers.fixture.env_key="ORIGENCE_CODEX_FIXTURE_KEY"',
@@ -210,7 +212,7 @@ def session(codex, home, host, approved, policy, cli, withdrawn=False):
     config.mkdir(parents=True)
     project.mkdir()
     env = dict(child_environment(), HOME=str(home), USERPROFILE=str(home), CODEX_HOME=str(config),
-               ORIGENCE_CODEX_FIXTURE_KEY="fixture-local-only", OC_API_KEY=host.token)
+               GIT_ALLOW_PROTOCOL="file", ORIGENCE_CODEX_FIXTURE_KEY="fixture-local-only", OC_API_KEY=host.token)
     execute(["git", "init", "-q"], project, env, host.forbidden)
     path = project / SKILL_PATH
     target = approved["target"]
