@@ -34,8 +34,11 @@ test("explicit daily selectors constrain the route and bound or refuse delivery"
   assert.equal(calls[0].path, "/v1/context");
   assert.equal(calls[0].headers.authorization, "Bearer fixture");
   assert.equal(calls[0].headers["x-origence-workspace"], id);
-  const item = { route: "session", content: "fixture", provenance: { type: "session_turn", session_id: id, turn_id: id, source_event_id: id } };
-  reply = { items: [item] };
+  const item = { evidence_id: `turn:${id}:${id}`, route: "session", content: "fixture", provenance: { type: "session_turn", session_id: id, turn_id: id, source_event_id: id } };
+  const history = { route: "session", candidates: 1, retained: 1, invalidated_before_render: 0,
+    omitted_for_budget: 0, scan_exhausted: false };
+  reply = { workspace_id: id, items: [item], routes: [history], effective_mode: "keyword",
+    validity: "passed_current_visibility_snapshot_not_factual_truth", omitted_conflict_groups: 0, warnings: [] };
   assert.equal(JSON.parse(await run("[origence history] 回箱")).sources[0].citation, `turn:${id}:${id}`);
   assert.deepEqual(calls[1].body.routes, [{ route: "session", limit: 2, max_bytes: 2400 }]);
   assert.equal(calls[1].body.knowledge_base_id, undefined);
@@ -51,9 +54,9 @@ test("explicit daily selectors constrain the route and bound or refuse delivery"
   assert.ok(!notice.systemMessage.includes("\u202e"));
   item.content = "长".repeat(1000);
   assert.match(await run("[origence history] 回箱"), /budget/);
-  reply = { items: [], routes: [{ omitted_for_budget: 1 }] };
+  reply = { ...reply, items: [], routes: [{ ...history, retained: 0, omitted_for_budget: 1 }] };
   const omitted = dailyOutput(await run("[origence history] 回箱"));
-  assert.match(omitted.systemMessage, /budget/);
+  assert.match(omitted.systemMessage, /预算不足/);
   assert.ok(!omitted.systemMessage.includes(id));
   const route = { route: "knowledge", candidates: 0, retained: 0, invalidated_before_render: 0,
     omitted_for_budget: 0, scan_exhausted: null };
@@ -63,7 +66,10 @@ test("explicit daily selectors constrain the route and bound or refuse delivery"
   assert.equal(empty.decision, "block");
   assert.match(empty.reason, /缺少现行依据/);
   assert.deepEqual(Object.keys(empty).sort(), ["decision", "reason"]);
-  assert.equal(typeof await run("[origence history] 回箱"), "string");
+  assert.match(await run("[origence history] 回箱"), /无法验证/);
+  reply.warnings = ["current_knowledge_missing: No current knowledge matched this scope."];
+  assert.match((await run("[origence current test] 回箱")).reason, /缺少现行依据/);
+  reply.warnings = [];
   for (const change of [{ scan_exhausted: true }, { scan_exhausted: undefined }, { invalidated_before_render: 1 }, { candidates: 1 },
       { route: "session" }, { omitted_for_budget: 1 }]) {
     reply.routes = [{ ...route, ...change }];
@@ -73,12 +79,36 @@ test("explicit daily selectors constrain the route and bound or refuse delivery"
   reply.workspace_id = "22335577-2244-6688-99aa-bbccddeeff11";
   assert.match((await run("[origence current test] 回箱")).reason, /无法验证/);
   reply.workspace_id = id;
-  const published = { route: "knowledge", content: "fixture rule", applicability: "approved_applicability_match",
-    applicability_labels: { environment: ["test"] }, provenance: { type: "asset_chunk", asset_id: id,
-      asset_version: 1, source_event_id: id, chunk_id: id, locator: { byte_start: 0, byte_end: 12 } } };
+  const published = { evidence_id: `chunk:${id}`, route: "knowledge", content: "fixture rule", applicability: "approved_applicability_match",
+    applicability_labels: { environment: ["test"], region: ["eu", "uk"] }, provenance: { type: "asset_chunk", asset_id: id,
+      asset_version: 2, source_event_id: id, source_version: 1, version_root_source_event_id: id, chunk_id: id, locator: { byte_start: 0, byte_end: 12 } } };
   reply.items = [published];
   reply.routes = [{ ...route, candidates: 1, retained: 1 }];
-  assert.equal(JSON.parse(await run("[origence current test] 回箱")).sources[0].citation, `asset:${id}:1:${id}`);
+  const [source] = JSON.parse(await run("[origence current test] 回箱")).sources;
+  assert.equal(source.citation, `asset:${id}:2:${id}`);
+  assert.deepEqual(source.applicability_labels, published.applicability_labels);
+  const scoped = dailyOutput(await run("[origence sources current test] 回箱"), true);
+  assert.match(scoped.reason, /Confirm any other applicability labels/);
+  assert.ok(scoped.reason.includes(JSON.stringify(published.applicability_labels)));
+  published.applicability_labels.region.push("bad\nnotice");
+  await assert.rejects(run("[origence sources current test] 回箱"), /scope/);
+  published.applicability_labels.region.pop();
+  assert.equal(source.source_version, 1);
+  assert.equal(source.version_root_source_event_id, id);
+  assert.deepEqual(source.locator, published.provenance.locator);
+  reply.routes[0].candidates = 2;
+  reply.routes[0].omitted_for_budget = 1;
+  const partial = await run("[origence sources current test] 回箱");
+  assert.equal(partial.decision, "block");
+  assert.match(partial.reason, /预算不足/);
+  assert.doesNotMatch(partial.reason, /fixture rule/);
+  reply.routes = [{ ...route, candidates: 1, retained: 1 }];
+  reply.items = [{ ...published, evidence_id: "chunk:wrong" }];
+  await assert.rejects(run("[origence current test] 回箱"), /scope/);
+  reply.items = [published];
+  published.provenance.locator.byte_end--;
+  await assert.rejects(run("[origence sources current test] 回箱"), /scope/);
+  published.provenance.locator.byte_end++;
   published.applicability_labels.environment = "not-test";
   await assert.rejects(run("[origence current test] 回箱"), /scope/);
   published.applicability_labels.environment = ["test"];
@@ -139,7 +169,7 @@ test("the opted-in hook ends source-only submissions and keeps evidence errors l
   assert.match(history.systemMessage, /access denied/);
   status = 200;
   const text = "Archived question and answer\n" + "长".repeat(180);
-  const turn = { route: "session", content: text, provenance: { type: "session_turn",
+  const turn = { evidence_id: `turn:${id}:${id}`, route: "session", content: text, provenance: { type: "session_turn",
     session_id: id, turn_id: id, source_event_id: id } };
   const route = { route: "session", candidates: 1, retained: 1, invalidated_before_render: 0,
     omitted_for_budget: 0, scan_exhausted: false };
@@ -163,5 +193,8 @@ test("the opted-in hook ends source-only submissions and keeps evidence errors l
   assert.equal(stale.decision, "block");
   assert.match(stale.reason, /无法验证/);
   assert.doesNotMatch(stale.reason, /Archived question/);
+  const staleDelivery = await run("[origence history] example");
+  assert.match(staleDelivery.systemMessage, /无法验证/);
+  assert.doesNotMatch(JSON.stringify(staleDelivery), /Archived question/);
 
 });

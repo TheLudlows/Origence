@@ -2,7 +2,11 @@
 use super::{
     AppError, ClaimedJob, DomainTx, JobPayload, Result, Service, SqliteTx, auth, decode, guard,
 };
-use crate::{consolidation::GroundedFact, storage::Permission};
+use crate::{
+    consolidation::{GroundedFact, preferences::ArchivePlan},
+    memory_timeline::ArchiveCitation,
+    storage::{Permission, anyseek::private_archive::NativeArchiveTurn},
+};
 use serde_json::json;
 
 pub(super) async fn process(
@@ -66,7 +70,7 @@ pub(super) async fn process(
 
     let mut write = service.write(&auth, Permission::Write).await?;
     guard(&mut write, claim, payload).await?;
-    let memories = write.consolidate_memory_facts(source, &facts).await?;
+    let memories = write.consolidate_memory_facts(source, &facts, None).await?;
     write
         .settle_completed(
             claim.job_id,
@@ -75,5 +79,119 @@ pub(super) async fn process(
         )
         .await?;
     write.commit().await?;
+    Ok(())
+}
+
+pub(super) async fn process_preference(
+    service: &Service,
+    claim: &ClaimedJob,
+    payload: &JobPayload,
+    record: &NativeArchiveTurn,
+    mut plan: ArchivePlan,
+) -> Result<()> {
+    let auth = auth(claim);
+    let mut tx = service.write(&auth, Permission::Write).await?;
+    guard(&mut tx, claim, payload).await?;
+    tx.require_member_owner(record.created_by).await?;
+    let policy = tx.private_preferences().await?;
+    if plan.owner != tx.private_key_id().await?
+        || plan.request_hash != record.request_hash
+        || plan.policy_version != policy.version
+        || service.models.semantic_extraction_profile().as_ref() != Some(&plan.extraction_profile)
+    {
+        return Err(AppError::Conflict(
+            "private archive admission changed".into(),
+        ));
+    }
+    let question = &record.body.question;
+    let (target, preference) = policy
+        .matching(question)
+        .filter(|(target, _)| *target == plan.target)
+        .ok_or_else(|| AppError::Conflict("private preference target changed".into()))?;
+    let Some(expected) = plan.expected_version else {
+        tx.settle_completed(
+            claim.job_id,
+            "skipped",
+            &json!({"reason":"protected_identity"}),
+        )
+        .await?;
+        tx.commit().await?;
+        return Ok(());
+    };
+    if plan.accepted_value.is_none() {
+        tx.commit().await?;
+        let extraction = service
+            .models
+            .extract_semantic(&preference.request(question), &[preference.property()])
+            .await?;
+        tx = service.write(&auth, Permission::Write).await?;
+        guard(&mut tx, claim, payload).await?;
+        tx.require_member_owner(record.created_by).await?;
+        if tx.private_preferences().await?.version != policy.version {
+            return Err(AppError::Conflict(
+                "private preference approval changed".into(),
+            ));
+        }
+        plan.accepted_value = preference.decision(question, &extraction);
+        if plan.accepted_value.is_none() {
+            tx.settle_completed(
+                claim.job_id,
+                "needs_confirmation",
+                &json!({"reason":"unverified_statement"}),
+            )
+            .await?;
+            tx.commit().await?;
+            return Ok(());
+        }
+        tx.save_consolidation_plan(claim.job_id, &json!(plan))
+            .await?;
+        tx.commit().await?;
+        tx = service.write(&auth, Permission::Write).await?;
+        guard(&mut tx, claim, payload).await?;
+        tx.require_member_owner(record.created_by).await?;
+    }
+    if tx.private_preferences().await?.version != policy.version
+        || tx.memory_property(&preference.identity.predicate).await? != Some(preference.property())
+    {
+        return Err(AppError::Conflict(
+            "private preference approval changed".into(),
+        ));
+    }
+    let preference = plan
+        .accepted_value
+        .and_then(|value| preference.claim(question, value))
+        .ok_or_else(|| AppError::Conflict("private preference evidence changed".into()))?;
+    tx.attach_native_archive_proof(record).await?;
+    let archive = ArchiveCitation {
+        session_id: record.session,
+        turn_id: record.turn,
+        source_event_id: record.source,
+        sequence: record.sequence,
+        request_hash: record.request_hash.clone(),
+        field: "question".into(),
+        policy: format!("private-preferences:v1:{}:{target}", policy.version),
+        corrects_version: preference.previous.as_ref().map(|_| expected),
+    };
+    if let Some((source, revision)) = tx
+        .consolidate_preference(&preference, expected, &archive)
+        .await?
+    {
+        tx.audit(
+            "memory.archive_consolidated",
+            source,
+            json!({"job_id":claim.job_id,"archive":archive,"memory":revision}),
+        )
+        .await?;
+        tx.settle_completed(claim.job_id, "consolidated",
+            &json!({"source_event_id":source, "archive":archive, "fact_count":1,"memories":[revision]})).await?;
+    } else {
+        tx.settle_completed(
+            claim.job_id,
+            "needs_confirmation",
+            &json!({"reason":"precondition_changed"}),
+        )
+        .await?;
+    }
+    tx.commit().await?;
     Ok(())
 }

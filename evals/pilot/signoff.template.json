@@ -77,7 +77,7 @@
     }
   },
   "remaining_blockers": [
-    "The four implementation PRs are on main 48cfa7c643b8c077ad33c55981def51979afde05. The final pilot freeze and joint mapping still need confirmation.",
+    "The integrated revision, final pilot freeze and joint mapping of the retired Run requirements still need confirmation.",
     "The formal two-scenario held-out trial awaits a sealed task set and a frozen rubric. Public client preflights are unscored.",
     "The isolated engineering recovery checks await independent DBA review. Policy-owner and independent evaluator signatures are pending."
   ],

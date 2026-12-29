@@ -7,7 +7,7 @@ use super::*;
 #[cfg(test)]
 use crate::fixture_keys::FixtureKeys;
 use crate::learning::{ExperienceBasis, ExperiencePublication};
-use crate::session::ArchivedEvidence;
+use crate::session::{ArchivedEvidence, PrivateReference};
 use std::collections::HashSet;
 
 const MAX_LEARNING_CLOSURE: usize = 64;
@@ -401,7 +401,30 @@ impl SqliteTx {
     ) -> StorageResult<Vec<Uuid>> {
         let mut assets = HashSet::new();
         let mut sources = HashSet::new();
-        for item in evidence {
+        // A cited turn is a dependency, not permission to copy its citations.
+        // Walk the private chain once per turn, inside this same snapshot.
+        let mut seen = HashSet::new();
+        let mut pending = evidence.to_vec();
+        while let Some(proof) = pending.pop() {
+            let item = match proof {
+                ArchivedEvidence::Asset(asset) => asset,
+                ArchivedEvidence::Private(private) => {
+                    if let PrivateReference::SessionTurn {
+                        session_id,
+                        turn_id,
+                    } = private.reference
+                        && seen.insert((session_id, turn_id))
+                    {
+                        if seen.len() > MAX_LEARNING_CLOSURE {
+                            return Err(StorageError::NotFound);
+                        }
+                        let (_, nested) =
+                            self.require_turn_visible_local(session_id, turn_id).await?;
+                        pending.extend(nested);
+                    }
+                    continue;
+                }
+            };
             assets.insert(item.reference.asset_id);
             sources.insert(item.source_event_id);
             sources.insert(item.version_source_event_id);

@@ -14,7 +14,7 @@ use crate::{
     types::ApplicabilityLabels,
 };
 
-pub const CONTEXT_POLICY: &str = "evidence-bundle:utf8-whole-blocks:round-robin:v1";
+pub const CONTEXT_POLICY: &str = "evidence-bundle:utf8-whole-blocks:scoped-priority:v2";
 
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
@@ -47,30 +47,19 @@ pub struct RouteBudget {
     pub max_bytes: usize,
 }
 
-fn default_routes() -> Vec<RouteBudget> {
-    [
-        EvidenceRoute::Memory,
-        EvidenceRoute::Knowledge,
-        EvidenceRoute::Learning,
-    ]
-    .into_iter()
-    .map(default_route_budget)
-    .collect()
-}
-
-#[cfg(feature = "host")]
-pub(crate) fn default_agent_routes() -> Vec<RouteBudget> {
-    let mut routes = default_routes();
-    routes.push(default_route_budget(EvidenceRoute::Session));
-    routes
-}
-
-fn default_route_budget(route: EvidenceRoute) -> RouteBudget {
-    RouteBudget {
-        route,
-        limit: default_limit(),
-        max_bytes: default_bytes(),
-    }
+/// Ordinary reads never opt into the private archive by virtue of a writer key.
+/// The daily Agent entry point declares that scope, subject to live authorization.
+pub(crate) fn default_routes<const DAILY_AGENT: bool>() -> Vec<RouteBudget> {
+    use EvidenceRoute::*;
+    [Memory, Knowledge, Learning]
+        .into_iter()
+        .chain(DAILY_AGENT.then_some(Session))
+        .map(|route| RouteBudget {
+            route,
+            limit: default_limit(),
+            max_bytes: default_bytes(),
+        })
+        .collect()
 }
 
 pub(crate) fn validate_applicability_context(context: &[String]) -> Result<(), &'static str> {
@@ -109,7 +98,7 @@ pub struct EvidenceInput {
     /// Actual UTF-8 bytes, including citations, conditions and conflict warnings.
     #[serde(default = "default_bytes")]
     pub budget: usize,
-    #[serde(default = "default_routes")]
+    #[serde(default = "default_routes::<false>")]
     pub routes: Vec<RouteBudget>,
     #[serde(default)]
     pub memory_identity: Option<MemoryIdentity>,
@@ -132,6 +121,30 @@ pub struct EvidenceInput {
 }
 
 impl EvidenceInput {
+    #[cfg(feature = "host")]
+    pub(crate) fn prepare_routes(&mut self) -> Result<crate::storage::Permission, &'static str> {
+        use crate::storage::Permission;
+        use EvidenceRoute::*;
+        self.validate()?;
+        if !self.applicability_labels.is_empty() {
+            self.routes.retain(|route| route.route == Knowledge);
+        }
+        // Only explicit scopes change priority. Never guess intent from the query.
+        let first = if self.session_id.is_some() {
+            Session
+        } else if self.memory_identity.is_some() || self.as_of_ms.is_some() {
+            Memory
+        } else {
+            Knowledge
+        };
+        self.routes.sort_by_key(|r| (r.route != first, r.route));
+        Ok(if self.routes.iter().any(|r| r.route == Session) {
+            Permission::Write
+        } else {
+            Permission::Read
+        })
+    }
+
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.query.trim().is_empty() || self.query.len() > 4000 || self.query.contains('\0') {
             return Err("query invalid");
@@ -401,7 +414,7 @@ fn units(mut items: Vec<EvidenceItem>) -> Vec<Unit> {
             warning: if values.len() < 2 {
                 "Unresolved explicit conflict evidence. Its counterpart may be outside the recalled candidates; do not treat this as a confirmed value."
             } else {
-                "Unresolved explicit single-value conflict. Preserve all alternatives; do not choose a winner from retrieval rank."
+                "Unresolved explicit single-value conflict. Preserve all alternatives and ask for confirmation. Do not choose a winner from retrieval rank."
             }.into(),
         };
         result.push(Unit {
@@ -411,9 +424,27 @@ fn units(mut items: Vec<EvidenceItem>) -> Vec<Unit> {
         });
     }
     let mut next_conflict = result.len() + 1;
+    let mut documents = BTreeMap::new();
     for (index, mut item) in unique.into_iter().enumerate() {
         if grouped.contains(&index) {
             continue;
+        }
+        // Keep the recalled clauses and exceptions of each published revision
+        // together. Independent documents still have their own budget decision.
+        if item.route == EvidenceRoute::Knowledge
+            && let EvidenceProvenance::AssetChunk {
+                asset_id,
+                asset_version,
+                ..
+            } = &item.provenance
+        {
+            let group = documents
+                .entry((*asset_id, *asset_version))
+                .or_insert(result.len());
+            if let Some(unit) = result.get_mut(*group) {
+                unit.items.push(item);
+                continue;
+            }
         }
         let conflict = if matches!(
             &item.provenance,
@@ -430,7 +461,7 @@ fn units(mut items: Vec<EvidenceItem>) -> Vec<Unit> {
                 conflict_id: id,
                 identity: identity.clone(),
                 evidence_ids: vec![item.evidence_id.clone()],
-                warning: "Keep each cited alternative for the selected business period.".into(),
+                warning: "Keep each cited alternative for the selected business period. Ask for confirmation.".into(),
             })
         } else {
             None
@@ -462,13 +493,16 @@ fn block(unit: &Unit) -> String {
 #[cfg(any(feature = "host", test))]
 fn append_item(text: &mut String, item: &EvidenceItem) {
     // JSON escaping keeps embedded newlines/quotes in evidence metadata data.
-    let metadata = serde_json::json!({
+    let mut metadata = serde_json::json!({
         "route":item.route,"identity":item.identity,"normalization_status":item.normalization_status,
         "semantic_status":item.semantic_status,"semantic_value":item.semantic_value,
         "conditions":item.conditions,"applicability":item.applicability,"learning":item.learning,
         "provenance":item.provenance,"conflict_id":item.conflict_id,
         "archive_roundtrip":item.archive_roundtrip
     });
+    if !item.applicability_labels.is_empty() {
+        metadata["applicability_labels"] = serde_json::json!(item.applicability_labels);
+    }
     text.push_str(&format!(
         "[{}] {}\n{}\n{}\n\n",
         item.evidence_id,
@@ -484,31 +518,32 @@ pub(crate) fn render(bundle: &mut EvidenceBundle, candidates: Vec<EvidenceItem>)
     for unit in units(candidates) {
         queues.entry(unit.route).or_default().push_back(unit);
     }
-    // Equal round-robin opportunity; ceilings are caps, not quality weights.
+    // The selected scope gets first chance at the shared budget each round.
     loop {
         let mut progressed = false;
         for accounting in &mut bundle.routes {
-            let Some(unit) = queues
+            // An oversized first hit must not cost the route its turn.
+            while let Some(unit) = queues
                 .get_mut(&accounting.route)
                 .and_then(|q| q.pop_front())
-            else {
-                continue;
-            };
-            progressed = true;
-            let text = block(&unit);
-            if bundle.rendered_context.len() + text.len() > bundle.budget
-                || accounting.used_bytes + text.len() > accounting.max_bytes
             {
-                accounting.omitted_for_budget += unit.items.len();
-                bundle.omitted_conflict_groups += usize::from(unit.conflict.is_some());
-                continue;
-            }
-            accounting.used_bytes += text.len();
-            accounting.retained += unit.items.len();
-            bundle.rendered_context.push_str(&text);
-            bundle.items.extend(unit.items);
-            if let Some(conflict) = unit.conflict {
-                bundle.conflicts.push(conflict);
+                let text = block(&unit);
+                if bundle.rendered_context.len() + text.len() > bundle.budget
+                    || accounting.used_bytes + text.len() > accounting.max_bytes
+                {
+                    accounting.omitted_for_budget += unit.items.len();
+                    bundle.omitted_conflict_groups += usize::from(unit.conflict.is_some());
+                    continue;
+                }
+                accounting.used_bytes += text.len();
+                accounting.retained += unit.items.len();
+                bundle.rendered_context.push_str(&text);
+                bundle.items.extend(unit.items);
+                if let Some(conflict) = unit.conflict {
+                    bundle.conflicts.push(conflict);
+                }
+                progressed = true;
+                break;
             }
         }
         if !progressed {
@@ -516,6 +551,17 @@ pub(crate) fn render(bundle: &mut EvidenceBundle, candidates: Vec<EvidenceItem>)
         }
     }
     bundle.used_bytes = bundle.rendered_context.len();
+    if let Some(knowledge) = bundle
+        .routes
+        .iter()
+        .find(|r| r.route == EvidenceRoute::Knowledge)
+    {
+        if knowledge.candidates == 0 {
+            bundle.warnings.push("current_knowledge_missing: No current knowledge matched this scope. Do not infer a current rule from private history or memory.".into());
+        } else if knowledge.omitted_for_budget > 0 {
+            bundle.warnings.push("current_knowledge_budget: Current knowledge omitted for budget. Verify the complete source before applying a rule.".into());
+        }
+    }
     if bundle.omitted_conflict_groups > 0 {
         bundle.warnings.push(
             "Conflict groups omitted whole due to byte ceilings; no side was rendered alone."

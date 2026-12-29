@@ -1,4 +1,4 @@
-//! Loopback protocol fixture, not an AnySeek engine or ranking-acceptance test.
+//! Test services. The loopback protocol fixture does not measure retrieval quality.
 //! Real SQLite, public Service/worker and HTTP adapter code remain under test.
 #![allow(dead_code)] // Shared by two integration executables with different fixture needs.
 use axum::{
@@ -261,6 +261,29 @@ pub fn fixture(dir: impl AsRef<Path>, dimension: Option<usize>) -> Arc<AnySeekFi
         .entry(path)
         .or_insert_with(|| AnySeekFixture::start(dimension))
         .clone()
+}
+
+/// Use the pinned peer provisioned by tools/anyseek_smoke.py, or the normal
+/// embedded build. Never derive a test endpoint from a user's OC_* settings.
+pub async fn open_archive_service(dir: &Path, models: Models) -> Service {
+    let url = std::env::var_os("ORIGENCE_TEST_ANYSEEK_URL");
+    let key = std::env::var_os("ORIGENCE_TEST_ANYSEEK_API_KEY");
+    match (url, key) {
+        (Some(url), Some(key)) => {
+            let url = url.to_str().unwrap();
+            // AnySeekConfig rejects credentials, paths and non-loopback HTTP.
+            assert!(url.starts_with("http://"), "expected a loopback fixture");
+            let config = AnySeekConfig::new(url, key.to_str().unwrap()).unwrap();
+            Service::open_with_anyseek(dir, models, config)
+                .await
+                .unwrap()
+        }
+        #[cfg(feature = "embedded-anyseek")]
+        (None, None) => Service::open_embedded(dir, models).await.unwrap(),
+        #[cfg(not(feature = "embedded-anyseek"))]
+        (None, None) => open_service(dir, models).await.unwrap(),
+        _ => panic!("incomplete AnySeek test fixture"),
+    }
 }
 
 pub async fn open_service(

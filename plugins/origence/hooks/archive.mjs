@@ -142,7 +142,7 @@ function observe(state, { kind, turn, sessionKey, text }, client) {
   if (state.pending.length === TURN_LIMIT) return "completed turn could not enter the full archive queue";
   const [{ session, text: question }] = state.prompts.splice(index, 1);
   state.pending.push({
-    queued_id: randomUUID(), turn_id: turn, question, answer: text, used_evidence: [], evidence_use: "unknown",
+    queued_id: randomUUID(), turn_id: turn, question, answer: text,
     client_thread: { client: client === "codex" ? "codex" : "claude_code", thread_id: session },
   });
 }
@@ -175,6 +175,7 @@ async function deliverBatch(queue, context, target) {
     try {
       const receipt = await identity.host.call(path, {
         turn_id: turn, question: input.question, answer: input.answer,
+        // Hooks observe text and delivery, never actual use. Ignore even apparent citations in the answer.
         used_evidence: [], evidence_use: "unknown", client_thread: clientThread,
       }, "turn-sync-" + turn);
       if (receipt.state !== "archived" || receipt.session_id !== target.session ||

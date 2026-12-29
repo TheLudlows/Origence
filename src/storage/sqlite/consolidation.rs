@@ -1,11 +1,13 @@
 //! Scoped source facts and durable evidence revisions for derived memories.
 use super::*;
 mod member_memory;
+mod preferences;
 use crate::{
     consolidation::{Evidence, GroundedFact, MemoryRevision, MemoryView, RETAIN_SOURCE_KIND},
     long_term_memory::FactSearchRow,
     memory_identity::MemoryIdentity,
     memory_semantics::{Cardinality, MemoryProperty},
+    memory_timeline::ArchiveCitation,
 };
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,7 +50,8 @@ impl SqliteTx {
             .collect()
     }
 
-    /// Save model decisions only while the caller holds the worker's job guard.
+    /// Freeze admission in the enqueue transaction or the extraction decision
+    /// under the worker's active job guard.
     pub(crate) async fn save_consolidation_plan(
         &mut self,
         job: Uuid,
@@ -80,6 +83,7 @@ impl SqliteTx {
         &mut self,
         source: Uuid,
         facts: &[GroundedFact],
+        archive: Option<&ArchiveCitation>,
     ) -> StorageResult<Vec<MemoryRevision>> {
         let owner = self.private_key_id().await?;
         let body: String = sqlite_db::query_scalar(
@@ -156,8 +160,8 @@ impl SqliteTx {
             for (ordinal, fact) in entries {
                 sqlite_db::query(
                     "INSERT INTO oc_long_term_memory_facts
-                     (tenant_id,workspace_id,source_event_id,ordinal,memory_id,statement,effective_at_ms,introduced_version)
-                     VALUES (?,?,?,?,?,?,?,?)",
+                     (tenant_id,workspace_id,source_event_id,ordinal,memory_id,statement,effective_at_ms,introduced_version,archive)
+                     VALUES (?,?,?,?,?,?,?,?,?)",
                 )
                 .bind(self.scope.tenant_id)
                 .bind(self.scope.workspace_id)
@@ -167,6 +171,7 @@ impl SqliteTx {
                 .bind(encode(&fact.statement)?)
                 .bind(fact.effective_at_ms)
                 .bind(version)
+                .bind(archive.map(encode).transpose()?)
                 .execute(&mut *self.tx)
                 .await
                 .map_err(sqlite_err)?;
@@ -232,7 +237,8 @@ impl SqliteTx {
         let Some(topic) = self.long_term_slot(&key, owner).await? else {
             return Ok(None);
         };
-        self.read_long_term_memory(topic, version, as_of_ms).await
+        self.read_long_term_memory(owner, topic, version, as_of_ms)
+            .await
     }
 
     pub(crate) async fn long_term_memory_by_id(
@@ -242,6 +248,18 @@ impl SqliteTx {
         as_of_ms: i64,
     ) -> StorageResult<Option<MemoryView>> {
         let owner = self.private_key_id().await?;
+        self.long_term_memory_for_owner(owner, memory_id, version, as_of_ms)
+            .await
+    }
+
+    /// Resolve a caller's key or the verified owner of a stored archive.
+    pub(super) async fn long_term_memory_for_owner(
+        &mut self,
+        owner: Uuid,
+        memory_id: Uuid,
+        version: Option<i32>,
+        as_of_ms: i64,
+    ) -> StorageResult<Option<MemoryView>> {
         let row: Option<(String, i32, String)> = sqlite_db::query_as(
             "SELECT identity_key,current_version,identity_json FROM oc_long_term_memories
              WHERE tenant_id=? AND workspace_id=? AND id=? AND owner_logical_key_id=?",
@@ -260,7 +278,8 @@ impl SqliteTx {
             return Ok(None);
         }
         let topic = self.decode_long_term_slot(&key, memory_id, current, &stored)?;
-        self.read_long_term_memory(topic, version, as_of_ms).await
+        self.read_long_term_memory(owner, topic, version, as_of_ms)
+            .await
     }
 
     pub(crate) async fn long_term_fact_search_rows(
@@ -298,12 +317,14 @@ impl SqliteTx {
 
     async fn read_long_term_memory(
         &mut self,
+        owner: Uuid,
         topic: TopicSlot,
         version: Option<i32>,
         as_of_ms: i64,
     ) -> StorageResult<Option<MemoryView>> {
         let memory_id = topic.id;
         let current = topic.current_version;
+        let exact_version = version.is_some();
         let version = version.unwrap_or(current);
         if !(1..=current).contains(&version) {
             return Ok(None);
@@ -311,7 +332,7 @@ impl SqliteTx {
 
         let rows = if version == current {
             sqlite_db::query_as(
-                "SELECT source_event_id,statement,effective_at_ms FROM oc_long_term_memory_facts
+                "SELECT source_event_id,statement,effective_at_ms,archive FROM oc_long_term_memory_facts
                  WHERE tenant_id=? AND workspace_id=? AND memory_id=? AND withdrawn_version IS NULL
                  ORDER BY introduced_version,source_event_id,ordinal LIMIT ?",
             )
@@ -323,7 +344,7 @@ impl SqliteTx {
             .await
         } else {
             sqlite_db::query_as(
-                "SELECT source_event_id,statement,effective_at_ms FROM oc_long_term_memory_facts
+                "SELECT source_event_id,statement,effective_at_ms,archive FROM oc_long_term_memory_facts
                  WHERE tenant_id=? AND workspace_id=? AND memory_id=?
                    AND introduced_version<=? AND (withdrawn_version IS NULL OR withdrawn_version>?)
                  ORDER BY introduced_version,source_event_id,ordinal LIMIT ?",
@@ -337,28 +358,55 @@ impl SqliteTx {
             .fetch_all(&mut *self.tx)
             .await
         };
-        let rows: Vec<(Uuid, String, Option<i64>)> = rows.map_err(sqlite_err)?;
+        let rows: Vec<(Uuid, String, Option<i64>, Option<String>)> = rows.map_err(sqlite_err)?;
         if rows.len() as i64 > MAX_ACTIVE_FACTS_PER_MEMORY {
             return Err(StorageError::Unavailable(
                 "invalid long-term memory evidence count".into(),
             ));
         }
+        // An explicit save made after an automatic assertion takes priority
+        // in current recall, even after withdrawal. Exact history is separate.
+        if !exact_version
+            && !rows.is_empty()
+            && rows.iter().all(|row| row.3.is_some())
+            && self.unreserved_preference(&topic.identity).await?.is_none()
+        {
+            return Ok(None);
+        }
         let sources: BTreeSet<_> = rows.iter().map(|row| row.0).collect();
         if sources.is_empty() || !self.active_retain_sources(&sources).await? {
             return Ok(None);
         }
-        let evidence: Vec<_> = rows
-            .into_iter()
-            .map(|(source_event_id, statement, effective_at_ms)| {
-                Ok(Evidence {
-                    source_event_id,
-                    statement: serde_json::from_str(&statement).map_err(|_| {
-                        StorageError::Unavailable("invalid long-term memory evidence".into())
-                    })?,
-                    effective_at_ms,
-                })
-            })
-            .collect::<StorageResult<_>>()?;
+        let mut evidence = Vec::with_capacity(rows.len());
+        for (source_event_id, statement, effective_at_ms, archive) in rows {
+            let invalid = |_| StorageError::Unavailable("invalid long-term memory evidence".into());
+            let archive: Option<ArchiveCitation> = archive
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()
+                .map_err(invalid)?;
+            if let Some(citation) = &archive {
+                // Maintenance has no caller. Recheck against the same verified
+                // logical owner that scoped this memory lookup.
+                self.require_session_for_owner(owner, citation.session_id)
+                    .await?;
+                if !self
+                    .native_archive_live_proof_digest(citation.session_id, citation.turn_id)
+                    .await?
+                    .is_some_and(|(source, hash)| {
+                        source == citation.source_event_id && hash == citation.request_hash
+                    })
+                {
+                    return Ok(None);
+                }
+            }
+            evidence.push(Evidence {
+                source_event_id,
+                statement: serde_json::from_str(&statement).map_err(invalid)?,
+                effective_at_ms,
+                archive,
+            });
+        }
         Ok(Some(MemoryView::from_evidence(
             MemoryRevision { memory_id, version },
             topic.identity,

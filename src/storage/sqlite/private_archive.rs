@@ -275,10 +275,26 @@ mod host {
             session: Uuid,
             turn: Uuid,
         ) -> StorageResult<Option<i64>> {
-            sqlite_db::query_scalar("SELECT MIN(json_extract(response,'$.sequence')) FROM oc_commands WHERE tenant_id=? AND workspace_id=? AND operation='session.turn.archive' AND json_extract(response,'$.session_id')=? AND json_extract(response,'$.turn_id')=?")
+            Ok(self
+                .archive_turn_binding(session, turn)
+                .await?
+                .map(|(sequence, _)| sequence))
+        }
+
+        pub(crate) async fn archive_turn_binding(
+            &mut self,
+            session: Uuid,
+            turn: Uuid,
+        ) -> StorageResult<Option<(i64, Option<String>)>> {
+            sqlite_db::query_as(
+                "SELECT json_extract(response,'$.sequence'),json_extract(response,'$.preference')
+                 FROM oc_commands WHERE tenant_id=? AND workspace_id=? AND operation='session.turn.archive'
+                 AND json_extract(response,'$.session_id')=? AND json_extract(response,'$.turn_id')=?
+                 ORDER BY json_extract(response,'$.sequence'),created_at LIMIT 1"
+            )
                 .bind(self.scope.tenant_id).bind(self.scope.workspace_id)
                 .bind(session.to_string()).bind(turn.to_string())
-                .fetch_one(&mut *self.tx).await.map_err(sqlite_err)
+                .fetch_optional(&mut *self.tx).await.map_err(sqlite_err)
         }
 
         pub(crate) async fn archive_last_sequence(&mut self, session: Uuid) -> StorageResult<i64> {
@@ -362,7 +378,7 @@ mod host {
                 let proof = serde_json::to_string(evidence).map_err(|_| corrupt())?;
                 sqlite_db::query("INSERT INTO oc_session_turn_evidence(tenant_id,workspace_id,session_id,turn_id,evidence_ref_id,ordinal,evidence) VALUES(?,?,?,?,?,?,?)")
                     .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(session).bind(turn)
-                    .bind(evidence.evidence_ref_id).bind(ordinal as i64).bind(proof)
+                    .bind(evidence.evidence_ref_id()).bind(ordinal as i64).bind(proof)
                     .execute(&mut *self.tx).await.map_err(sqlite_err)?;
             }
             sqlite_db::query("INSERT INTO oc_native_archive_proofs(tenant_id,workspace_id,session_id,turn_id,evidence_reported,body_bytes) VALUES(?,?,?,?,?,?)")

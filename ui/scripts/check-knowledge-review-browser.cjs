@@ -65,7 +65,7 @@ async function run() {
         await a.getByLabel("目标知识库").selectOption(fixture.library);
       }
       await a.getByLabel("文档标题").fill(title);
-      await a.getByLabel("格式").selectOption("markdown");
+      await a.getByRole("combobox", { name: "格式", exact: true }).selectOption("markdown");
       const content = reviewedText(units);
       if (existing) await a.getByRole("textbox", { name: "正文", exact: true }).fill(content);
       else await a.getByLabel(/上传文件/).setInputFiles({
@@ -120,24 +120,67 @@ async function run() {
     async function search(environment = "") {
       await b.goto(`${origin}/#knowledge`);
       await b.getByRole("combobox", { name: /知识库/ }).selectOption(fixture.library);
-      await b.getByLabel("查询", { exact: true }).fill(tag);
-      await b.getByLabel("适用环境", { exact: true }).selectOption(environment);
-      await named(b, "检索预览").click();
+      await b.getByLabel("搜索内容", { exact: true }).fill(tag);
+      await b.getByRole("combobox", { name: "适用环境", exact: true }).selectOption(environment);
+      await named(b, "检索").click();
     }
+    const bareRestore = [];
+    a.on("request", request => {
+      if (request.url().endsWith("/restore") && request.method() === "POST") bareRestore.push(request);
+    });
+    await a.goto(`${origin}/#asset/${fixture.unlabelled}?version=1`);
+    await a.route(policyRoute, route => route.abort("failed"), { times: 1 });
+    await named(a, "恢复此版本").click();
+    await a.getByRole("alert").waitFor();
+    assert.equal(await a.getByRole("dialog").count(), 0);
+    await named(a, "恢复此版本").click();
+    const unlabelled = a.getByRole("dialog", { name: "创建恢复评审稿" });
+    await unlabelled.getByText(/以当前 v2 为基线/).waitFor();
+    assert.equal(await unlabelled.getByRole("combobox", { name: "格式", exact: true }).inputValue(), "markdown");
+    assert.equal(await unlabelled.getByLabel("正文", { exact: true }).inputValue(), fixture.original);
+    await unlabelled.getByLabel("正式", { exact: true }).check();
+    const [submitted] = await Promise.all([
+      a.waitForResponse(r => isWrite(r, "/knowledge-reviews")),
+      named(unlabelled, "创建知识评审稿").click(),
+    ]);
+    assert.equal(submitted.status(), 200);
+    const input = submitted.request().postDataJSON();
+    assert.equal(input.asset_id, fixture.unlabelled);
+    assert.equal(input.expected_version, 2);
+    const pending = (await submitted.json()).draft_id;
+    await named(a, "提交评审").click();
+    await a.getByText(/^待审核 · 修订 1/).waitFor();
+    await approve(pending, "正式");
+    assert.equal(await publish(pending), fixture.unlabelled);
+    await b.goto(`${origin}/#asset/${fixture.unlabelled}?version=3`);
+    await b.getByRole("tabpanel", { name: "正文" }).getByRole("heading", { name: "夜班交接" }).waitFor();
+    // A missing library list must not silently leave the author with only an unfiled upload.
+    const libraries = "**/knowledge-bases?limit=100";
+    await a.route(libraries, route => route.abort("failed"), { times: 1 });
+    await a.goto(`${origin}/#knowledge`);
+    await named(a, "重新加载知识库").waitFor();
+    assert.ok(await named(a, "＋ 新建 / 上传").isDisabled());
+    let blockedWhileLoading;
+    await a.route(libraries, async route => {
+      blockedWhileLoading = await named(a, "＋ 新建 / 上传").isDisabled();
+      await route.continue();
+    }, { times: 1 });
+    await named(a, "重新加载知识库").click();
     const first = await propose(100);
+    assert.ok(blockedWhileLoading);
     await approve(first, "正式");
     await search();
-    await b.getByRole("heading", { name: "本次没有匹配结果" }).waitFor();
+    await b.getByRole("heading", { name: "未找到匹配的知识" }).waitFor();
     const asset = await publish(first);
     const second = await propose(80, asset);
     await approve(second, "预发", true);
     await search();
-    await named(b, "查看命中版本 v1").waitFor();
+    await named(b, "查看版本 v1").waitFor();
     assert.equal(await publish(second), asset);
     await search("production");
-    await b.getByRole("heading", { name: "本次没有匹配结果" }).waitFor();
+    await b.getByRole("heading", { name: "未找到匹配的知识" }).waitFor();
     await search("staging");
-    await named(b, "查看命中版本 v2").click();
+    await named(b, "查看版本 v2").click();
     await b.waitForURL(url => url.hash === `#asset/${asset}?version=2`);
     const readPublished = async (units) => {
       const body = b.getByRole("tabpanel", { name: "正文" });
@@ -149,11 +192,11 @@ async function run() {
     await readPublished(80);
     await b.goto(`${origin}/#asset/${asset}?version=1`);
     await readPublished(100);
-    await a.goto(`${origin}/#asset/${asset}?version=1`);
-    const bareRestore = [];
-    a.on("request", request => {
-      if (request.url().endsWith("/restore") && request.method() === "POST") bareRestore.push(request);
-    });
+    await a.goto(`${origin}/#knowledge-review/${first}`);
+    await a.getByText(/^已发布 · 修订 1/).waitFor();
+    assert.equal(await named(a, "保存新修订").count(), 0);
+    await named(a, "查看发布版本").click();
+    await a.waitForURL(url => url.hash === `#asset/${asset}?version=1`);
     await named(a, "创建恢复评审稿").click();
     const restore = a.getByRole("dialog", { name: "创建恢复评审稿" });
     await restore.getByText(/已带入 v1 的标题和正文，以当前 v2 为基线/).waitFor();
@@ -184,12 +227,12 @@ async function run() {
     await a.getByText(/^待审核 · 修订 1/).waitFor();
     await approve(restoreDraft, "测试");
     await search("staging");
-    await named(b, "查看命中版本 v2").waitFor();
+    await named(b, "查看版本 v2").waitFor();
     await search("test");
-    await b.getByRole("heading", { name: "本次没有匹配结果" }).waitFor();
+    await b.getByRole("heading", { name: "未找到匹配的知识" }).waitFor();
     assert.equal(await publish(restoreDraft), asset);
     await search("test");
-    await named(b, "查看命中版本 v3").click();
+    await named(b, "查看版本 v3").click();
     await b.getByText(/limit is 100 units/).first().waitFor();
     assert.equal(bareRestore.length, 0);
     await a.goto(`${origin}/#asset/${asset}?version=3`);
@@ -197,7 +240,7 @@ async function run() {
     await named(a, "撤回来源").click();
     await a.getByRole("heading", { name: "内容已阻断" }).waitFor();
     await search();
-    await b.getByRole("heading", { name: "本次没有匹配结果" }).waitFor();
+    await b.getByRole("heading", { name: "未找到匹配的知识" }).waitFor();
 
     // An API-authored extra dimension survives an environment-only console edit.
     const seeded = await fetch(`${fixture.upstream}/v1/knowledge-reviews`, {

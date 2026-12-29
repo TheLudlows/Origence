@@ -177,7 +177,7 @@ chunk IDs 筛选，返回前再复核权威状态。向量候选核对额外包�
 
 命名库默认允许直接入库，也可以显式送审。部署管理员可把某个库设为写入须送审。强制策略同时约束普通入库、更新、历史恢复和正在排队的直写作业。恢复旧正文时，读取获准的固定旧版原文，在当前已发布版本上创建更新稿。撤回沿用现有权限并立即生效。已有精确审批的记忆晋升使用其审批证明进入同一个发布守卫。
 
-现行知识版本带适用标签时，控制台从固定历史版带入标题及可读正文，以现行版本为基线创建恢复评审稿。作者重新选择标签，经批准并显式发布后生成新版本。恢复稿不会自动继承历史标签。需要填写控制台环境选择以外的维度时，使用评审 API 提交完整标签。
+命名库要求评审或现行知识版本带适用标签时，控制台从固定历史版带入标题及可读正文，以现行版本为基线创建恢复评审稿。作者重新选择标签，经批准并显式发布后生成新版本。恢复稿不会自动继承历史标签。需要填写控制台环境选择以外的维度时，使用评审 API 提交完整标签。
 
 | 入口 | 请求与回执 |
 | --- | --- |
@@ -188,6 +188,12 @@ chunk IDs 筛选，返回前再复核权威状态。向量候选核对额外包�
 | `GET /v1/knowledge-reviews/{id}/original?revision=…` | 下载该修订的原始字节。 |
 | `PUT /v1/knowledge-reviews/{id}` | `{expected_revision,document}`。保存不可变的新修订，旧修订及评审留痕，旧批准失效。 |
 | `POST /v1/knowledge-reviews/{id}/action` | `{expected_revision,action}`。`submit` 给原作业队列登记准备任务，`cancel` 作废稿件的活动修订，`publish` 为当前获批稿绑定唯一正式发布作业。 |
+
+稿件的 `revision` 与已发布资产的 `version` 分别计数。读取修订时按以下规则判断归属。
+
+- 同一稿件保存新修订后，旧修订返回 `state=superseded`。保留它自己的原件、准备作业、摘要、决定和理由，未产生的字段为空。该修订没有发布作业和发布来源。即使旧修订曾获批准，也不能用它批准或发布新正文。
+- `can_edit` 仅在作者读取尚未绑定发布作业的当前修订时为真。绑定后用新请求修改该稿返回 409。作者在 `preparing` 或 `queued` 阶段可按 `can_manage_job` 进入作业管理，取消和重试还须满足作业状态及权限检查。`publish_job_id` 只表示已受理，发布成功后才有 `published_asset_id`、`published_source_event_id` 及可选的 `published_file_id`。
+- 更新已发布文档应另建评审稿，传原 `asset_id` 与现行 `expected_version`。后续版本发布后，原稿仍为 `published`，保留自己的审批和发布回执。查现行正文用 `GET /v1/assets/{id}`，查固定版加 `?version=…`。二者均按当前授权和来源状态校验。撤回唯一现行来源后，现行读取返回 404，不会自动回到旧版。
 
 部署管理员在 `/admin/deployment/workspaces/{workspace}` 使用等价的选定空间路径。`GET /knowledge-reviews?after=…&limit=…` 分页列出提交后的稿件。`PUT /knowledge-bases/{id}/review-policy` 接受 `{required,expected_version}`。`POST /knowledge-reviews/{id}/decision` 接受 `{expected_revision,digest,approve,reason}`，`digest` 来自该修订的 `approval_digest`。管理员自己投稿也需分别批准和发布。
 
@@ -532,14 +538,26 @@ SessionTurn 由调用方显式提交。`state:"archived"` 和 `state:"recorded"`
 - question、answer 均须非空白，各不超过 65,536 UTF-8 字节。`used_evidence` 必填，最多 64 条且不接受重复引用。只提交实际用于回答的子集。`evidence_use` 省略或为 `reported` 时，显式 `[]` 表示未使用证据。
 - 无法观察实际使用时，可提交 `evidence_use:"unknown"` 和 `used_evidence:[]`。轮次 GET 与私有 EvidenceBundle 引用保留 `unknown`，归档正文仍按逻辑 key 隔离。这样的轮次可以记录私有反馈，Improve 将其标记为 `evidence_use_unknown` 并跳过。
 - 可选的 `client_thread:{client,thread_id}` 标明客户端报告的分组，`client` 接受 `codex` 或 `claude_code`，`thread_id` 使用同一原生线程稳定派生的非 nil UUID。该字段随归档一起保存，重试时使用原值。
-- 引用 kind 为 chunk/entity/relation。chunk 的 id 必须等于 chunk_id；图引用的 id 是实体/关系 ID，chunk_id 由调用方选择为该次实际使用的支持片段。asset_version 是正整数的精确历史内容条目版本，不是当前版本别名。
+- 内容条目引用的 kind 为 chunk/entity/relation。chunk 的 id 必须等于 chunk_id；图引用的 id 是实体/关系 ID，chunk_id 由调用方选择为该次实际使用的支持片段。asset_version 是正整数的精确历史内容条目版本，不是当前版本别名。
 - 服务端核验片段、内容条目版本、根来源、所有记忆语义快照支持来源与所属 scope。图引用还需匹配 kind/id/根来源/版本的 owner 和 committed graph ledger。当前图所有权是来源/版本级；所选片段必须属于同一支持来源/版本，本接口不声称已有逐片段图抽取对齐证明。
 - 支持仍有效的旧版本在更新到新版本后仍可归档，不要求等于 current_version。归档保存完整原 locator（含 parser、字节范围、extraction 与记忆语义support_sources），不重新解释历史偏移。
-- GET 的 used_evidence 元素为 `{evidence_ref_id,reference,source_event_id,source_version,version_source_event_id,locator}`。reference 为上述调用方引用，evidence_ref_id 由服务端首次归档分配并持久化。source_event_id/source_version 是记忆语义成员的原始来源；version_source_event_id 是该内容条目快照根来源，reference.asset_version 是实际使用的内容条目版本，三者不能互相替代。
+- GET 的 used_evidence 中，内容条目引用为 `{evidence_ref_id,reference,source_event_id,source_version,version_source_event_id,locator}`。reference 为上述调用方引用，evidence_ref_id 由服务端首次归档分配并持久化。source_event_id/source_version 是记忆语义成员的原始来源；version_source_event_id 是该内容条目快照根来源，reference.asset_version 是实际使用的内容条目版本，三者不能互相替代。
+
+同一有序列表也接受下列私有引用。服务端检查当前授权工作区及逻辑 Key。版本为正整数，ID 为非 nil UUID，表中字段均必填。私有引用不接受调用方提交分块 ID、定位符或来源字段。
+
+| `used_evidence` 输入 | 回读时服务端核定的 `locator` |
+| --- | --- |
+| `{kind:"authored_memory",memory_id,version}` | 原文 UTF-8 字节区间 `[byte_start,byte_end)` 和 `content_sha256`。用 `GET /v1/memories/private/{id}?version=N` 查原文。 |
+| `{kind:"long_term_memory",memory_id,version,as_of_ms}` | 固定版本的完整 `citations`。各项包括 `source_event_id`、`effective_at_ms`、UTF-8 字节区间 `[byte_start,byte_end)` 和 `quote_sha256`。用 `GET /v1/memories/long-term/{id}?version=N&as_of_ms=T` 回读。引用按整个时点结论登记，冲突备选一并保留。 |
+| `{kind:"session_turn",session_id,turn_id}` | 原轮次提交时的 `source_event_id` 与 `request_hash`。用已授权轮次 GET 回查用户和助手原话。引用该轮不代表使用了它的嵌套引用。 |
+
+轮次 GET 和 MCP `context_turn_get` 中每项私有引用为 `{evidence_ref_id,reference,locator}`，其中 `locator.type` 与 `reference.kind` 相同。MCP 沿用文本内容中的 JSON 返回结果。定位符不复制私有原文。任一依据缺失、越权或已撤回时整组拒绝新回写。已归档的历史和相同重试保留原标识和定位。新下游使用会重新核验支持链，每次遍历最多检查 64 个不同的被引轮次。
 
 归档成功返回 HTTP 200 和 `{session_id,turn_id,source_event_id,state:"archived"}`。同一授权逻辑 key 下，重试相同轮次、正文及有序证据返回原标识，改变请求内容返回 409。AnySeek 原子提交正文和投影。回执丢失时，携原请求重试。
 
-归档回执包含 `memory_job_id`。持久 Worker 自动提取候选，但不会自动登记或发布长期记忆。原逻辑 Key 可用 `GET /v1/jobs/{job_id}` 查询结果，或用 MCP `context_turn_get` 的 `include_memory_status: true` 读取该轮的 `memory_extraction`；线程分页也返回提取状态。完成的提取作业返回 `outcome:"awaiting_retain"` 和 `result.candidates:[{candidate_id,content}]`，列表可以为空。提取失败时原始问答仍可读，重试沿用原提取作业 ID。
+归档回执包含 `memory_job_id`。持久 Worker 默认只提取候选。原逻辑 Key 可用 `GET /v1/jobs/{job_id}` 查询结果，或用 MCP `context_turn_get` 的 `include_memory_status: true` 读取该轮的 `memory_extraction`；线程分页也返回提取状态。普通候选作业返回 `outcome:"awaiting_retain"` 和 `result.candidates:[{candidate_id,content}]`，列表可以为空。提取失败时原始问答仍可读，重试沿用原提取作业 ID。
+
+**个人偏好归纳默认关闭。** 通过 `GET /v1/memories/private/preferences` 读取本逻辑 Key 的 `{version,preferences}`。有写权限的本人向同一路径 POST `{expected_version,preferences}`，携带 `Idempotency-Key`，以完整清单替换授权。只允许已登记的单值偏好和有限选项。传空清单可停用。只处理新归档，不回填，不自动共享。成功归纳返回 `consolidated` 和独立来源。无法核实的输入可返回 `needs_confirmation`，命中敏感标记的问答返回 `skipped`。保留原始问答。见[配置、限制和撤回](contracts/memory-consolidation.md#按成员批准私有偏好归纳)。
 
 原逻辑 Key 明确确认一条后，通过 `POST /v1/memories/retain`（带 `Idempotency-Key`）或 `context_memory_retain` 提交 `{archive_candidate:{job_id,candidate_id}}`，不同时发送 `content` 或 `experience`。返回 `{state:"accepted",asset_id,source_event_id,job_id}`，可按保存作业 ID 查询进度。保存完成后进入该 Key 的目录、Search 与 Context Bundle，同工作区其他 Key 不可回读或检索。重复确认同一条不会创建新作业，撤回后不能用旧确认重新发布；已存在的长期记忆不会被批量修改。共享内容须通过记忆晋升为知识的披露、审核与发布流程。撤回独立记忆来源会隐藏派生记忆，归档原文仍保留。新结构只面向新库；不转换旧记忆或重放旧候选，旧结构在启动时拒绝。
 
@@ -640,11 +658,9 @@ version_root_source_event_id。`session_turn` 保留真实会话、轮次、归�
 所有标题、引用、条件、来源、冲突警告和分隔符都计入实际 UTF-8 上下文预算；
 归纳主题连同时间线和引文整块保留。记忆、知识和 Learning 三条原生检索路由共享一次 embedding，
 各自独立候选过滤/预算，原生检索使用原文 chunk。
-稳定轮询与各路由上限是中性工程默认，不代表已验证的最佳质量权重。
+每轮优先指定的会话 ID，其次为指定身份或业务时点的记忆，其余查询先尝试现行知识。同一知识版本召回的分块整组处理。使用规则前检查 `current_knowledge_missing:` 和 `current_knowledge_budget:` 警告。
 
-**归档限制**。基于 chunk 的记忆、知识和 Learning 条目可转换为原有 chunk used_evidence。
-`SessionTurn.used_evidence` 接受 chunk/entity/relation。不支持的引用带 `unsupported_session_turn_reference`、
-`unsupported_long_term_memory_reference` 或 `unsupported_authored_memory_reference` 标记。Learning 只对归档所属逻辑 Key 提供私有支持标识和范围。要核验该轮原文，可使用已有的授权轮次回读。
+`archive_roundtrip` 的 `chunk_supported`、`authored_memory_supported`、`long_term_memory_supported` 和 `session_turn_supported` 标明可回写的精确引用类型。仅把实际观察到的使用子集放入 `used_evidence`。Learning 只对归档所属逻辑 Key 提供私有支持标识和范围。要核验该轮原文，可使用已有的授权轮次回读。
 
 详见 [EvidenceBundle 契约](contracts/evidence-bundle.zh-CN.md)。真实 Agent
 对照需独立执行；fixture 仅验证工具/模型交互框架，不是任务收益结果。

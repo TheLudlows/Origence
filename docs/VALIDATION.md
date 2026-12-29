@@ -1,6 +1,23 @@
 # Origence · 当前验证
 
-更新于 2026-12-11。按主题保留最近一次有记录的验证；每项结果仅对应所列环境和基线。当前能力与验收缺口见 [STATUS](STATUS.md)，旧记录见[清理前的固定版本](https://github.com/TheLudlows/Origence/blob/f41e27a41c5bf57d39510e67f7a2ab98a1339c78/docs/VALIDATION.md)。
+更新于 2026-12-29。按主题保留最近一次有记录的验证。每项结果仅对应所列环境和基线。当前能力与验收缺口见 [STATUS](STATUS.md)，旧记录见[清理前的固定版本](https://github.com/TheLudlows/Origence/blob/f41e27a41c5bf57d39510e67f7a2ab98a1339c78/docs/VALIDATION.md)。
+
+## 集成候选的私有引用与宿主交接
+
+2026-12-29，Linux x86-64，Rust 1.98.0，使用隔离新库和 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。在 `da6c9fd` 的回归中，本人授权自动归纳偏好，随后归档正式知识、私有事实和原轮次的混合引用。轮换 Key 后，无调用者清理在嵌入式及独立服务上均返回 `Forbidden`。修复后按同一已验证的逻辑所有者核对会话、原事件及请求摘要。首次修复复跑发现测试在写入反馈前就取得了历史快照。改为记录反馈后检查其 ID，再比较整轮历史。
+
+`a1c2b42` 的下列两次测试各通过 1 项。Rust、HTTP 和 MCP 同范围、同一时点的证据一致。有效 Learning 经清理保留，异 Key 不可见。撤回事实后阻止新引用，历史与重试回执保留。归纳和 Learning 模型只使用本地固定响应。
+
+```sh
+cargo test --locked --offline --test local automatic_preference_in_mixed_evidence
+python3 tools/anyseek_smoke.py --anyseek-binary "$PEER_TARGET/debug/anyseek_server" --run cargo test --locked --offline --test local automatic_preference_in_mixed_evidence
+```
+
+`6ab1a67` 的[真实客户端交接](../evals/skill-handoff/README.md)使用 Codex CLI 0.172.0-alpha.2 与 Claude Code 2.1.358。两种部署均观察到原生加载、重启后刷新、撤回后拒绝刷新和新会话中不再加载。Codex 完成只读调用，Claude Code 禁用工具。独立副本仍在。仅本地脚本响应，真实任务收益与正式签认未运行。[整合复跑和发布条件](../evals/pilot/RUNBOOK.md#product-gate)
+
+在 `c87d187` 上，17 项偏好回归以两个测试线程共用同一独立 AnySeek 时，两次分别有 3 项、4 项在归档时返回暂时不可用。单线程逐库运行全部通过，测试内的并发更正仍执行。额外用两个真实 Origence 进程向同一服务并发首次归档，一方返回 200，另一方返回 503 后以相同请求重试得到 200。两方都只保存一份，重复提交的回执相同。此项验证有界恢复，不保证并发首写零失败。
+
+在 `7365ef4` 提交的回归中，轮换 Key 后关闭并重开原库，两种部署均能精确读回混合引用和反馈并通过清理、撤回检查。使用上述两个原生客户端，服务离线时受管刷新返回 `DEPENDENCY_UNAVAILABLE`，重启后两端均加载。撤回后直接打开未刷新项目，两端仍将旧指令发送到回环端点。受管刷新返回 `NOT_FOUND` 并移除文件。两个失败分支都未启动客户端。撤回不清除已有上下文或离线副本。
 
 ## 控制台上下文与知识视图合并复验
 
@@ -24,6 +41,25 @@ cargo test --locked --offline --test local -j 3 -- evidence_bundle:: session_fee
 ```
 
 Chromium 156.0.8078.79 和 Playwright 1.62.1 通过真实 Origence 与嵌入式 AnySeek，在 1440 和 390 像素宽度验证限定知识库和正式环境、混合检索降级、精确引文、Wiki 主题回读，以及回执丢失后只记录一次反馈。同工作区其他 Key 看不到该归档。部署管理员可回读反馈。Wiki 与记忆时点测试使用回环合成模型，另通过原文核验、撤回后重读、登录与导航、明暗主题和窄屏版本页浏览器回归。外部模型质量、生产数据和 Windows 控制台未在本轮验证。
+
+## 知识评审、历史版本和派生来源
+
+2026-12-29，Linux x86-64，基于 main `884e078` 的 PR #274。Rust 1.98.0、Node.js 24.22.1、Chromium 156.0.8078.79、Playwright 1.62.1，嵌入式 AnySeek `8b535a7`。以下检查通过，包括 8 项库测试、10 项集成测试、32 项 UI 测试和 2 项客户端上传测试。浏览器使用已构建的控制台和真实 HTTP 服务，模拟策略回执丢失、策略读取失败与知识库列表加载失败后重试。目录同步在新库复验冲突、重放、回滚和重启。
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --offline --all-targets -j 2 -- -D warnings
+cargo test --locked --offline --lib --test local -- knowledge_review:: wiki_compile:: graph::
+cargo build --locked --offline --bin origence
+npm --prefix ui run check
+npm --prefix ui test
+node --disable-warning=ExperimentalWarning --test tools/knowledge-upload.test.mjs
+python3 tools/knowledge_review_smoke.py --binary "$PWD/target/debug/origence"
+CHROMIUM=/usr/bin/chromium python3 tools/knowledge_review_smoke.py --binary "$PWD/target/debug/origence" --browser
+python3 tools/directory_sync_smoke.py --binary "$PWD/target/debug/origence"
+```
+
+合成新库覆盖已拒绝、准备失败和已批准后被替换的旧修订，固定历史版及原件，强制评审下恢复 Markdown，重复或竞争发布，作业恢复和来源撤回。暂停 Worker 后立即核对 Wiki 和一跳关系，失去依据的结论停止交付，独立支持的其他结论保留。Wiki 和向量排序使用回环确定性响应，图使用显式声明。未评价真实模型语义质量或业务收益，未在 Windows 本地复验。独立 AnySeek 部署及本次构建记录见 [PR #274](https://github.com/TheLudlows/Origence/pull/274)。
 
 ## 控制台 Wiki 和图谱
 
