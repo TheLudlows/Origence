@@ -134,7 +134,11 @@ Each conflict group is one indivisible render unit containing all recalled
 alternatives and its warning. If it does not fit, the whole group is omitted
 and reported; one side is never rendered alone after a detected conflict.
 Each consolidated topic is likewise one whole block covering its selection,
-timeline and all citations. When the selected business time is conflicting, the
+timeline and selected citations. After validating all active sources, current
+recall cites the latest automatic preference support for each distinct value.
+Explicitly retained evidence stays separate. Pin the version by topic ID or
+complete identity to read all support for that revision.
+When the selected business time is conflicting, the
 topic appears in `conflicts` if retained and counts toward
 `omitted_conflict_groups` if skipped for byte budget. Conflicts for other times
 remain visible through the topic's timeline when the topic fits.

@@ -636,7 +636,7 @@ HTTP 和 MCP 的 Search、Resolve、EvidenceBundle 使用可选的 `applicabilit
 字符串。Learning 的每个条件与其逐字精确匹配才标记 `caller_context_exact_match`，
 否则保留并标记 `unverified`；两者都不代表系统验证了真实适用性。
 
-memory 路由可用 `{"query":"云舟境内酒店报销上限是多少？","as_of_ms":1796083200000}` 召回已归纳主题。`as_of_ms` 指定事实的业务时点（Unix 毫秒，默认当前时间）。`long_term_memory` 来源包含该时点的 `state`、带版本的时间线和原文 UTF-8 引文区间。状态为 `conflicting` 或 `unknown` 时没有选定值。控制台可打开原文并核验已发布的引文。[字段及预算细节](contracts/evidence-bundle.zh-CN.md#类型化来源与适用性)
+memory 路由可用 `{"query":"云舟境内酒店报销上限是多少？","as_of_ms":1796083200000}` 召回已归纳主题。`as_of_ms` 指定事实的业务时点（Unix 毫秒，默认当前时间）。`long_term_memory` 来源包含该时点的 `state`、带版本的时间线和原文 UTF-8 引文区间。当前自动偏好每个值只引用最近一条支持。可按 `version` 回读该版全部有效来源。状态为 `conflicting` 或 `unknown` 时没有选定值。控制台可打开原文并核验已发布的引文。[字段及预算细节](contracts/evidence-bundle.zh-CN.md#类型化来源与适用性)
 
 普通 `memory` 查询也按词项召回当前逻辑 Key 显式保存的私有记忆。`authored_memory` 来源包含 `memory_id` 和 `version`，
 可通过 `GET /v1/memories/private/{id}?version=N` 回读。带 `as_of_ms` 的业务时点查询省略这类只有当前版本语义的记忆。

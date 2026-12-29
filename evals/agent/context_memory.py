@@ -45,9 +45,14 @@ def exercise(f, key, conflict):
             http = f.request(key, "/v1/context", request)
             require(all(http[k] == result[k] for k in ("warnings", "used_bytes", "omitted_conflict_groups", "routes")),
                     "HTTP/MCP budget mismatch")
+            for left, right in zip(http["items"], result["items"], strict=True):
+                require(left["evidence_id"] == right["evidence_id"] and
+                        left["provenance"]["citations"] == right["provenance"]["citations"],
+                        "HTTP/MCP source mismatch")
         route = next(r for r in result["routes"] if r["route"] == "memory")
         omitted = bool(route["omitted_for_budget"])
-        print(json.dumps(dict(version=version, supports=len(turns), mixed="routes" not in request, budget=result["budget"],
+        print(json.dumps(dict(version=version, supports=len(turns), mixed="routes" not in request,
+                              identity="memory_identity" in request, budget=result["budget"],
                               memory_bytes=route["used_bytes"], omitted=omitted, warnings=result["warnings"],
                               mcp_ms=round(elapsed, 2))), flush=True)
         warnings = result["warnings"]
@@ -71,7 +76,8 @@ def exercise(f, key, conflict):
         return result
 
     assess(memory)
-    for n in range(1, 4 if conflict else 257):
+    checkpoints = (2, 3) if conflict else (6, 7, 62, 256)
+    for n in range(1, checkpoints[-1] + 1):
         value = VALUES[1] if conflict and n >= 2 else VALUES[0]
         turn = dict(turn_id=str(uuid4()), question=f"I prefer {value} for my reports.", answer="OK", used_evidence=[])
         receipt = mcp.tool("context_turn_archive", {"turn": turn})
@@ -79,7 +85,7 @@ def exercise(f, key, conflict):
         require(job["outcome"] == "consolidated", "preference did not settle")
         turns[turn["turn_id"]] = (value, job["result"]["source_event_id"])
         version = n
-        if n not in ((2, 3) if conflict else (6, 7, 62, 256)):
+        if n not in checkpoints:
             continue
         full = assess(memory)
         item, = full["items"]
@@ -90,7 +96,10 @@ def exercise(f, key, conflict):
         require(detail["version"] == n and detail["evidence"] == item["provenance"]["citations"],
                 "identity and keyword disagree")
         pinned = f.request(key, f"/v1/memories/long-term/{detail['memory_id']}?version={n}")
+        require(pinned["version"] == n and pinned["memory_id"] == detail["memory_id"], "wrong pinned revision")
         check_sources(pinned["evidence"], turns)
+        print(json.dumps(dict(version=n, current_citations=len(detail["evidence"]),
+                              pinned_citations=len(pinned["evidence"]))), flush=True)
         short = assess(dict(memory, budget=full["used_bytes"] - 1), short=True)
         require(not short["items"] and not short["rendered_context"] and
                 any(f"{full['used_bytes']} UTF-8 bytes" in w for w in short["warnings"]), "wrong byte warning")

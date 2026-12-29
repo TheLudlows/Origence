@@ -2,6 +2,47 @@
 
 更新于 2026-12-29。按主题保留最近一次有记录的验证。每项结果仅对应所列环境和基线。当前能力与验收缺口见 [STATUS](STATUS.md)，旧记录见[清理前的固定版本](https://github.com/TheLudlows/Origence/blob/f41e27a41c5bf57d39510e67f7a2ab98a1339c78/docs/VALIDATION.md)。
 
+## 上下文与记忆组合验证
+
+2026-12-29，Linux x86-64，Rust 1.98.0 调试构建，Python 3.12.14。从 #277 `1ff119d7` 合入 #278 `c1cc2ac0` 与 #279 `2033f191` 后，在组合提交 `77eb6d6f` 的隔离新库执行。两个后端使用同一 Origence 可执行文件，SHA-256 为 `592f8edc15a0e6d59f1b46b7a0ed09dd0bbc38d30da2ee1e04eb0c5295cb8e3d`。嵌入和独立 AnySeek 均为 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。结果仅覆盖这两条工作线。
+
+[记忆回归](../evals/agent/context_memory.py)每轮归档本人明确批准的同一偏好。两端的 HTTP 与 MCP 结果一致。下表字节只计记忆组。默认混合 MCP 可能另有历史轮次。
+
+| 重复支持数 | 仅查记忆及默认混合 MCP，字节 | 指定完整身份，字节 | 当前引用数 | 按版本核对的独立来源数 |
+| --- | --- | --- | --- | --- |
+| 6 | 1282 | 1299 | 1 | 6 |
+| 7 | 1282 | 1299 | 1 | 7 |
+| 62 | 1285 | 1302 | 1 | 62 |
+| 256 | 1288 | 1305 | 1 | 256 |
+
+- 当前引用指向最近的支持轮次及独立记忆来源。固定版本逐条核对原轮次、值和来源事件。先前 `54a7605` 的 62 条支持占 32447 字节，组合后可在默认 4000 字节内完整交付当前判断。预算比实际组大小少一字节时，单路与混合均整组省略并给出 `memory_budget:` 及所需字节。
+- 同空间第二个 Key 首次查询只有 `memory_missing:`。写入 Markdown、plain text、plain text 后，当前保持两方及各自最新引文，固定 v3 有 3 条。两方共 1923 字节，1922 字节时整组省略并计 1 组冲突。按从新到旧的顺序撤回独立来源后，依次为冲突、Markdown、缺证，原问答均可读。
+- [生命周期](../tools/lifecycle_smoke.py)两端各通过 7 轮会话、6 次 Retain、时点读取、并发重放、文档同 ID 修订、Wiki 和图谱引文、撤回及两次重开。每端 22 次回环固定响应。[冻结的 12 题](../evals/agent/README.zh-CN.md#独立上下文留出题-v1)各跑一轮，候选齐备下界及完整交付均为 8/10，17 条已交付引用均可核对，候选上限两题均提示。保留 `tight` 预期有误的记录。未运行真实模型，未计价本机算力，未验证 Windows、长稳、真实业务和正式试点。
+- Rust 定向回归通过。证据包 15 项使用测试检索服务。偏好 18 项及混合引用清理 1 项另在嵌入和独立模式各执行一次，覆盖满额时拒绝普通新增、明确更正至 v257 及精确回读 v256。
+
+复跑前切到待测提交并保持工作树干净，将 `PEER_TARGET` 指向固定版本的独立 AnySeek 构建目录。每次使用新的留出题输出目录。
+
+```sh
+set -eu
+test -z "$(git status --porcelain)"
+rev=$(git rev-parse HEAD)
+cargo build --locked --offline --bin origence
+bin="$PWD/target/debug/origence"
+peer="$PEER_TARGET/debug/anyseek_server"
+sha256sum "$bin" "$peer"
+for script in evals/agent/context_memory.py tools/lifecycle_smoke.py; do
+  python3 "$script" --binary "$bin"
+  python3 tools/anyseek_smoke.py --anyseek-binary "$peer" --run python3 "$script" --binary "$bin"
+done
+python3 evals/agent/context_holdout.py --binary "$bin" --commit "$rev" --output "target/holdout-$rev-embedded"
+python3 tools/anyseek_smoke.py --anyseek-binary "$peer" --run python3 evals/agent/context_holdout.py --binary "$bin" --commit "$rev" --output "target/holdout-$rev-peer"
+export RUST_TEST_THREADS=1
+cargo test --locked --offline --test local --test memory-consolidation -- evidence_bundle:: preferences:: automatic_preference_in_mixed_evidence
+python3 tools/anyseek_smoke.py --anyseek-binary "$peer" --run cargo test --locked --offline --test memory-consolidation preferences::
+python3 tools/anyseek_smoke.py --anyseek-binary "$peer" --run cargo test --locked --offline --test local automatic_preference_in_mixed_evidence
+test "$(git rev-parse HEAD)" = "$rev"
+```
+
 ## 集成候选的私有引用与宿主交接
 
 2026-12-29，Linux x86-64，Rust 1.98.0，使用隔离新库和 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。在 `da6c9fd` 的回归中，本人授权自动归纳偏好，随后归档正式知识、私有事实和原轮次的混合引用。轮换 Key 后，无调用者清理在嵌入式及独立服务上均返回 `Forbidden`。修复后按同一已验证的逻辑所有者核对会话、原事件及请求摘要。首次修复复跑发现测试在写入反馈前就取得了历史快照。改为记录反馈后检查其 ID，再比较整轮历史。
