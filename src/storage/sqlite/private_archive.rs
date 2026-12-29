@@ -278,16 +278,16 @@ mod host {
             Ok(self
                 .archive_turn_binding(session, turn)
                 .await?
-                .map(|(sequence, _)| sequence))
+                .map(|(sequence, ..)| sequence))
         }
 
         pub(crate) async fn archive_turn_binding(
             &mut self,
             session: Uuid,
             turn: Uuid,
-        ) -> StorageResult<Option<(i64, Option<String>)>> {
+        ) -> StorageResult<Option<(i64, Option<String>, String)>> {
             sqlite_db::query_as(
-                "SELECT json_extract(response,'$.sequence'),json_extract(response,'$.preference')
+                "SELECT json_extract(response,'$.sequence'),json_extract(response,'$.preference'),request_hash
                  FROM oc_commands WHERE tenant_id=? AND workspace_id=? AND operation='session.turn.archive'
                  AND json_extract(response,'$.session_id')=? AND json_extract(response,'$.turn_id')=?
                  ORDER BY json_extract(response,'$.sequence'),created_at LIMIT 1"

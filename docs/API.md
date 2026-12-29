@@ -553,7 +553,7 @@ SessionTurn 由调用方显式提交。`state:"archived"` 和 `state:"recorded"`
 
 轮次 GET 和 MCP `context_turn_get` 中每项私有引用为 `{evidence_ref_id,reference,locator}`，其中 `locator.type` 与 `reference.kind` 相同。MCP 沿用文本内容中的 JSON 返回结果。定位符不复制私有原文。任一依据缺失、越权或已撤回时整组拒绝新回写。已归档的历史和相同重试保留原标识和定位。新下游使用会重新核验支持链，每次遍历最多检查 64 个不同的被引轮次。
 
-归档成功返回 HTTP 200 和 `{session_id,turn_id,source_event_id,state:"archived"}`。同一授权逻辑 key 下，重试相同轮次、正文及有序证据返回原标识，改变请求内容返回 409。AnySeek 原子提交正文和投影。回执丢失时，携原请求重试。
+归档成功返回 HTTP 200 和 `{session_id,turn_id,source_event_id,state:"archived"}`。同一授权逻辑 key 下，重试相同轮次、正文及有序证据返回原标识。序号预留后即绑定首次请求，即使向量化或原生写入未完成，更换幂等键并更改请求内容也返回 409。AnySeek 原子提交正文和投影。回执丢失时，携原请求重试。
 
 归档回执包含 `memory_job_id`。持久 Worker 默认只提取候选。原逻辑 Key 可用 `GET /v1/jobs/{job_id}` 查询结果，或用 MCP `context_turn_get` 的 `include_memory_status: true` 读取该轮的 `memory_extraction`；线程分页也返回提取状态。普通候选作业返回 `outcome:"awaiting_retain"` 和 `result.candidates:[{candidate_id,content}]`，列表可以为空。提取失败时原始问答仍可读，重试沿用原提取作业 ID。
 
