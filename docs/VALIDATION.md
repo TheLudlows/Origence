@@ -1,6 +1,19 @@
 # Origence · 当前验证
 
-更新于 2026-12-11。按主题保留最近一次有记录的验证；每项结果仅对应所列环境和基线。当前能力与验收缺口见 [STATUS](STATUS.md)，旧记录见[清理前的固定版本](https://github.com/TheLudlows/Origence/blob/f41e27a41c5bf57d39510e67f7a2ab98a1339c78/docs/VALIDATION.md)。
+更新于 2026-12-29。按主题保留最近一次有记录的验证。每项结果仅对应所列环境和基线。当前能力与验收缺口见 [STATUS](STATUS.md)，旧记录见[清理前的固定版本](https://github.com/TheLudlows/Origence/blob/f41e27a41c5bf57d39510e67f7a2ab98a1339c78/docs/VALIDATION.md)。
+
+## 集成候选的私有引用与宿主交接
+
+2026-12-29，Linux x86-64，Rust 1.98.0，使用隔离新库和 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。在 `da6c9fd` 的回归中，本人授权自动归纳偏好，随后归档正式知识、私有事实和原轮次的混合引用。轮换 Key 后，无调用者清理在嵌入式及独立服务上均返回 `Forbidden`。修复后按同一已验证的逻辑所有者核对会话、原事件及请求摘要。首次修复复跑发现测试在写入反馈前就取得了历史快照。改为记录反馈后检查其 ID，再比较整轮历史。
+
+`a1c2b42` 的下列两次测试各通过 1 项。Rust、HTTP 和 MCP 同范围、同一时点的证据一致。有效 Learning 经清理保留，异 Key 不可见。撤回事实后阻止新引用，历史与重试回执保留。归纳和 Learning 模型只使用本地固定响应。
+
+```sh
+cargo test --locked --offline --test local automatic_preference_in_mixed_evidence
+python3 tools/anyseek_smoke.py --anyseek-binary "$PEER_TARGET/debug/anyseek_server" --run cargo test --locked --offline --test local automatic_preference_in_mixed_evidence
+```
+
+`6ab1a67` 的[真实客户端交接](../evals/skill-handoff/README.md)使用 Codex CLI 0.172.0-alpha.2 与 Claude Code 2.1.358。两种部署均观察到原生加载、重启后刷新、撤回后拒绝刷新和新会话中不再加载。Codex 完成只读调用，Claude Code 禁用工具。独立副本仍在。仅本地脚本响应，真实任务收益与正式签认未运行。[整合复跑和发布条件](../evals/pilot/RUNBOOK.md#product-gate)
 
 ## 控制台上下文与知识视图合并复验
 

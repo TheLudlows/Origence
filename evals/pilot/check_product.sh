@@ -21,7 +21,7 @@ cargo +1.99.1 build --locked --manifest-path "$ANYSEEK_SRC/Cargo.toml" --target-
 peer=$(realpath "$peer_target/debug/anyseek_server")
 python3 -m unittest discover -s evals/pilot
 node --disable-warning=ExperimentalWarning --test tools/daily_evidence.test.mjs tools/plugin-hook.test.mjs
-cargo test --locked -j 2 --test local --test memory-consolidation --test skill-workflow
+cargo test --locked -j 2 --all-targets --no-fail-fast
 # Repeat the tests that use a native archive with an isolated standalone peer.
 # Keep the protocol-only fixtures out of the independent backend count.
 for case in "local automatic_preference_in_mixed_evidence" "memory-consolidation preferences::" "skill-workflow cli_pinned_asset"; do
