@@ -213,6 +213,20 @@ cargo test --locked --offline --test local -j 3 -- evidence_bundle:: session_fee
 
 Chromium 156.0.8078.79 和 Playwright 1.62.1 通过真实 Origence 与嵌入式 AnySeek，在 1440 和 390 像素宽度验证限定知识库和正式环境、混合检索降级、精确引文、Wiki 主题回读，以及回执丢失后只记录一次反馈。同工作区其他 Key 看不到该归档。部署管理员可回读反馈。Wiki 与记忆时点测试使用回环合成模型，另通过原文核验、撤回后重读、登录与导航、明暗主题和窄屏版本页浏览器回归。外部模型质量、生产数据和 Windows 控制台未在本轮验证。
 
+## 起止日期和混合问答的回归
+
+2026-12-29，Linux x86-64，Rust 1.98.0，#282 `5cc1e872` 与修复版调试构建。两版均用隔离新库，经 HTTP 在嵌入及独立 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` 上复测。每版每种模式 15 次回环固定响应，两个后端结果一致。
+
+- [限时来源](../tests/memory_consolidation.rs)以每晚 100 元为原标准，临时 80 元的全文引文只报起点 2026-12-01。截止日 2026-12-31 后接“止”“生效”“开始执行”，基线依次写入 0、1、1 条。修复后均为 0 条，原文可读，2027-01-15 的身份查询与 Context 均取到 100 元。“推迟到 2027-02-01 生效”的 90 元规则仍在当天从 100 元切换。
+- [混合问答](../tests/memory_consolidation/preferences.rs)把报告偏好和大阪办公地分别用句号、分号、`and` 和破折号连接。基线开启偏好后只保留前两种的办公地候选。修复后开、关各 4/4 返回一条候选，均须显式 Retain。含糊输入未自动写，敏感问答未调用模型，单独的合法偏好生成 v1。
+- 另回放[既有七轮会话](../tools/lifecycle_smoke.py)的 `private_history`，每种模式各 3 次偏好和 4 次普通固定响应。问句与否定回到普通候选，过期的更正前提仍需确认，最终为 Excel v2。
+
+格式、全目标 Clippy（拒绝警告）通过。记忆归纳定向测试在默认模式和独立服务夹具下各 7 项通过。未重跑全量。仅用自构样本，无外部模型费用，本机计算未计价。未评估实际模型、Windows、长稳或试点。时限仍按有限表达判断。
+
+```sh
+cargo test --locked --offline --test memory-consolidation -j 2 -- insufficient_or_fabricated retain_replays_and_materializes approved_attributes_apply ordinary_extraction_cannot forged_assertions_incomplete sensitive_turns_bypass ordinary_candidates_before
+```
+
 ## 归档更正、限时事实和手册修订
 
 2026-12-29，Linux x86-64，Origence `1ff119d7` → `a788350` → `0fb29bf`，Rust 1.98.0 调试构建，隔离新库。AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` 使用嵌入模式和独立回环服务，后者按[手册](../evals/pilot/check_product.sh)用 Rust 1.99.1 关闭默认特性构建。两种模式分别回放[同一批自构样本和预期](../tools/lifecycle_smoke.py)，重复请求不另计。误写指不应生成事实却写入，或值、条件、时效错误。漏记指应写却没有正确事实。

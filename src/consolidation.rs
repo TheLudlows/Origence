@@ -220,17 +220,17 @@ static TIME_QUALIFIER: LazyLock<regex::Regex> = LazyLock::new(|| {
     ))
     .expect("static time qualifier pattern")
 });
+const RANGE_CONNECTOR: &str = r"(?:至|到|\b(?:through|to|till)\b)";
 static BOUNDED_POLICY: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(
-        r"(?i)\b(?:until|expires?|valid through|temporarily)\b|有效期|截至|截止|到期|限时|临时",
-    )
+    // A pair of dates bounds the rule even if the interval ends with “生效”.
+    regex::Regex::new(&format!(
+        r"(?i)\b(?:until|expires?|valid through|temporarily)\b|有效期|截至|截止|到期|限时|临时|{CALENDAR_DATE}\s*起?\s*{RANGE_CONNECTOR}\s*{CALENDAR_DATE}",
+    ))
     .expect("static bounded policy pattern")
 });
 static RANGE_END: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(&format!(
-        r"(?i)(?:至|到|\b(?:through|to|till)\b)\s*{CALENDAR_DATE}"
-    ))
-    .expect("static date range pattern")
+    regex::Regex::new(&format!(r"(?i){RANGE_CONNECTOR}\s*{CALENDAR_DATE}"))
+        .expect("static date range pattern")
 });
 
 #[derive(Deserialize)]

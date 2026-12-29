@@ -23,8 +23,8 @@ LOOKUP = "/v1/memories/long-term/lookup"
 # 用户原话、助手答复、固定抽取值、预期作业结果。最后一轮先停用授权。
 TURNS = [
     ("我在北区的月报偏好用 Markdown。", "已用 Markdown 生成月报。", "Markdown", "consolidated"),
-    ("我在北区的月报不喜欢用 Excel。", "我建议还是用 Excel。", "Excel", "needs_confirmation"),
-    ("我在北区的月报偏好用 PDF 吗？", "仅供沟通时参考。", "PDF", "needs_confirmation"),
+    ("我在北区的月报不喜欢用 Excel。", "我建议还是用 Excel。", None, "awaiting_retain"),
+    ("我在北区的月报偏好用 PDF 吗？", "仅供沟通时参考。", None, "awaiting_retain"),
     ("我在北区的月报偏好从 Markdown 改为 Excel。", "保留原始票据编号，导出 Excel。", "Excel", "consolidated"),
     ("我在北区的月报偏好从 Markdown 改为 PDF。", "前提可能已经变化。", "PDF", "needs_confirmation"),
     ("导出本月的费用明细。", "我在北区的月报偏好用 PDF。", None, "awaiting_retain"),
@@ -75,6 +75,8 @@ class FixedExtraction(Peer):
                         claims.append(dict(topic=topic, statement=quote, groups=[[proof]]))
             return {"claims": claims}
         if "question" in body:
+            if TURNS[-1][0] not in (body["question"], body["answer"]):
+                return {"memories": []}
             return {"memories": [dict(fact_key="format", content=TURNS[-1][0])]}
         source = body["source"]
         span = dict(quote=source, byte_start=0, byte_end=len(source.encode()))

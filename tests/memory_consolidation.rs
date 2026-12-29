@@ -957,6 +957,16 @@ async fn insufficient_or_fabricated_evidence_cannot_change_the_current_memory() 
             "通知：云舟境内酒店限额自2026-12-01起至2026-12-31止，每晚80 元。",
             Some("2026-12-01"),
         ),
+        (
+            "range-effective",
+            "云舟境内酒店限额为每晚80 元，自2026-12-01起至2026-12-31生效，之后恢复原标准。",
+            Some("2026-12-01"),
+        ),
+        (
+            "range-in-force",
+            "云舟境内酒店限额为每晚80 元，自2026-12-01起至2026-12-31开始执行，之后恢复原标准。",
+            Some("2026-12-01"),
+        ),
         // The extractor quotes only the clause starting with 云舟.
         (
             "end-outside-quote",
@@ -985,6 +995,13 @@ async fn insufficient_or_fabricated_evidence_cannot_change_the_current_memory() 
             content
         );
     }
+
+    // 2027-01-15 UTC, after the stated end of the temporary rate.
+    let expired = fixture
+        .recall("境内", None, 1_799_971_200_000)
+        .await
+        .unwrap();
+    assert_current(&expired, "100 元");
 
     let valid = fact(UPCOMING, "境内", "80 元", Some("2026-12-01"));
     let mut malformed = valid.clone();

@@ -112,17 +112,11 @@ impl Service {
 }
 
 impl PrivatePreferences {
-    /// Ambiguous targets fall back to ordinary manual candidates.
+    /// Only a unique target with an eligible whole statement can reserve a
+    /// preference job. Other turns keep the ordinary manual candidate path.
     pub(crate) fn matching(&self, question: &str) -> Option<(usize, &Preference)> {
-        // A second clause can contain unrelated facts. Keep the whole turn
-        // on the ordinary candidate path. Allow periods inside approved terms.
-        static MULTIPLE_CLAUSES: LazyLock<regex::Regex> = LazyLock::new(|| {
-            regex::Regex::new(r"[,，;；\r\n]|(?:[。！？!?]\s*|\.\s+)\S")
-                .expect("preference clause boundary")
-        });
         if self.preferences.is_empty()
             || question.len() > 512
-            || MULTIPLE_CLAUSES.is_match(question)
             || TIME_QUALIFIER.is_match(question)
             || BOUNDED_POLICY.is_match(question)
         {
@@ -133,8 +127,18 @@ impl PrivatePreferences {
             .iter()
             .enumerate()
             .filter(|(_, p)| p.matches_source(question));
-        let one = hits.next()?;
-        hits.next().is_none().then_some(one)
+        let (target, preference) = hits.next()?;
+        if hits.next().is_some() {
+            return None;
+        }
+        // Do not select a value here. The worker must still verify the
+        // model's choice and full quote against this same admission rule.
+        preference
+            .values
+            .iter()
+            .enumerate()
+            .any(|(i, value)| question.contains(value) && preference.claim(question, i).is_some())
+            .then_some((target, preference))
     }
 }
 
@@ -196,8 +200,7 @@ impl Preference {
         }
     }
 
-    /// Admission only checks whether this can be about a configured preference.
-    /// Speech act, relation and evidence are extracted from the question alone.
+    /// Check for competing targets before testing the complete statement.
     fn matches_source(&self, text: &str) -> bool {
         static INTENT: LazyLock<regex::Regex> = LazyLock::new(|| {
             regex::Regex::new(r"偏好|喜欢|习惯|更正为|改成|改为|换成|\b(?:prefer|like|changed|switched|updated)\b")
