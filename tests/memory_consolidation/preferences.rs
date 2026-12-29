@@ -1,6 +1,7 @@
 //! Private preference admission and recovery. Default builds use a real embedded AnySeek
 //! archive, fresh SQLite and the existing loopback extraction peer.
 use super::*;
+use crate::support::open_archive_service;
 use origence::client::HostClient;
 use reqwest::Method;
 
@@ -20,14 +21,6 @@ fn assertion(text: &str, value: &str) -> Value {
 fn input(question: &str) -> Value {
     json!({"turn_id":Uuid::new_v4(),"question":question,"answer":"OK","used_evidence":[],
         "client_thread":{"client":"codex","thread_id":Uuid::new_v4()}})
-}
-
-async fn open(dir: &tempfile::TempDir, models: Models) -> Service {
-    #[cfg(feature = "embedded-anyseek")]
-    let service = Service::open_embedded(dir.path(), models).await;
-    #[cfg(not(feature = "embedded-anyseek"))]
-    let service = support::open_service(dir.path(), models).await;
-    service.unwrap()
 }
 
 const POLICY: &str = "/v1/memories/private/preferences";
@@ -76,7 +69,7 @@ async fn enabled() -> Fixture {
 async fn unconfigured() -> Fixture {
     let (stub, server, models) = stub_model().await;
     let dir = tempfile::tempdir().unwrap();
-    let service = open(&dir, models).await;
+    let service = open_archive_service(dir.path(), models).await;
     let (auth, token) = provision(&service, Uuid::new_v4()).await;
     let property = json!({"predicate":"preference.indent","cardinality":"single","required_context":["language"]});
     service
@@ -175,7 +168,7 @@ async fn private_preference_survives_restart_rotation_and_replay_with_memory_onl
     drop(f.service);
 
     // New process state, no model, no history route and a fresh HTTP client.
-    f.service = open(&f.dir, Models::disabled()).await;
+    f.service = open_archive_service(f.dir.path(), Models::disabled()).await;
     let (base, _api) = serve(origence::api::router(f.service.clone())).await;
     let client = HostClient::new(&base, rotated["token"].as_str().unwrap().into()).unwrap();
     let policy = client.call(Method::GET, POLICY, None, None).await.unwrap();
@@ -539,7 +532,7 @@ async fn frozen_target_survives_restart_but_cannot_revive_a_deleted_fact() {
     let models = f.service.models.clone();
     f.service.engine.shutdown().await.unwrap();
     drop(f.service);
-    f.service = open(&f.dir, models).await;
+    f.service = open_archive_service(f.dir.path(), models).await;
     f.service
         .job_action(&f.auth, "late", job, "retry")
         .await

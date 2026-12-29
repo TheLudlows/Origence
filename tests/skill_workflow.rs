@@ -34,14 +34,7 @@ async fn cli(base: &str, key: &str, args: &[&str], success: bool) -> Value {
 #[tokio::test]
 async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
     let dir = tempfile::tempdir().unwrap();
-    #[cfg(feature = "embedded-anyseek")]
-    let service = origence::service::Service::open_embedded(dir.path(), Models::disabled())
-        .await
-        .unwrap();
-    #[cfg(not(feature = "embedded-anyseek"))]
-    let service = support::open_service(dir.path(), Models::disabled())
-        .await
-        .unwrap();
+    let service = support::open_archive_service(dir.path(), Models::disabled()).await;
     let store = service.engine.relational();
     let scope = Scope {
         tenant_id: Uuid::new_v4(),

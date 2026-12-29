@@ -281,16 +281,20 @@ def main():
     skill = binary.with_name("origence-skill" + binary.suffix)
     with fixture_directory("origence-skill-") as root:
         env = isolated_env(str(root))
+        external = "OC_ANYSEEK_URL" in env
+        serve_args = () if external else ("--local",)
         owner = workspace(env, "Synthetic Skill")
         admin = admin_env(env)
         forbidden = [owner["token"], admin]
+        if external:
+            forbidden.append(env["OC_ANYSEEK_API_KEY"])
 
         def cli(*args, expected=None, token=owner["token"], cwd=root):
             env = dict(child_environment(), OC_API_KEY=token, OC_SERVER_URL=host.base)
             raw = execute([skill, *args], cwd, env, forbidden, expected=expected)
             return None if expected else json.loads(raw)
 
-        with Host(binary, env, admin, forbidden, serve_args=("--local",)) as host:
+        with Host(binary, env, admin, forbidden, serve_args=serve_args) as host:
             peer = host.request(f"/admin/deployment/workspaces/{owner['workspace_id']}/keys", {})["token"]
             forbidden.append(peer)
             host.token = owner["token"]
@@ -316,7 +320,7 @@ def main():
             host.check_stderr()
 
         # Restart the actual authority, using the same database and a new loopback port.
-        with Host(binary, env, peer, forbidden, serve_args=("--local",)) as host:
+        with Host(binary, env, peer, forbidden, serve_args=serve_args) as host:
             clients = {"codex": SKILL_PATH, "claude": Path(".claude", "skills", NAME, "SKILL.md")}
             for client, path in clients.items():
                 cli("project", client, "refresh", cwd=project, token=peer)
@@ -336,6 +340,7 @@ def main():
                     "Offline copy changed")
             host.check_stderr()
             print(json.dumps({"case": "skill-handoff", "scope": "CALIBRATION_ONLY",
+                              "backend": "external" if external else "embedded",
                               "utc": datetime.now(timezone.utc).isoformat(), "reader": "same-workspace peer",
                               "provider": "scripted loopback", "formal_trial": "NOT_RUN",
                               "model_result": "NOT_RUN",

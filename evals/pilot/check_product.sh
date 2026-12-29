@@ -22,6 +22,13 @@ peer=$(realpath "$peer_target/debug/anyseek_server")
 python3 -m unittest discover -s evals/pilot
 node --disable-warning=ExperimentalWarning --test tools/daily_evidence.test.mjs tools/plugin-hook.test.mjs
 cargo test --locked -j 2 --test local --test memory-consolidation --test skill-workflow
+# Repeat the tests that use a native archive with an isolated standalone peer.
+# Keep the protocol-only fixtures out of the independent backend count.
+for case in "local automatic_preference_in_mixed_evidence" "memory-consolidation preferences::" "skill-workflow cli_pinned_asset"; do
+    read -r target filter <<< "$case"
+    python3 tools/anyseek_smoke.py --anyseek-binary "$peer" --run \
+        cargo test --locked -j 2 --test "$target" "$filter"
+done
 cargo build --locked --release --bin origence -j 3
 bin=$(realpath "${CARGO_TARGET_DIR:-target}/release/origence")
 sha256sum "$bin" "$peer"

@@ -11,6 +11,8 @@ cargo build --locked --offline --bin origence --bin origence-skill --example nat
 CARGO_NET_OFFLINE=true python3 tools/skill_handoff_smoke.py --binary target/debug/origence
 ```
 
+以上命令默认使用嵌入式后端。要在独立服务上复跑，使用[发布候选检查](../pilot/RUNBOOK.md#product-gate)构建的锁定版本，将第二条命令中的 Python 调用放在 `python3 tools/anyseek_smoke.py --anyseek-binary "$PEER_TARGET/debug/anyseek_server" --run` 后，保留离线环境设置。两种后端分别记录 `backend`、加载和撤回结果。
+
 [夹具](../../tools/skill_handoff_smoke.py)仅在临时新库使用合成 Key 和人工编写的知识、步骤与审批样例。它核对来源哈希，检查编辑后旧批准和覆盖已发布版本都被拒绝，再由另一成员通过 MCP 和 [Skill CLI](../../docs/SKILL-CANDIDATE-CLI.zh-CN.md) 发现、在线下载并安装。按[包契约](../../docs/contracts/skills.zh-CN.md)独立核对目标、包摘要和唯一文件的字节。Codex 在新项目显式调用 Skill，回环服务检查原生输入中的路径与完整正文，要求实际调用只读 `context_get`，比对客户端完成事件、工具返回和下一次请求。
 
 服务以原库重启后，分别用两个客户端的 `project refresh` 重验并恢复文件。指定 Claude Code 时，显式调用原生斜杠命令，检查注册列表与实际发出的指令正文，关闭工具。撤回后两个受管刷新均应被拒绝，原项目受管文件消失，Claude Code 原项目的新会话中也应无此 Skill。Codex 在另一新项目和新会话用原提示复查，下载应返回 404，宿主输入不得含此 Skill。独立导出文件保留。回环响应按脚本发出，模型决策、任务收益和正式试点均为 `NOT_RUN`。此项仅覆盖[联调卡](https://github.com/TheLudlows/Origence/blob/940b41ea8d0c45a3c51abc6f9ad5c08e4bf4e662/evals/pilot/RUNBOOK.md#shared-card)中的 Skill 独立对照，不能计入正式分母。

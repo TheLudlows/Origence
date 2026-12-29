@@ -673,14 +673,7 @@ async fn automatic_preference_in_mixed_evidence_survives_ownerless_cleanup() {
     use origence::{client::HostClient, session::UsedEvidence};
     let dir = tempfile::tempdir().unwrap();
     let (model, _, _server) = models().await;
-    let s = if let Ok(url) = std::env::var("ORIGENCE_TEST_ANYSEEK_URL") {
-        let key = std::env::var("ORIGENCE_TEST_ANYSEEK_API_KEY").unwrap();
-        let config = origence::storage::anyseek::AnySeekConfig::new(&url, &key).unwrap();
-        Service::open_with_anyseek(dir.path(), model, config).await
-    } else {
-        Service::open_embedded(dir.path(), model).await
-    }
-    .unwrap();
+    let s = crate::support::open_archive_service(dir.path(), model).await;
     let (owner, token) = provision(&s).await;
     let other = isolated(&s, &owner).await;
     let scope = Scope {
@@ -783,6 +776,14 @@ async fn automatic_preference_in_mixed_evidence_survives_ownerless_cleanup() {
     let other_session = id(&s.private_session(&other).await.unwrap(), "session_id");
     assert!(matches!(
         s.archive_turn(&other, "foreign", other_session, input(Uuid::new_v4()))
+            .await,
+        Err(AppError::NotFound)
+    ));
+    // A session mismatch must not mask authorization bugs on the fact alone.
+    let mut fact_only: origence::session::SessionTurnInput = input(Uuid::new_v4());
+    fact_only.used_evidence = vec![used[1].clone()];
+    assert!(matches!(
+        s.archive_turn(&other, "foreign-fact", other_session, fact_only)
             .await,
         Err(AppError::NotFound)
     ));
