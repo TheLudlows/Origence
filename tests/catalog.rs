@@ -33,12 +33,19 @@ async fn catalog_pages_preserve_visibility_ownership_and_rotation() {
         })).unwrap()).await.unwrap();
         sources.push(serde_json::from_value::<Uuid>(receipt["source_event_id"].clone()).unwrap());
     }
+    let library: Uuid = serde_json::from_value(
+        s.create_knowledge_base(&admin, "create", "Closing rules")
+            .await
+            .unwrap()["knowledge_base_id"]
+            .clone(),
+    )
+    .unwrap();
     let knowledge = s
         .knowledge(
             &admin,
             "document",
             KnowledgeInput {
-                knowledge_base_id: None,
+                knowledge_base_id: Some(library),
                 title: "知识文档".into(),
                 content: Some("可读取知识".into()),
                 file_id: None,
@@ -167,6 +174,60 @@ async fn catalog_pages_preserve_visibility_ownership_and_rotation() {
             .unwrap()
             .status(),
         401
+    );
+    // Exact publication checks stay scoped, never include bodies or memory,
+    // and count input IDs before deduplication.
+    let document: Uuid = serde_json::from_value(knowledge["asset_id"].clone()).unwrap();
+    let expected = json!({"items":[{"knowledge_base_id":library,"asset_id":document,
+        "version":1,"source_event_id":knowledge["source_event_id"]}],"next_after":null});
+    assert_eq!(
+        s.knowledge_publications(&rotated_auth, library, &[document; 100])
+            .await
+            .unwrap(),
+        expected
+    );
+    assert!(
+        s.knowledge_publications(&outsider, library, &[document])
+            .await
+            .is_err()
+    );
+    let selection =
+        format!("{base}/v1/assets?kind=knowledge&knowledge_base_id={library}&asset_ids=");
+    let requested = format!("{selection}{document},{},{document}", ids[1]);
+    let selected = http
+        .get(&requested)
+        .bearer_auth(&rotated.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(selected.json::<Value>().await.unwrap(), expected);
+    for url in [
+        format!("{requested}&limit=1"),
+        format!("{selection}{}", vec![document.to_string(); 101].join(",")),
+    ] {
+        assert_eq!(
+            http.get(url)
+                .bearer_auth(&rotated.token)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            422
+        );
+    }
+    s.delete(
+        &rotated_auth,
+        "withdraw-doc",
+        serde_json::from_value(knowledge["source_event_id"].clone()).unwrap(),
+        "event",
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        s.knowledge_publications(&rotated_auth, library, &[document])
+            .await
+            .unwrap()["items"],
+        json!([])
     );
     let admin = rotated_auth;
     // Exact server-side filters share the existing authority/visibility checks.
