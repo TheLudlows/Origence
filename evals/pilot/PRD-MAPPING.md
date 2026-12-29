@@ -8,6 +8,8 @@
 
 签认表用 `prd_matrix` 登记 PRD 的 A1–A7，用 `matrix` 登记试点的 P1–P7。两者按下表关联。旧试点记录中的 A* 按当时的执行项解读，P7 同版本恢复是另列的签认条件。正式双场景试点为 NOT_RUN。[执行矩阵](RUNBOOK.md#执行矩阵) · [预检结果](VALIDATION.md)
 
+> 下表保留 v0.3 原要求及历史缺口。[Run 退役](../../docs/contracts/runs.zh-CN.md)后，A3 对照精确版本和原文链接，P6 用[逐题交付与判定](RUNBOOK.md#case-evidence)，P5 分 Key 核对私有访问。这些检查不能签认 A3/A6/A7 中依赖 Run 的部分，映射仍待联合审阅。A2 须区分已发布材料与私有事实。后者关闭 `session` 用同一 Key 核对，异成员 Key 应被拒绝。
+
 | PRD 条款与原文要求摘要 | Issue / pilot 关联 | 尚待真实证据 |
 | --- | --- | --- |
 | prd-v0.3.A1 私有会话：同逻辑 key 双端读取同一归档问答；轮换接续，独立 key 拒绝 | [#87](https://github.com/TheLudlows/Origence/issues/87) · P1/P5。Windows 接入 readiness 已在 `4160fd5` 通过，覆盖双端互读、独立 Run、权限隔离、轮换与撤销。[验证记录](https://github.com/TheLudlows/Origence/blob/599e46d11a9df8045a151de0c5c85ac35845e99b/docs/VALIDATION.md#2026-11-18--87-双客户端归档互读与独立-run) | 正式试点须在最终整合提交和新库上按冻结配置复核，并由独立验收人签认。这些正式试点证据仍待采集。 |

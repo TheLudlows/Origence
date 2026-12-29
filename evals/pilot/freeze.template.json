@@ -104,7 +104,7 @@
     "status": "PENDING_JOINT_REVIEW"
   },
   "preflight": {
-    "checklist_ref": "PREFLIGHT.md",
+    "checklist_ref": "RUNBOOK.md#shared-card",
     "scored": false,
     "status": "NOT_RUN",
     "evidence_ref": null

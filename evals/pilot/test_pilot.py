@@ -5,7 +5,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from pilot import build_case, cases, generate, input_digest, observations, score, score_file, validate_held_out_expense
+from pilot import (build_case, cases, check_evidence, generate, input_digest, observations, score,
+                   score_file, validate_held_out_expense)
 
 
 class PilotTests(unittest.TestCase):
@@ -44,6 +45,15 @@ class PilotTests(unittest.TestCase):
             mutation(data)
             with self.assertRaises(ValueError):
                 score(data, self.tasks)
+
+    def test_no_extra_calibration_case_or_duplicate_in_the_frozen_tasks(self):
+        card = {"id": "100-80-18", "scenario": "expense_review", "input": {}}
+        for extra in (card, self.tasks[0]):
+            tasks = self.tasks + [extra]
+            sheet = observations(tasks, self.oracle + [dict(self.oracle[0], id=extra["id"])])
+            sheet["cases"] = sheet["cases"][:32]
+            with self.subTest(extra=extra["id"]), self.assertRaisesRegex(ValueError, "preregistered cases"):
+                score(sheet, tasks)
 
     def test_unsubstantiated_success_rejected(self):
         self.data["cases"][0]["independent_success"] = True
@@ -366,6 +376,88 @@ class PilotTests(unittest.TestCase):
             sheet.write_bytes(Path(__file__).with_name("public-handoff.windows.json").read_bytes())
             with self.assertRaisesRegex(ValueError, "split mismatch"):
                 score_file(sheet)
+
+
+class CurrentEvidenceTests(unittest.TestCase):
+    def save(self, name, obj):
+        raw = json.dumps(obj).encode()
+        (self.root / name).write_bytes(raw)
+        return {"path": name, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name) / "held-out"
+        prep = self.root.parent / "prepare"
+        generate("public-prepare", prep)
+        generate("public-test-only", self.root, "held-out", [prep / "tasks.json"])
+        self.path = self.root / "observations.json"
+        self.sheet = json.loads(self.path.read_bytes())
+        self.sheet["product_execution"] = "RECORDED"
+        self.row = next(r for r in self.sheet["cases"] if r["id"] == "expense_review-01" and r["arm"] == "reuse")
+        self.row.update(outcome="COMPLETED", evidence=["index.json"], reviewer="fixture")
+        self.freeze = {"status": "FROZEN", "integration_sha": "a" * 40,
+                       "data": {"contaminated": False, "tasks_sha256": self.sheet["tasks_sha256"]}}
+        self.options = dict(freeze_path=self.root / "freeze.json", case_id=self.row["id"], arm="reuse",
+                            freeze_sha256=self.save("freeze.json", self.freeze)["sha256"])
+        tasks = json.loads((self.root / "tasks.json").read_bytes())
+        self.delivery = dict(id=self.row["id"], scenario="expense_review", arm="reuse", client="claude_code",
+                             integration_sha=self.freeze["integration_sha"], freeze_sha256=self.options["freeze_sha256"],
+                             input=next(t["input"] for t in tasks if t["id"] == self.row["id"]))
+        self.index = {k: self.row[k] for k in ("id", "scenario", "arm", "outcome", "reviewer",
+                                                "verified_checks", "independent_success")}
+        self.index.update(output=self.save("output.json", {"fixture": "output"}),
+                          independent_original=self.save("review.json", {"fixture": "unverified example"}))
+
+    def seal(self):
+        self.index["delivery"] = self.save("delivery.json", self.delivery)
+        self.row["evidence_sha256"] = self.save("index.json", self.index)["sha256"]
+        self.save("observations.json", self.sheet)
+
+    def test_one_arm_links_files_without_certifying_or_changing_the_score(self):
+        self.seal()
+        result = check_evidence(self.path, **self.options)
+        self.assertEqual((result["result"], result["evidence_authenticity"], result["pilot_acceptance"]),
+                         ("STRUCTURAL_BINDING_ONLY", "NOT_CHECKED", "NOT_CERTIFIED"))
+        report = score_file(self.path, freeze_path=self.options["freeze_path"])
+        self.assertEqual(sum(group["tasks"] for group in report["groups"].values()), 32)
+        self.assertEqual(report["groups"]["expense_review/reuse"]["successes"], 0)
+
+    def test_resealed_delivery_must_match_the_frozen_observation(self):
+        original = self.delivery
+        for change in (dict(id="expense_review-02"), dict(arm="baseline"), dict(client="codex"),
+                       dict(input={"policy_id": "other"}), dict(integration_sha="b" * 40),
+                       dict(freeze_sha256="0" * 64)):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "does not match"):
+                self.delivery = dict(original, **change)
+                self.seal()
+                check_evidence(self.path, **self.options)
+
+    def test_missing_reused_or_tampered_proof_is_rejected(self):
+        original = self.index["independent_original"]
+        for proof in (None, self.index["output"], dict(original, sha256="0" * 64)):
+            with self.subTest(proof=proof), self.assertRaises(ValueError):
+                self.index["independent_original"] = proof
+                self.seal()
+                check_evidence(self.path, **self.options)
+
+    def test_blocked_contaminated_or_untrusted_freeze_cannot_bind(self):
+        self.seal()
+        with self.assertRaisesRegex(ValueError, "freeze SHA-256"):
+            check_evidence(self.path, **dict(self.options, freeze_sha256="0" * 64))
+        for change in (dict(status="BLOCKED"), dict(data=dict(self.freeze["data"], contaminated=True))):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "uncontaminated"):
+                sha = self.save("freeze.json", dict(self.freeze, **change))["sha256"]
+                check_evidence(self.path, **dict(self.options, freeze_sha256=sha))
+
+    def test_unrecorded_or_mismatched_review_cannot_be_bound(self):
+        self.seal()
+        with self.assertRaisesRegex(ValueError, "recorded case"):
+            check_evidence(self.path, **dict(self.options, arm="baseline"))
+        self.row["reviewer"] = "other"
+        self.seal()
+        with self.assertRaisesRegex(ValueError, "index does not match"):
+            check_evidence(self.path, **self.options)
 
 
 if __name__ == "__main__":
