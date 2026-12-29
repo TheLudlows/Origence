@@ -1,11 +1,12 @@
-"""Check a frozen P6 package offline; no authenticity, scoring or certification."""
+"""Historical Run binding only. For current evidence use pilot.py check-evidence."""
 import argparse
 import hashlib
 import json
 from pathlib import Path
 from uuid import UUID
 
-from p6_check import check_index, digest, file_identity, package_file, read_json, read_object, run_prefix
+from evidence_files import digest, file_identity, package_file, read_json, read_object
+from p6_check import check_index, run_prefix
 from pilot import input_digest
 
 PROVENANCE = {
