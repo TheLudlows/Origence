@@ -237,7 +237,8 @@ impl Service {
         require_reader(&mut tx, &draft).await?;
         let requested = revision.unwrap_or(draft.revision);
         let current = requested == draft.revision;
-        let can_edit = current && tx.review_author().await? == draft.author;
+        let author = current && tx.review_author().await? == draft.author;
+        let can_edit = author && draft.publish_job.is_none();
         let entry = tx.review_revision(id, requested).await?;
         let (parts, next, count, evidence, evidence_stale, parser, content_sha256) =
             if let Some(prepared) = &entry.prepared {
@@ -264,10 +265,11 @@ impl Service {
             "superseded"
         };
         let published = state == "published";
+        let can_manage_job = author && matches!(state, "preparing" | "queued");
         Ok(
             json!({"draft_id":draft.id,"knowledge_base_id":draft.knowledge_base_id,"author_logical_key":draft.author,
             "asset_id":draft.asset_id,"base_version":draft.base_version,"base_hash":draft.base_hash,
-            "revision":requested,"current_revision":draft.revision,"state":state,"can_edit":can_edit,
+            "revision":requested,"current_revision":draft.revision,"state":state,"can_edit":can_edit,"can_manage_job":can_manage_job,
             "document":{"title":entry.document.title,"format":entry.document.format,"has_attachment":entry.document.attachment_id.is_some(),"applicability_labels":entry.document.applicability_labels},
             "parser":parser,"original_sha256":entry.input_digest,"content_sha256":content_sha256,
             "approval_digest":entry.digest,"decision":entry.decision,"reason":entry.reason,

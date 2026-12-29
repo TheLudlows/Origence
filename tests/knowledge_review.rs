@@ -335,6 +335,12 @@ async fn reviewed_publication_rechecks_policy_and_recovers_same_job() {
     assert_eq!(one, two);
     let asset = id(&one, "asset_id");
     let job = id(&one, "job_id");
+    let queued = service
+        .read_knowledge_review(&room.auth, first, None, 0)
+        .await
+        .unwrap();
+    assert_eq!(queued["can_edit"], false);
+    assert_eq!(queued["can_manage_job"], true);
     let claim = service.engine.queue().claim_next().await.unwrap().unwrap();
     assert_eq!(claim.job_id, job);
     let placeholder = claim.source.unwrap();
