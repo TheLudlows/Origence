@@ -94,3 +94,30 @@ S4_ALLOW_LOCAL_MODEL_CALLS=true python3 evals/agent/runner.py --mode live \
 - 独立的人类评审/语义包含关系：`NOT_EVALUATED`。
 
 使用`gzip.open(path, 'rt', encoding='utf-8')`读取`traces.jsonl.gz`，以检查每一个原始文本。报告只包含合成语料库；不要重复使用他们的公共工件政策来处理私人数据。计划和配置只是工程证据。原始运行工件被保留在本地；发布需要明确的批准，因此它们没有包含在这个PR中。使用上述命令将它们复制到新的输出目录中。
+
+## 独立上下文留出题 v1
+
+在 #277 的 `1ff119d7` 首次运行前冻结 [12 道合成题](context_holdout.json)。使用新库、同 ID 顺序发布、同一 Key 归档和私有偏好，最后撤回现行版。题中 `{pad2400}` 用空格填到第 2400 个 UTF-8 字节。题目未经过独立人工签认。首次观察后只作回归，不用于估算泛化能力。
+
+- 每题按指定入口、原始 query 和路由调用一次。默认保留产品原生路由和 4000 字节、每路 20 个候选。显式单路的字节上限等于题目总预算。另在同范围、同候选上限以 32000 字节复查，用能完整回读的条目估计候选召回下界，另记服务返回的实际候选数。复查不供模型使用。
+- 分开记所需来源齐备、实际交付完整正文、引用 ID 与原件、版本和字节区间或私有记忆版本、原轮次的一致性。多分块须全齐。按 `gap` 核对缺证、字节不足、候选截断提示。单版条款不能只呈现一部分。异 Key 私有泄露、跨空间泄露、撤回后仍返回现行来源直接阻断。
+- 仅在批准本地推理后，按冻结快照单次贪心生成。输入只含题面、实际渲染和警告。按实际交付 ID 集合精确核对引用。答案去首尾空白后完全一致且引用正确才计任务成功。拒答须明确不可答、空答案和空引用。所有题计入任务分母，错误不算拒答。记录实际用量、逐题检索和推理时延。未计价算力和总费用为未知。未运行模型时不计最终答案、模型引用或拒答成绩。
+
+从仓库根目录运行。每次指定新的输出目录。仅向自动创建的测试空间写入合成来源，Origence 本身关闭模型，真实生成单独授权。用 `--commit` 记录所测二进制的构建提交。
+
+```sh
+cargo build --locked --bin origence
+python3 evals/agent/context_holdout.py --binary target/debug/origence --commit "$(git rev-parse HEAD)" --output target/context-local
+python3 tools/anyseek_smoke.py --anyseek-binary "$PEER_TARGET/debug/anyseek_server" --run python3 evals/agent/context_holdout.py --binary target/debug/origence --commit "$(git rev-parse HEAD)" --output target/context-peer
+```
+
+`manifest.json` 记录冻结文件和二进制摘要、后端及推理状态。逐题 JSON 保留原始 `bundle`、大预算 `probe`、实际请求耗时（不含复查）、完整来源判断及警告。程序成功退出只表示执行完成，需核对逐题结果。**v1 的 `tight` 预期有误**，两段正文及引文共 3857 字节，在默认总预算内。保留原题、标签与原始评分，标记 `label_error`，不得用这题宣称拒答质量。另以实际大小减一字节做不计分的整组省略回归。
+
+真实回答模型为 `NOT_RUN`。需事先批准本地推理，准备[本地依赖](../requirements-local.txt)和已有的 [Qwen 快照](../retrieval/results/local-77d43a8-v2/models.json)（`extraction` 的文件哈希，使用通用问答适配器）。设置 `SNAPSHOT` 为经核验的快照目录。在两个终端分别启动回环服务和评测。每题最多生成 256 token，输入最多 12000 UTF-8 字节。仅以逐题 `model.usage` 记录的实际 token 计量。元数据中的计数是运行前的服务快照。
+
+```sh
+S4_ALLOW_LOCAL_MODEL_CALLS=true python3 evals/agent/local_chat.py --allow-local-inference --model-path "$SNAPSHOT" --model Qwen/Qwen2.5-0.5B-Instruct --revision 7ae557604adf67be50417f59c2c2f167def9a775 --port 8099
+S4_ALLOW_LOCAL_MODEL_CALLS=true python3 evals/agent/context_holdout.py --allow-local-model-calls --chat-url http://127.0.0.1:8099 --binary target/debug/origence --commit "$(git rev-parse HEAD)" --output target/context-live
+```
+
+另有[记忆预算回归](context_memory.py)，使用合成轮次和回环固定抽取响应，检查重复支持、异值冲突、跨 Key 隔离和字节上限。它独立于留出题，运行方式及结果见[验证记录](../../docs/VALIDATION.md#上下文候选上限与问句补查)。

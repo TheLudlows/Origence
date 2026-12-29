@@ -112,6 +112,13 @@ test("explicit daily selectors constrain the route and bound or refuse delivery"
   published.applicability_labels.environment = "not-test";
   await assert.rejects(run("[origence current test] 回箱"), /scope/);
   published.applicability_labels.environment = ["test"];
+  reply.warnings = ["current_knowledge_limit: omitted evidence"];
+  for (const prompt of ["[origence current test] 回箱", "[origence sources current test] 回箱"]) {
+    const limited = await run(prompt);
+    assert.equal(limited.decision, "block");
+    assert.match(limited.reason, /候选上限/);
+    assert.doesNotMatch(limited.reason, /fixture rule/);
+  }
   reply.warnings = ["partial material"];
   assert.match((await run("[origence current test] 回箱")).reason, /无法验证/);
 });

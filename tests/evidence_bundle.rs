@@ -366,7 +366,17 @@ async fn evidence_routes_filter_before_keyword_vector_and_hybrid_top_k() {
                 }
                 let result = bundle(&s, &a, input).await;
                 assert_eq!(result["effective_mode"], mode);
-                assert_eq!(result["warnings"], json!([]));
+                if other == "knowledge" && enabled.contains(&other) {
+                    assert_eq!(result["warnings"].as_array().unwrap().len(), 1);
+                    assert!(
+                        result["warnings"][0]
+                            .as_str()
+                            .unwrap()
+                            .starts_with("current_knowledge_limit:")
+                    );
+                } else {
+                    assert_eq!(result["warnings"], json!([]));
+                }
                 assert!(has_asset(&result, id(&target, "asset_id")), "{result}");
                 assert_eq!(items(&result).len(), enabled.len());
                 assert_eq!(accounting(&result, target_route)["candidates"], 1);
@@ -476,6 +486,46 @@ async fn evidence_preserves_current_chunks_and_historical_archived_references() 
             .contains("exact old answer")
     );
     assert_accounted(&after);
+}
+
+#[tokio::test]
+async fn keyword_questions_keep_qualifiers_and_only_retry_empty_knowledge() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = crate::support::open_service(dir.path(), Models::disabled())
+        .await
+        .unwrap();
+    let (a, _) = provision(&s, None).await;
+    let formal = knowledge(&s, &a, "The April rail fare is 32. 四月票价为 32 元。").await;
+    memory(
+        &s,
+        &a,
+        "fare",
+        "The April rail fare is 101. 四月票价为 101 元。",
+    )
+    .await;
+    for query in ["What is the April rail fare?", "四月票价是多少？"] {
+        let result = bundle(&s, &a, json!({"query":query})).await;
+        assert!(has_asset(&result, id(&formal, "asset_id")), "{result}");
+        assert_eq!(items(&result).len(), 1);
+        assert_eq!(
+            items(&result)[0]["retrieval_routes"],
+            json!(["keyword_question"])
+        );
+    }
+    for query in [
+        "What is the May rail fare?",
+        "四月夜班票价是多少？",
+        "What is not the April rail fare?",
+        "四月票价是多少",
+    ] {
+        let result = bundle(&s, &a, request(query, &["knowledge"])).await;
+        assert!(items(&result).is_empty(), "{result}");
+    }
+    let faq = knowledge(&s, &a, "What is the April rail fare? 32.").await;
+    let exact = bundle(&s, &a, json!({"query":"What is the April rail fare?"})).await;
+    assert_eq!(items(&exact).len(), 1);
+    assert!(has_asset(&exact, id(&faq, "asset_id")));
+    assert_eq!(items(&exact)[0]["retrieval_routes"], json!(["keyword"]));
 }
 
 #[tokio::test]
@@ -911,6 +961,13 @@ async fn evidence_utf8_whole_blocks_obey_global_and_route_byte_boundaries() {
         "Unicodeneedle 中文 🦀 👨‍👩‍👧‍👦 é\n原文字节必须完整。",
     )
     .await;
+    let miss = bundle(&s, &a, request("Absentneedle", &["memory"])).await;
+    assert!(
+        miss["warnings"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("memory_missing:")
+    );
     let input = request("Unicodeneedle", &["memory"]);
     let full = bundle(&s, &a, input.clone()).await;
     assert_eq!(items(&full).len(), 1);
@@ -927,6 +984,10 @@ async fn evidence_utf8_whole_blocks_obey_global_and_route_byte_boundaries() {
             }
             let result = bundle(&s, &a, input).await;
             assert_accounted(&result);
+            assert_eq!(
+                result["warnings"].to_string().contains("memory_budget:"),
+                ceiling < bytes
+            );
             if ceiling >= bytes {
                 assert_eq!(result["rendered_context"], full["rendered_context"]);
                 assert_eq!(result["items"], full["items"]);
@@ -945,6 +1006,12 @@ async fn evidence_utf8_whole_blocks_obey_global_and_route_byte_boundaries() {
     assert_eq!(items(&result).len(), 1);
     assert!(has_asset(&result, id(&document, "asset_id")));
     assert_eq!(accounting(&result, "memory")["used_bytes"], 0);
+    assert!(
+        result["warnings"][0]
+            .as_str()
+            .unwrap()
+            .contains(&format!("{bytes} UTF-8 bytes"))
+    );
     assert_accounted(&result);
 }
 
@@ -960,10 +1027,27 @@ async fn recalled_clauses_are_budgeted_by_revision_and_independent_sources_survi
     let mut input = request("Rulepack", &["knowledge"]);
     let all = bundle(&s, &a, input.clone()).await;
     assert_eq!(items(&all).len(), 2);
+    let mut capped = input.clone();
+    capped["routes"][0]["limit"] = json!(1);
+    let partial = bundle(&s, &a, capped.clone()).await;
+    assert!(items(&partial).is_empty());
+    assert_eq!(accounting(&partial, "knowledge")["omitted_for_budget"], 0);
+    assert_eq!(partial["warnings"].as_array().unwrap().len(), 1);
+    assert!(
+        partial["warnings"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("current_knowledge_limit:")
+    );
+    assert_accounted(&partial);
     input["budget"] = all["used_bytes"].clone();
     assert_eq!(items(&bundle(&s, &a, input.clone()).await), items(&all));
     input["budget"] = json!(all["used_bytes"].as_u64().unwrap() - 1);
     let independent = knowledge(&s, &a, "Rulepack independent").await;
+    let allowed = bundle(&s, &a, capped).await;
+    assert!(has_asset(&allowed, id(&independent, "asset_id")));
+    assert_eq!(items(&allowed).len(), 1);
+    assert_accounted(&allowed);
     let short = bundle(&s, &a, input.clone()).await;
     assert_eq!(items(&short).len(), 1);
     assert!(has_asset(&short, id(&independent, "asset_id")));

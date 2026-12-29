@@ -14,7 +14,9 @@ use crate::{
     types::ApplicabilityLabels,
 };
 
-pub const CONTEXT_POLICY: &str = "evidence-bundle:utf8-whole-blocks:scoped-priority:v2";
+const MAX_CONTEXT_BYTES: usize = 32_000;
+
+pub const CONTEXT_POLICY: &str = "evidence-bundle:utf8-whole-blocks:scoped-priority:v3";
 
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
@@ -149,7 +151,9 @@ impl EvidenceInput {
         if self.query.trim().is_empty() || self.query.len() > 4000 || self.query.contains('\0') {
             return Err("query invalid");
         }
-        if !["keyword", "vector", "hybrid"].contains(&self.mode.as_str()) || self.budget > 32000 {
+        if !["keyword", "vector", "hybrid"].contains(&self.mode.as_str())
+            || self.budget > MAX_CONTEXT_BYTES
+        {
             return Err("mode or budget invalid");
         }
         if self.routes.is_empty() || self.routes.len() > 4 {
@@ -159,7 +163,7 @@ impl EvidenceInput {
         for route in &self.routes {
             if !seen.insert(route.route)
                 || !(1..=100).contains(&route.limit)
-                || route.max_bytes > 32000
+                || route.max_bytes > MAX_CONTEXT_BYTES
             {
                 return Err("route budget invalid");
             }
@@ -518,6 +522,7 @@ pub(crate) fn render(bundle: &mut EvidenceBundle, candidates: Vec<EvidenceItem>)
     for unit in units(candidates) {
         queues.entry(unit.route).or_default().push_back(unit);
     }
+    let mut largest_omitted_memory = 0;
     // The selected scope gets first chance at the shared budget each round.
     loop {
         let mut progressed = false;
@@ -531,6 +536,9 @@ pub(crate) fn render(bundle: &mut EvidenceBundle, candidates: Vec<EvidenceItem>)
                 if bundle.rendered_context.len() + text.len() > bundle.budget
                     || accounting.used_bytes + text.len() > accounting.max_bytes
                 {
+                    if unit.route == EvidenceRoute::Memory {
+                        largest_omitted_memory = largest_omitted_memory.max(text.len());
+                    }
                     accounting.omitted_for_budget += unit.items.len();
                     bundle.omitted_conflict_groups += usize::from(unit.conflict.is_some());
                     continue;
@@ -551,16 +559,15 @@ pub(crate) fn render(bundle: &mut EvidenceBundle, candidates: Vec<EvidenceItem>)
         }
     }
     bundle.used_bytes = bundle.rendered_context.len();
-    if let Some(knowledge) = bundle
-        .routes
-        .iter()
-        .find(|r| r.route == EvidenceRoute::Knowledge)
-    {
-        if knowledge.candidates == 0 {
-            bundle.warnings.push("current_knowledge_missing: No current knowledge matched this scope. Do not infer a current rule from private history or memory.".into());
-        } else if knowledge.omitted_for_budget > 0 {
-            bundle.warnings.push("current_knowledge_budget: Current knowledge omitted for budget. Verify the complete source before applying a rule.".into());
-        }
+    if largest_omitted_memory > 0 {
+        let advice = if largest_omitted_memory > MAX_CONTEXT_BYTES {
+            "It exceeds the maximum bundle size. Verify the original sources or read the consolidated fact by complete identity."
+        } else {
+            "Narrow the query or increase both budget and memory max_bytes."
+        };
+        bundle.warnings.push(format!(
+            "memory_budget: Matching memory omitted. The largest omitted group needs {largest_omitted_memory} UTF-8 bytes. {advice} Do not infer a current value from history."
+        ));
     }
     if bundle.omitted_conflict_groups > 0 {
         bundle.warnings.push(
