@@ -66,7 +66,8 @@ export async function dailyContext(context, input, directory, book, selectorKind
         item.applicability === "approved_applicability_match" && Array.isArray(item.applicability_labels?.environment) &&
         item.applicability_labels.environment.includes(environment) && typeof item.content === "string" && item.content.trim() &&
         Number.isSafeInteger(p.locator?.byte_start) && p.locator.byte_start >= 0 &&
-        Number.isSafeInteger(p.locator.byte_end) && p.locator.byte_end > p.locator.byte_start && uuid(p.asset_id) &&
+        Number.isSafeInteger(p.locator.byte_end) && p.locator.byte_end - p.locator.byte_start === Buffer.byteLength(item.content) &&
+        uuid(p.asset_id) &&
         Number.isSafeInteger(p.asset_version) && p.asset_version > 0 && uuid(p.source_event_id) && uuid(p.chunk_id) &&
         item.evidence_id === `chunk:${p.chunk_id}` && Number.isSafeInteger(p.source_version) && p.source_version > 0 &&
         uuid(p.version_root_source_event_id)) {

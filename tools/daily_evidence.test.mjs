@@ -99,6 +99,9 @@ test("explicit daily selectors constrain the route and bound or refuse delivery"
   reply.items = [{ ...published, evidence_id: "chunk:wrong" }];
   await assert.rejects(run("[origence current test] 回箱"), /scope/);
   reply.items = [published];
+  published.provenance.locator.byte_end--;
+  await assert.rejects(run("[origence sources current test] 回箱"), /scope/);
+  published.provenance.locator.byte_end++;
   published.applicability_labels.environment = "not-test";
   await assert.rejects(run("[origence current test] 回箱"), /scope/);
   published.applicability_labels.environment = ["test"];
