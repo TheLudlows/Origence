@@ -126,7 +126,7 @@ impl Project {
                     }
                     state.detach(&state.pins[index])?;
                     state.pins.remove(index);
-                    state.save()?;
+                    state.save(None)?;
                     Ok(json!({"removed":true}))
                 })
                 .await
@@ -156,7 +156,7 @@ impl Project {
                 }
                 blocking(move || {
                     for package in packages {
-                        state.activate(&package)?;
+                        state.activate(&package, || Ok(()))?;
                     }
                     Ok(json!({"refreshed":state.pins}))
                 })
@@ -234,7 +234,7 @@ impl State {
                 "project pins belong to a different workspace".into(),
             ));
         }
-        if let Some(i) = self.find(m.skill_id) {
+        let previous = if let Some(i) = self.find(m.skill_id) {
             let current = &self.pins[i];
             let old = &current.manifest;
             if old.name != m.name
@@ -244,10 +244,7 @@ impl State {
                     "check the current pin, scope and --replace digest".into(),
                 ));
             }
-            if current.digest != pin.digest {
-                self.detach(current)?;
-            }
-            self.pins[i] = pin.clone();
+            Some(std::mem::replace(&mut self.pins[i], pin.clone()))
         } else {
             if replace.is_some()
                 || self.pins.len() >= MAX_PINS
@@ -257,22 +254,33 @@ impl State {
                 return Err(conflict());
             }
             self.pins.push(pin.clone());
-        }
-        // A lost reply or interrupted install can be retried from the saved pin.
-        self.save()?;
-        self.activate(&package)?;
+            None
+        };
+        self.activate(&package, || self.save(previous.as_ref()))?;
         Ok(json!({"installed":pin}))
     }
 
-    fn save(&self) -> Result<()> {
+    fn save(&self, previous: Option<&Pin>) -> Result<()> {
         let temp = self.root.join(Uuid::new_v4().to_string());
         let bytes = serde_json::to_vec(&self.pins).map_err(|_| conflict())?;
-        write(&temp, &bytes)?;
-        fs::rename(temp, self.root.join("pins.json")).map_err(io_error)?;
-        sync(&self.root)
+        let result = (|| {
+            write(&temp, &bytes)?;
+            // Finish writing the package and pin before disabling the old
+            // version. A later interruption requires an online refresh; never
+            // reactivate a detached copy or a leftover staging directory.
+            if let Some(pin) = previous {
+                self.detach(pin)?;
+            }
+            fs::rename(&temp, self.root.join("pins.json")).map_err(io_error)?;
+            sync(&self.root)
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(temp);
+        }
+        result
     }
 
-    fn activate(&self, package: &SkillPackage) -> Result<()> {
+    fn activate(&self, package: &SkillPackage, commit: impl FnOnce() -> Result<()>) -> Result<()> {
         let stage = self.root.join(Uuid::new_v4().to_string());
         let dest = self.native.join(&package.manifest.name);
         // Validate before deriving paths, including references and device names.
@@ -293,6 +301,9 @@ impl State {
                 package.files["SKILL.md"].as_bytes(),
             )?;
             sync(&stage)?;
+            let index = self.find(package.manifest.skill_id).ok_or_else(conflict)?;
+            Self::verify_files(&stage, &self.pins[index])?;
+            commit()?;
             if exists(&dest, true)? {
                 return Err(conflict());
             }
@@ -310,9 +321,17 @@ impl State {
         if !exists(&path, true)? {
             return Ok(());
         }
+        Self::verify_files(&path, pin)?;
+        let detached = self.root.join(Uuid::new_v4().to_string());
+        fs::rename(path, &detached).map_err(io_error)?;
+        sync(&self.native)?;
+        fs::remove_dir_all(detached).map_err(io_error)
+    }
+
+    fn verify_files(path: &Path, pin: &Pin) -> Result<()> {
         // Read only actual regular entries. Never follow paths from local metadata.
         let mut files = BTreeMap::new();
-        for entry in fs::read_dir(&path).map_err(io_error)? {
+        for entry in fs::read_dir(path).map_err(io_error)? {
             let entry = entry.map_err(io_error)?;
             if entry.file_name() == "SKILL.md" {
                 files.insert("SKILL.md".into(), text(&entry.path())?);
@@ -342,11 +361,7 @@ impl State {
             digest: pin.digest.clone(),
             files,
         };
-        local.validate().map_err(|_| conflict())?;
-        let detached = self.root.join(Uuid::new_v4().to_string());
-        fs::rename(path, &detached).map_err(io_error)?;
-        sync(&self.native)?;
-        fs::remove_dir_all(detached).map_err(io_error)
+        local.validate().map_err(|_| conflict())
     }
 }
 

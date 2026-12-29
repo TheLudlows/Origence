@@ -418,6 +418,40 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
         tokio::fs::read_to_string(&file).await.unwrap(),
         package["files"]["SKILL.md"]
     );
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        // A one-byte file limit interrupts the first staged write. A limit
+        // just large enough for the package interrupts writing pins.json.
+        for limit in [1, loaded["files"]["SKILL.md"].as_str().unwrap().len()] {
+            let output = tokio::process::Command::new("prlimit")
+                .args(["--core=0:0", &format!("--fsize={limit}:{limit}"), "--"])
+                .arg(env!("CARGO_BIN_EXE_origence-skill"))
+                .args(["--server-url", &base, "project", "codex", "--dir", root])
+                .args(update)
+                .env("OC_API_KEY", peer)
+                .output()
+                .await
+                .unwrap();
+            assert_eq!(output.status.signal(), Some(25), "expected SIGXFSZ");
+            assert_eq!(
+                run(&base, peer, &["list"], true).await["pins"][0]["digest"],
+                v1
+            );
+            assert_eq!(
+                tokio::fs::read_to_string(&file).await.unwrap(),
+                package["files"]["SKILL.md"]
+            );
+        }
+        // A fresh process may recover only after obtaining live authorization.
+        run("http://127.0.0.1:0", peer, &["refresh"], false).await;
+        assert!(!file.exists());
+        run(&base, peer, &["refresh"], true).await;
+        assert_eq!(
+            tokio::fs::read_to_string(&file).await.unwrap(),
+            package["files"]["SKILL.md"]
+        );
+    }
     let changed = run(&base, peer, &update, true).await;
     assert_eq!(changed["installed"]["digest"], v2);
     assert_eq!(run(&base, peer, &update, true).await, changed);
