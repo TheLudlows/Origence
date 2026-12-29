@@ -52,7 +52,7 @@ impl SqliteTx {
 
     /// A user-authored slot (even withdrawn) or a registered semantic asset
     /// reserves this identity. Do not treat absence of a live value as consent.
-    pub(super) async fn unreserved_preference(
+    async fn unreserved_preference(
         &mut self,
         identity: &MemoryIdentity,
     ) -> StorageResult<Option<(Uuid, String)>> {
@@ -146,21 +146,6 @@ impl SqliteTx {
             .await?
             .pop()
             .ok_or(StorageError::NotFound)?;
-        if claim.previous.is_some() {
-            sqlite_db::query(
-                "UPDATE oc_long_term_memory_facts SET withdrawn_version=?
-                 WHERE tenant_id=? AND workspace_id=? AND memory_id=? AND introduced_version<=?
-                 AND withdrawn_version IS NULL AND archive IS NOT NULL",
-            )
-            .bind(revision.version)
-            .bind(self.scope.tenant_id)
-            .bind(self.scope.workspace_id)
-            .bind(revision.memory_id)
-            .bind(expected)
-            .execute(&mut *self.tx)
-            .await
-            .map_err(sqlite_err)?;
-        }
         Ok(Some((source, revision)))
     }
 }

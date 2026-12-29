@@ -114,8 +114,15 @@ impl Service {
 impl PrivatePreferences {
     /// Ambiguous targets fall back to ordinary manual candidates.
     pub(crate) fn matching(&self, question: &str) -> Option<(usize, &Preference)> {
+        // A second clause can contain unrelated facts. Keep the whole turn
+        // on the ordinary candidate path. Allow periods inside approved terms.
+        static MULTIPLE_CLAUSES: LazyLock<regex::Regex> = LazyLock::new(|| {
+            regex::Regex::new(r"[,，;；\r\n]|(?:[。！？!?]\s*|\.\s+)\S")
+                .expect("preference clause boundary")
+        });
         if self.preferences.is_empty()
             || question.len() > 512
+            || MULTIPLE_CLAUSES.is_match(question)
             || TIME_QUALIFIER.is_match(question)
             || BOUNDED_POLICY.is_match(question)
         {

@@ -728,7 +728,7 @@ async fn retain_replays_and_materializes_a_dated_policy_through_http() {
     assert!(sources.contains(&&second["source_event_id"]));
 
     // A backdated report can fill a historical interval while the new rule stays in force.
-    let late = "通知：云舟境内酒店限额自2026-07-01起为每晚90 元。";
+    let late = "通知：云舟境内酒店限额调整至每晚90 元，新标准推迟到 2026-07-01 生效。";
     publish(
         &fixture,
         "arrived-late",
@@ -952,6 +952,22 @@ async fn insufficient_or_fabricated_evidence_cannot_change_the_current_memory() 
     for (key, content, start) in [
         ("missing-effective-date", UPCOMING, None),
         ("omitted-expiry", limited, Some("2026-12-01")),
+        (
+            "date-range",
+            "通知：云舟境内酒店限额自2026-12-01起至2026-12-31止，每晚80 元。",
+            Some("2026-12-01"),
+        ),
+        // The extractor quotes only the clause starting with 云舟.
+        (
+            "end-outside-quote",
+            "通知执行到 2026年12月31日。云舟境内酒店限额自2026年12月1日起为每晚80 元。",
+            Some("2026年12月1日"),
+        ),
+        (
+            "through-date",
+            "通知：云舟境内酒店每晚80 元。Effective from 2026-12-01 through 2026-12-31.",
+            Some("2026-12-01"),
+        ),
     ] {
         fixture
             .stub
@@ -959,7 +975,7 @@ async fn insufficient_or_fabricated_evidence_cannot_change_the_current_memory() 
         let retained = retain(&fixture, key, content).await;
         let date_job = settle(&fixture, &retained).await;
         assert_eq!(date_job["state"], "completed", "{date_job}");
-        assert_eq!(date_job["result"]["fact_count"], 0);
+        assert_eq!(date_job["result"]["fact_count"], 0, "{key}");
         assert_eq!(
             fixture
                 .service

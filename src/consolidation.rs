@@ -141,6 +141,19 @@ pub struct RecallVersion {
 }
 
 impl MemoryView {
+    /// Current recall needs one checked quote per automatic value. Keep all
+    /// supporting events active for retraction and expose them on exact reads.
+    pub(crate) fn select_support(mut self, version: Option<i32>) -> Self {
+        if version.is_none() && self.evidence.len() > 1 {
+            let mut seen = BTreeSet::new();
+            self.evidence.reverse();
+            self.evidence
+                .retain(|e| e.archive.is_none() || seen.insert(e.statement.value.clone()));
+            self.evidence.reverse();
+        }
+        self
+    }
+
     pub(crate) fn from_evidence(
         revision: MemoryRevision,
         identity: MemoryIdentity,
@@ -200,10 +213,11 @@ pub(crate) fn effective_date_at(
 
 const MAX_CONTENT: usize = 64 * 1024;
 const MAX_FACTS: usize = 20;
+const CALENDAR_DATE: &str = r"(?:[0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2}|(?:[0-9]{4}\s*年\s*)?[0-9]{1,2}\s*月\s*[0-9]{1,2}\s*[日号])";
 static TIME_QUALIFIER: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(
-        r"(?i)[0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2}|[0-9]{1,2}\s*月\s*[0-9]{1,2}\s*[日号]|\b(?:tomorrow|yesterday|next (?:week|month|year))\b|明天|昨天|后天|下(?:周|个月|月)|明年",
-    )
+    regex::Regex::new(&format!(
+        r"(?i){CALENDAR_DATE}|\b(?:tomorrow|yesterday|next (?:week|month|year))\b|明天|昨天|后天|下(?:周|个月|月)|明年",
+    ))
     .expect("static time qualifier pattern")
 });
 static BOUNDED_POLICY: LazyLock<regex::Regex> = LazyLock::new(|| {
@@ -211,6 +225,12 @@ static BOUNDED_POLICY: LazyLock<regex::Regex> = LazyLock::new(|| {
         r"(?i)\b(?:until|expires?|valid through|temporarily)\b|有效期|截至|截止|到期|限时|临时",
     )
     .expect("static bounded policy pattern")
+});
+static RANGE_END: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(&format!(
+        r"(?i)(?:至|到|\b(?:through|to|till)\b)\s*{CALENDAR_DATE}"
+    ))
+    .expect("static date range pattern")
 });
 
 #[derive(Deserialize)]
@@ -292,7 +312,12 @@ pub(crate) fn parse_extraction(content: &str, value: Value) -> Result<Vec<Ground
         return Err(AppError::Invalid("too many extracted facts".into()));
     }
     let time_qualified = TIME_QUALIFIER.is_match(content);
-    let bounded_policy = BOUNDED_POLICY.is_match(content);
+    // A cutoff may be outside the quote. A date explicitly marked as a
+    // postponed start (推迟到…生效) is not the end of an interval.
+    let bounded_policy = BOUNDED_POLICY.is_match(content)
+        || RANGE_END
+            .find_iter(content)
+            .any(|end| !labels_effective_date("", &content[end.end()..]));
     let mut facts = Vec::new();
     for extracted in extraction.facts {
         let ExtractedFact {
@@ -418,7 +443,8 @@ impl Service {
         let result = tx
             .long_term_memory_by_id(id, query.version, query.as_of_ms.unwrap_or_else(now_ms))
             .await?
-            .ok_or(AppError::NotFound)?;
+            .ok_or(AppError::NotFound)?
+            .select_support(query.version);
         tx.commit().await?;
         Ok(result)
     }
