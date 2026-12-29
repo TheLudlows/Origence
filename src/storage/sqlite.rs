@@ -98,12 +98,18 @@ use crate::storage::{ChunkRef, Lifecycle};
 
 use locking::LockGuard;
 
+#[derive(Default)]
+struct ClaimCursors {
+    ordinary: (Uuid, Uuid),
+    derived: (Uuid, Uuid),
+}
+
 /// The local relational store backed by a single native SQLite database file.
 pub struct SqliteStore {
     pool: Pool,
     has_derived_schema: bool,
     // Scheduling hint only. Restarting does not affect durable job ownership.
-    last_claimed_scope: tokio::sync::Mutex<(Uuid, Uuid)>,
+    claim_cursors: tokio::sync::Mutex<ClaimCursors>,
     #[cfg(feature = "host")]
     pub(crate) archive_dependencies: tokio::sync::Mutex<()>,
     path: PathBuf,

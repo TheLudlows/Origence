@@ -107,6 +107,13 @@ impl AnySeekFixture {
         self.data.lock().unwrap().content_read = Some(gate.clone());
         gate
     }
+    async fn wait_for_content_read(&self) {
+        let gate = self.data.lock().unwrap().content_read.take();
+        if let Some(gate) = gate {
+            gate.entered.notify_one();
+            gate.resume.notified().await;
+        }
+    }
     pub fn mutate_payload(&self, id: Uuid, mutate: impl FnOnce(&mut Value)) {
         let mut data = self.data.lock().unwrap();
         let record = data
@@ -459,11 +466,7 @@ async fn point_read(
     RoutePath((collection, id)): RoutePath<(String, String)>,
     axum::extract::Extension(Namespace(tenant)): axum::extract::Extension<Namespace>,
 ) -> (StatusCode, Json<Value>) {
-    let gate = f.data.lock().unwrap().content_read.take();
-    if let Some(gate) = gate {
-        gate.entered.notify_one();
-        gate.resume.notified().await;
-    }
+    f.wait_for_content_read().await;
     let mut data = f.data.lock().unwrap();
     data.point_reads.push(id.clone());
     if data.unavailable
@@ -491,6 +494,9 @@ async fn read_groups(
     axum::extract::Extension(Namespace(tenant)): axum::extract::Extension<Namespace>,
     Json(q): Json<Value>,
 ) -> (StatusCode, Json<Value>) {
+    if collection.starts_with("pr_") {
+        f.wait_for_content_read().await;
+    }
     let data = f.data.lock().unwrap();
     if data.unavailable
         || !data
@@ -698,26 +704,17 @@ async fn query(
     axum::extract::Extension(QueryId(request_id)): axum::extract::Extension<QueryId>,
     Json(q): Json<Value>,
 ) -> (StatusCode, Json<Value>) {
-    let gate = {
-        let mut data = f.data.lock().unwrap();
-        if q["query"] == ""
-            && q["fields"]
-                .as_array()
-                .is_some_and(|fields| fields.iter().any(|field| field == "payload"))
-            && q["filter"].as_array().is_some_and(|filters| {
-                filters
-                    .iter()
-                    .any(|filter| filter["String"]["field"] == "chunk_id")
-            })
-        {
-            data.content_read.take()
-        } else {
-            None
-        }
-    };
-    if let Some(gate) = gate {
-        gate.entered.notify_one();
-        gate.resume.notified().await;
+    if q["query"] == ""
+        && q["fields"]
+            .as_array()
+            .is_some_and(|fields| fields.iter().any(|field| field == "payload"))
+        && q["filter"].as_array().is_some_and(|filters| {
+            filters
+                .iter()
+                .any(|filter| filter["String"]["field"] == "chunk_id")
+        })
+    {
+        f.wait_for_content_read().await;
     }
     let mut data = f.data.lock().unwrap();
     let private = collection.starts_with("pr_");
