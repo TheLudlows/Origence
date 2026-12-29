@@ -43,7 +43,7 @@ windows-sys = { version = "0.61.2", optional = true, features = ["Win32_Foundati
 [features]
 default = ["embedded-anyseek"]
 embedded-anyseek = ["host", "dep:anyseek"]
-host = ["sqlite", "dep:chrono", "dep:dotenvy", "dep:regex", "dep:rmcp", "dep:windows-sys"]
+host = ["sqlite", "reqwest/rustls-tls-native-roots", "dep:chrono", "dep:dotenvy", "dep:regex", "dep:rmcp", "dep:windows-sys"]
 sqlite = ["dep:rusqlite", "dep:fs2"]
 
 [profile.release]
