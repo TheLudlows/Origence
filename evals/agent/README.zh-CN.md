@@ -119,3 +119,5 @@ python3 tools/anyseek_smoke.py --anyseek-binary "$PEER_TARGET/debug/anyseek_serv
 S4_ALLOW_LOCAL_MODEL_CALLS=true python3 evals/agent/local_chat.py --allow-local-inference --model-path "$SNAPSHOT" --model Qwen/Qwen2.5-0.5B-Instruct --revision 7ae557604adf67be50417f59c2c2f167def9a775 --port 8099
 S4_ALLOW_LOCAL_MODEL_CALLS=true python3 evals/agent/context_holdout.py --allow-local-model-calls --chat-url http://127.0.0.1:8099 --binary target/debug/origence --commit "$(git rev-parse HEAD)" --output target/context-live
 ```
+
+另有[记忆预算回归](context_memory.py)，使用合成轮次和回环固定抽取响应，检查重复支持、异值冲突、跨 Key 隔离和字节上限。它独立于留出题，运行方式及结果见[验证记录](../../docs/VALIDATION.md#上下文候选上限与问句补查)。

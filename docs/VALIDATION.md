@@ -19,6 +19,38 @@ python3 tools/anyseek_smoke.py --anyseek-binary "$PEER_TARGET/debug/anyseek_serv
 
 在 `7365ef4` 提交的回归中，轮换 Key 后关闭并重开原库，两种部署均能精确读回混合引用和反馈并通过清理、撤回检查。使用上述两个原生客户端，服务离线时受管刷新返回 `DEPENDENCY_UNAVAILABLE`，重启后两端均加载。撤回后直接打开未刷新项目，两端仍将旧指令发送到回环端点。受管刷新返回 `NOT_FOUND` 并移除文件。两个失败分支都未启动客户端。撤回不清除已有上下文或离线副本。
 
+## 上下文候选上限与问句补查
+
+2026-12-29，Linux x86-64，5 个可见 CPU，Rust 1.98.0 调试构建，Python 3.12.14，Node 24.22.1。核对 #277 `1ff119d7a3160c5c589c0707ebe82e58db6b5fe8`，嵌入和独立 AnySeek 都用 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`，独立服务用 Rust 1.99.1 构建。运行前在 `1f6e3ff` 冻结[合成题、预算和判据](../evals/agent/README.zh-CN.md#独立上下文留出题-v1)，数据 SHA-256 为 `a5089fe18808041b853b448dd17f01c968ec9eb1b14e1dad20b7adf24b085bd4`。每轮新建隔离库。HTTP 和 Streamable HTTP MCP 按题使用默认入口或指定单路，Rust SDK 另行回归。
+
+| 每次 12 题，两种部署的计数相同 | 候选齐备下界 | 实际完整交付 | 已交付条目的精确定位核对 | 同版只交一部分 | 两题候选截断提示 |
+| --- | --- | --- | --- | --- | --- |
+| 基线 `1ff119d7` | 6/10 | 6/10 | 16/16 | 1 | 0/2 |
+| 只改候选上限 `8017d1d` | 6/10 | 6/10 | 15/15 | 0 | 2/2 |
+| 再加问句补查 `2ba67e2` | 8/10 | 8/10 | 17/17 | 0 | 2/2 |
+
+- 齐备分母为需要具体来源的 10 题。另两题无依据或已撤回，均提示缺证。现行正文撤回后不再出现，个人记录和历史原话仍可单独读取。异 Key 私有访问、跨空间、空库和标签不匹配未见越界。引用逐条核对固定原文版本和字节、私有记忆版本或原轮次。候选齐备按同名额放宽字节后复查，未观测完整原生排名。
+- 基线的中文整句只给个人偏好，英文整句无结果。补查后均能交付正式知识。余下两题只给一个候选名额。同一版主条款和例外均跳过，独立冲突文档仍可返回一份并警告受限。普通文本间的矛盾未自动判定。额外实跑两种后端的 Codex 提交 Hook，三份同环境合成发布文档超过两段上限时，两种 current 选择器均阻断并提示缩小范围，未启动真实客户端模型。
+- 冻结的 `tight` 误判为超预算，实际整组 3857 字节可放入 4000 字节。保留原标签和失败记录。另用 3856 字节诊断，两端均整组省略并提示预算不足。未以该诊断替换原题。
+- 基线与修复各跑两轮，交换顺序，中间版本各跑一轮。每种部署下基线和 `2ba67e2`各计 24 次主请求，排除建库和复查。嵌入式中位数从 38.7 到 44.1 ms，独立从 40.9 到 50.0 ms。两道补查题各部署共 4 次观察，知识全文请求由一次变两次，中位数分别从 27.4 到 58.6 ms、35.4 到 76.7 ms。小样本不作生产时延承诺。
+- 加入记忆警告后，`54a7605` 在每种部署各复跑 12 题，计数与 `2ba67e2` 相同。单轮主请求中位数分别为 69.3 和 72.9 ms，未纳入前面的配对样本。
+- 另用[重复支持和冲突回归](../evals/agent/context_memory.py)实跑私有偏好归档，使用固定抽取响应，不计入留出集。基线上同一成员 6 次报告偏好占 3832 字节，7 次占 4342 字节，默认记忆路由整组省略且无警告。62 次连 32000 字节也放不下。此时默认 MCP 仍交付 5 条历史轮次。`54a7605` 两端均在单路和混合查询提示 `memory_budget:`，62 次标明需要 32447 字节，按完整身份可回读。重复来源仍会占用上下文。另一 Key 最初只查记忆提示 `memory_missing:`，归档两条相反偏好后，1923 字节保留两方及引文，1922 字节整组省略并报告 1 组冲突。
+- 两项 SDK 断言先在基线上失败，修复后通过。全目标 482 项通过，0 失败，11 忽略（8 项独立服务、3 项手动基准）。独立 AnySeek 契约另跑 28 项全过，MCP 冒烟两端通过。Python 45 项、Node 7 项、格式和 Clippy 通过。未下载模型或使用外部付费服务。仅离线验证回答适配器和计分。缺已批准的快照、回环服务和本地推理依赖。模型引用、最终任务、拒答、模型 token 与推理时延均未测，算力和总成本未知。未核验 Windows、长稳、真实业务和独立签认。
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --offline --all-targets -- -D warnings
+cargo test --locked --offline --all-targets -- --test-threads=2
+python3 tools/anyseek_smoke.py --anyseek-binary "$PEER_TARGET/debug/anyseek_server" --cargo-tests
+cargo build --locked --offline --bin origence
+python3 tools/mcp_smoke.py --binary "$PWD/target/debug/origence" --local
+python3 tools/anyseek_smoke.py --anyseek-binary "$PEER_TARGET/debug/anyseek_server" --run python3 tools/mcp_smoke.py --binary "$PWD/target/debug/origence"
+python3 evals/agent/context_memory.py --binary "$PWD/target/debug/origence"
+python3 tools/anyseek_smoke.py --anyseek-binary "$PEER_TARGET/debug/anyseek_server" --run python3 evals/agent/context_memory.py --binary "$PWD/target/debug/origence"
+python3 -m unittest discover -s evals -p 'test_*.py'
+node --test tools/daily_evidence.test.mjs tools/plugin-hook.test.mjs
+```
+
 ## 控制台上下文与知识视图合并复验
 
 2026-12-11，使用 Linux x86-64，将控制台 PR #269 的 `862f1b5` 与已含 Wiki 和图谱的 main `d8e6734` 合并复验。保留统一的 Wiki 和图谱入口。前端类型检查与 32 项 UI 测试通过，覆盖主题前缀、切库清理、固定版本、图谱与上下文冲突联动、会话反馈重试和角色隔离。7 项客户端归档与知识上传用例通过。Rust 源码和锁定依赖与 main 一致，Rust 1.98.0 格式检查通过。
