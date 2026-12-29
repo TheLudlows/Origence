@@ -963,8 +963,9 @@ async fn member_long_term_memory_is_versioned_and_scoped_through_http() {
         outcome => panic!("expected one successful correction and one conflict: {outcome:?}"),
     };
     assert_eq!(winner, json!({"memory_id":id,"version":2}));
+    let memory_only = json!({"query":"Atlas window","routes":[{"route":"memory"}]});
     let recalled = alice
-        .call(Method::POST, recall, Some(&question), None)
+        .call(Method::POST, recall, Some(&memory_only), None)
         .await
         .unwrap();
     assert_eq!(&recalled["items"][0]["content"], content);

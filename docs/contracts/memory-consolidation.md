@@ -32,7 +32,55 @@
 | `POST /v1/memories/identified` | 以完整身份和预期版本更正已确认正文，保留固定条目 ID 和版本历史。 |
 | `POST /v1/memories/semantic` | 提交经确认的语义事实，复核登记属性、原文引文和预期版本。 |
 | `POST /v1/captures/semantic` | 控制台使用调用方提供的候选身份和预期版本。服务核对目录与条件，按陈述状态发布或单独保留证据。 |
-| 会话后台提取 | 归档后 `ArchiveExtract` 自动提取候选，返回 `outcome:awaiting_retain` 与 `result.candidates:[{candidate_id,content}]`，不创建长期记忆。原逻辑 Key 明确选择后，通过 Retain 的 `archive_candidate:{job_id,candidate_id}` 创建独立来源及保存作业，完成后才可召回。同条候选重复确认沿用一个作业；撤回后禁止重放，原始问答独立保留。 |
+| 会话后台提取（默认） | 归档后 `ArchiveExtract` 自动提取候选，返回 `outcome:awaiting_retain` 与 `result.candidates:[{candidate_id,content}]`，不创建长期记忆。原逻辑 Key 明确选择后，通过 Retain 的 `archive_candidate:{job_id,candidate_id}` 创建独立来源及保存作业，完成后才可召回。同条候选重复确认沿用一个作业；撤回后禁止重放，原始问答独立保留。 |
+
+## 按成员批准私有偏好归纳
+
+默认关闭。成员可允许已登记的、单值的低风险个人偏好从今后的私有归档中自动归纳。其他事实继续走原候选与显式 Retain 流程。不会自动发布知识、共享给其他成员或回填旧会话。当前结构增加授权表和事实归档引用，要求新库，不提供旧库迁移。
+
+### 配置和停用
+
+1. 工作区先通过 `POST /admin/memory-properties` 登记属性。例如 `{"predicate":"preference.report_format","cardinality":"single","required_context":[]}`。启用时宿主须已配置获准的抽取模型。
+2. 本人用自己的工作区 Key 请求 `GET /v1/memories/private/preferences`。首次返回 `{"version":0,"preferences":[]}`。读写范围取自凭据对应的工作区和逻辑 Key。轮换凭据保留配置，不能在请求体指定其他成员。
+3. 有写权限的本人向同一路径 POST 完整清单，携带 `Idempotency-Key`。例如要批准两种报告格式，可提交以下请求。
+
+```json
+{
+  "expected_version": 0,
+  "preferences": [{
+    "identity": {
+      "subject": {"kind": "user", "stable_id": "I"},
+      "predicate": "preference.report_format",
+      "context": {}
+    },
+    "label": "reports",
+    "values": ["Markdown", "plain text"]
+  }]
+}
+```
+
+响应包含新 `version` 和完整 `preferences`。写入版本过期时返回 409，请重新读取后决定。用新幂等键提交 `{"expected_version":1,"preferences":[]}` 即可停用，即使模型已关也能停用。任何配置变更都会取消旧授权下尚未发布的任务资格，重新开启也不会补写。停用保留已写入的版本。配置变更和成功归纳均记录审计，审计中不复制问答原文。
+
+- 最多批准 16 个不同身份。属性必须在 `preference.` 命名空间，主体仅接受第一人称 `user/我` 或 `user/I`。最多两个条件，键须精确匹配属性登记。每个身份需要一个原文属性名 `label` 和 2–16 个逐字允许的值。属性名、条件值和备选值各不超过 64 字节且互不重复。不要登记敏感属性或自由文本。
+- 宿主须保证专用 Key 的 `question` 来自用户本人，回答和工具输出不得混入。服务核验私有会话所有权、提交人、原件摘要、原始事件和工作区权限。无法根据共享凭据鉴别背后的自然人。
+- 只处理不超过 512 字节的中英文第一人称单句。属性名、条件值和值须在原文出现。例如 “I prefer Markdown for my reports.” 和 “I switched my reports from Markdown to plain text.”。带条件的属性可用 `preference.indent`、`{"language":"Python"}`、`缩进` 和 `["2 个空格","4 个空格"]`，如“我写 Python 时更喜欢用 2 个空格缩进。”。
+- 归档提取会跳过包含隐私标记或常见凭据特征的问答并过滤敏感候选。此检查不能识别所有秘密，也不负责删除原件或阻止单独配置的归档向量化。敏感信息必须在提交归档前由宿主移除。
+
+### 处理和查证
+
+首次分配归档序号时固定请求摘要、授权版本、抽取配置和目标版本。只有单一匹配的偏好进入语义提取，模型只接收原问题与限定目标，负责分类和定位陈述。持久 Worker 独立核对唯一断言、全文 UTF-8 字节区间、第一人称、条件、原文值及有限的肯定或更正用语。未识别的表达、额外限定、推测、否定和转述不能自动写入。模型调用在事务外，发布前重新核对权限、授权和来源。已核验决定可在提交失败后重用。
+
+通过归档回执的 `memory_job_id` 请求 `GET /v1/jobs/{id}`。
+
+| 结果 | 含义 |
+| --- | --- |
+| `awaiting_retain` | 普通候选，按原有入口显式选择。 |
+| `skipped` | 已识别的敏感问答，或目标由显式事实或撤回版本保留。 |
+| `needs_confirmation` | 无法唯一核实陈述，或版本、更正前提不成立。核对原话后可显式保存。 |
+| `consolidated` | 归纳成功。明确更正须提供匹配当前无冲突结论的旧值，追加版本和证据。无更正的异值保留为 `conflicting`。 |
+| `state=failed`、`retry_wait` 或 `superseded` | 提取失败、等待恢复或授权失效。可重试的失败使用原作业的重试入口，不重新提交问答。 |
+
+用 `POST /v1/context` 的 `routes:[{"route":"memory"}]` 单独查长期记忆。证据中的 `archive` 记录会话、轮次、原事件、序号、摘要、字段、授权版本与目标序号、更正目标版本（如有）。`GET /v1/memories/long-term/{id}?version=1` 可精确回读。使用证据外层的独立 `source_event_id` 调用 `DELETE /v1/events/{id}` 撤回记忆，原始问答独立保留。原作业重放不能恢复已撤回的事实。
 
 ## 统一召回
 
