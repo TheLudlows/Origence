@@ -103,15 +103,25 @@ On bare-metal cloud hosts, build the remote-only binary with `cargo build --rele
 
 Use clean, detached checkouts of the selected Origence commit and the pinned AnySeek source (`ANYSEEK_SRC`), and an existing external directory `ARTIFACT_DIR` for retained manifests. Run a full build. The Docker metadata stage alone cannot detect every missing example target. Record toolchain, architecture and CPU flags. AnySeek's build configuration can select native CPU instructions.
 
+This recipe selects Rust 1.98.0 and the standalone default features (`zh`, `vb`, `ordered-json`). Origence disables default features for the embedded dependency. The CI fixture uses Rust 1.99.1 and `--no-default-features`. These are different builds of the same revision. The standalone checkout sets `target-cpu=native`. Build on the target CPU class or select an explicit CPU baseline and retest the resulting package. Repeat Chinese natural-language queries, scope, main rule with exception, and withdrawal checks on the exact packages to be distributed.
+
 ```sh
 set -eu
 git rev-parse HEAD
 git -C "$ANYSEEK_SRC" rev-parse HEAD
 test "$(git -C "$ANYSEEK_SRC" rev-parse HEAD)" = 8b535a7e8d305b1b6c3fbe81070b7c4589690eba || exit 1
-cargo build --release --locked --bins
+cargo +1.98.0 build --release --locked --bins
 (cd "$ANYSEEK_SRC" && cargo +1.98.0 build --release --locked --bin anyseek_server)
 peer="$ANYSEEK_SRC/target/release/anyseek_server"
-sha256sum Cargo.lock target/release/origence target/release/origence-skill "$peer" > "$ARTIFACT_DIR/SHA256SUMS"
+{
+  rustc +1.98.0 -Vv
+  rustc +1.98.0 --print target-cpus | grep 'native '
+  git rev-parse HEAD
+  git -C "$ANYSEEK_SRC" rev-parse HEAD
+  cargo +1.98.0 tree --locked --depth 0 -p anyseek --format '{p} features={f}'
+  (cd "$ANYSEEK_SRC" && cargo +1.98.0 tree --locked --depth 0 -p anyseek --format '{p} features={f}')
+} > "$ARTIFACT_DIR/build.txt"
+sha256sum Cargo.lock "$ANYSEEK_SRC/Cargo.lock" target/release/origence target/release/origence-skill "$peer" > "$ARTIFACT_DIR/SHA256SUMS"
 sha256sum -c "$ARTIFACT_DIR/SHA256SUMS"
 docker build -t "origence:$(git rev-parse HEAD)" .
 docker image inspect --format '{{.Id}}' "origence:$(git rev-parse HEAD)"

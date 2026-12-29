@@ -114,15 +114,25 @@ docker compose up --build -d host
 
 用干净检出固定 Origence 提交和独立 AnySeek 源码目录 `ANYSEEK_SRC`，将 `ARTIFACT_DIR` 设为已有的制品记录目录。记录工具链、架构和 CPU 特性，独立 AnySeek 仓库配置会使用本机 CPU 指令。Docker 的 `build-inputs` 可能漏报缺失的示例目标，必须完成整镜构建。
 
+本流程用 Rust 1.98.0 构建独立服务，保留默认特征 `zh`、`vb`、`ordered-json`。嵌入依赖关闭默认特征。CI 夹具用 Rust 1.99.1 和 `--no-default-features`。同一源码提交可以产生不同的构建。独立仓库配置 `target-cpu=native`，请在目标 CPU 类型上构建，或指定 CPU 基线并复测所得制品。对实际发放的包复跑中文自然问句、适用范围、主条款与例外、撤回缺证。
+
 ```sh
 set -eu
 git rev-parse HEAD
 git -C "$ANYSEEK_SRC" rev-parse HEAD
 test "$(git -C "$ANYSEEK_SRC" rev-parse HEAD)" = 8b535a7e8d305b1b6c3fbe81070b7c4589690eba || exit 1
-cargo build --release --locked --bins
+cargo +1.98.0 build --release --locked --bins
 (cd "$ANYSEEK_SRC" && cargo +1.98.0 build --release --locked --bin anyseek_server)
 peer="$ANYSEEK_SRC/target/release/anyseek_server"
-sha256sum Cargo.lock target/release/origence target/release/origence-skill "$peer" > "$ARTIFACT_DIR/SHA256SUMS"
+{
+  rustc +1.98.0 -Vv
+  rustc +1.98.0 --print target-cpus | grep 'native '
+  git rev-parse HEAD
+  git -C "$ANYSEEK_SRC" rev-parse HEAD
+  cargo +1.98.0 tree --locked --depth 0 -p anyseek --format '{p} features={f}'
+  (cd "$ANYSEEK_SRC" && cargo +1.98.0 tree --locked --depth 0 -p anyseek --format '{p} features={f}')
+} > "$ARTIFACT_DIR/build.txt"
+sha256sum Cargo.lock "$ANYSEEK_SRC/Cargo.lock" target/release/origence target/release/origence-skill "$peer" > "$ARTIFACT_DIR/SHA256SUMS"
 sha256sum -c "$ARTIFACT_DIR/SHA256SUMS"
 docker build -t "origence:$(git rev-parse HEAD)" .
 docker image inspect --format '{{.Id}}' "origence:$(git rev-parse HEAD)"
