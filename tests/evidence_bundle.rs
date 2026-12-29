@@ -125,7 +125,11 @@ fn assert_accounted(bundle: &Value) {
     assert!(text.len() <= bundle["budget"].as_u64().unwrap() as usize);
     let rendered_citations = text
         .lines()
-        .filter(|line| line.starts_with("[chunk:") || line.starts_with("[turn:"))
+        .filter(|line| {
+            line.starts_with("[chunk:")
+                || line.starts_with("[turn:")
+                || line.starts_with("[authored_memory:")
+        })
         .count();
     assert_eq!(rendered_citations, items(bundle).len());
     let mut ids = BTreeSet::new();
@@ -475,6 +479,173 @@ async fn evidence_preserves_current_chunks_and_historical_archived_references() 
 }
 
 #[tokio::test]
+async fn current_knowledge_precedes_private_history_without_rewriting_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = crate::support::open_service(dir.path(), Models::disabled())
+        .await
+        .unwrap();
+    let (a, token) = provision(&s, None).await;
+    let first = knowledge(&s, &a, "Allowance domestic limit 100").await;
+    let asset = id(&first, "asset_id");
+    let old = bundle(&s, &a, request("Allowance", &["knowledge"])).await;
+    let update = json!({
+        "title":"Domestic policy", "content":"Allowance domestic limit 80 元",
+        "asset_id":asset, "expected_version":1
+    });
+    let second = s
+        .knowledge(&a, "limit-v2", serde_json::from_value(update).unwrap())
+        .await
+        .unwrap();
+    finish(&s, &a, &second).await;
+    let identity = crate::fixture_keys::fixture_identity("personal");
+    let preference = s
+        .save_member_memory(
+            &a,
+            "preference",
+            origence::member_memory::MemberMemoryInput {
+                identity: identity.clone(),
+                content: "Allowance independent preference".into(),
+                expected_version: 0,
+            },
+        )
+        .await
+        .unwrap();
+    let session = id(&s.private_session(&a).await.unwrap(), "session_id");
+    let archived = archive(
+        &s,
+        &a,
+        session,
+        "Allowance 上次说的是 18",
+        vec![used(&items(&old)[0])],
+    )
+    .await;
+    let scoped = request("Allowance", &["knowledge"]);
+    let current = bundle(&s, &a, scoped.clone()).await;
+    let formal = &items(&current)[0];
+    assert_eq!(formal["content"], "Allowance domestic limit 80 元");
+    let source = &formal["provenance"];
+    assert_eq!(source["asset_id"], first["asset_id"]);
+    assert_eq!(source["asset_version"], 2);
+    assert_eq!(source["source_event_id"], second["source_event_id"]);
+    let bytes = current["used_bytes"].as_u64().unwrap();
+    let mut mixed = request("Allowance", &["session", "memory", "knowledge", "learning"]);
+    let daily = bundle(&s, &a, mixed.clone()).await;
+    assert_eq!(&items(&daily)[0], formal);
+    assert_eq!(items(&daily).len(), 3);
+    let history = items(&daily)
+        .iter()
+        .find(|item| item["route"] == "session")
+        .unwrap();
+    assert_eq!(
+        history["content"],
+        "Question: Allowance 上次说的是 18\nAnswer: Allowance 上次说的是 18"
+    );
+    assert_eq!(history["provenance"]["turn_id"], archived["turn_id"]);
+    assert_eq!(
+        history["provenance"]["source_event_id"],
+        archived["source_event_id"]
+    );
+    assert_eq!(
+        history["provenance"]["used_evidence"][0]["reference"]["asset_version"],
+        1
+    );
+    let delivered = serde_json::from_value(daily.clone()).unwrap();
+    assert!(
+        origence::session::UsedEvidence::from_bundle(
+            &delivered,
+            &[
+                formal["evidence_id"].as_str().unwrap(),
+                history["evidence_id"].as_str().unwrap()
+            ]
+        )
+        .is_err()
+    );
+    let peer = crate::mcp_http::Peer::start(s.clone(), Default::default()).await;
+    for input in [mixed.clone(), json!({"query":"Allowance","budget":32000})] {
+        let reply = peer.call(&token, None, "recall", input).await.unwrap();
+        assert_eq!(reply["items"], daily["items"]);
+        assert_eq!(reply["routes"].as_array().unwrap().len(), 4);
+    }
+    let mut personal = request("Allowance", &["knowledge", "memory"]);
+    personal["memory_identity"] = json!(identity);
+    personal["budget"] = accounting(&daily, "memory")["used_bytes"].clone();
+    let fact = bundle(&s, &a, personal.clone()).await;
+    assert_eq!(items(&fact).len(), 1);
+    assert_eq!(
+        items(&fact)[0]["provenance"]["memory_id"],
+        preference["memory_id"]
+    );
+    assert!(
+        origence::session::UsedEvidence::from_bundle(
+            &delivered,
+            &[items(&fact)[0]["evidence_id"].as_str().unwrap()]
+        )
+        .is_err()
+    );
+    let mut pinned = mixed.clone();
+    pinned["session_id"] = json!(session);
+    pinned["budget"] = accounting(&daily, "session")["used_bytes"].clone();
+    assert_eq!(
+        items(&bundle(&s, &a, pinned).await),
+        std::slice::from_ref(history)
+    );
+    for route_limit in [false, true] {
+        let mut limited = mixed.clone();
+        for limit in [bytes, bytes - 1] {
+            if route_limit {
+                limited["routes"][2]["max_bytes"] = json!(limit);
+            } else {
+                limited["budget"] = json!(limit);
+            }
+            let reply = bundle(&s, &a, limited.clone()).await;
+            assert_accounted(&reply);
+            assert_eq!(has_asset(&reply, asset), limit == bytes);
+            assert_eq!(
+                reply["warnings"]
+                    .to_string()
+                    .contains("current_knowledge_budget:"),
+                limit < bytes
+            );
+        }
+    }
+    let key = s
+        .engine
+        .relational()
+        .seed_workspace_key(Scope {
+            tenant_id: a.tenant_id,
+            workspace_id: a.workspace_id,
+        })
+        .await
+        .unwrap();
+    let other = peer
+        .call(&key.token, None, "recall", json!({"query":"Allowance"}))
+        .await
+        .unwrap();
+    assert_eq!(items(&other), std::slice::from_ref(formal));
+    s.delete(
+        &a,
+        "withdraw-limit",
+        id(&second, "source_event_id"),
+        "event",
+    )
+    .await
+    .unwrap();
+    let missing = bundle(&s, &a, scoped).await;
+    assert!(items(&missing).is_empty());
+    assert!(
+        missing["warnings"]
+            .to_string()
+            .contains("current_knowledge_missing:")
+    );
+    mixed["applicability_labels"] = json!({"environment":["production"]});
+    let filtered = peer.call(&token, None, "recall", mixed).await.unwrap();
+    assert_eq!(filtered["routes"], missing["routes"]);
+    assert!(items(&filtered).is_empty());
+    assert!(!filtered.to_string().contains("上次说的是 18"));
+    assert_eq!(items(&bundle(&s, &a, personal).await), items(&fact));
+}
+
+#[tokio::test]
 async fn evidence_session_scope_permissions_live_keys_and_http_match_service() {
     let dir = tempfile::tempdir().unwrap();
     let s = crate::support::open_service(dir.path(), Models::disabled())
@@ -702,6 +873,29 @@ async fn evidence_utf8_whole_blocks_obey_global_and_route_byte_boundaries() {
     assert!(has_asset(&result, id(&document, "asset_id")));
     assert_eq!(accounting(&result, "memory")["used_bytes"], 0);
     assert_accounted(&result);
+}
+
+#[tokio::test]
+async fn recalled_clauses_are_budgeted_by_revision_and_independent_sources_survive() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = crate::support::open_service(dir.path(), Models::disabled())
+        .await
+        .unwrap();
+    let (a, _) = provision(&s, None).await;
+    let rule = format!("{:<2400}Rulepack exception", "Rulepack main clause");
+    knowledge(&s, &a, &rule).await;
+    let mut input = request("Rulepack", &["knowledge"]);
+    let all = bundle(&s, &a, input.clone()).await;
+    assert_eq!(items(&all).len(), 2);
+    input["budget"] = all["used_bytes"].clone();
+    assert_eq!(items(&bundle(&s, &a, input.clone()).await), items(&all));
+    input["budget"] = json!(all["used_bytes"].as_u64().unwrap() - 1);
+    let independent = knowledge(&s, &a, "Rulepack independent").await;
+    let short = bundle(&s, &a, input).await;
+    assert_eq!(items(&short).len(), 1);
+    assert!(has_asset(&short, id(&independent, "asset_id")));
+    assert_eq!(accounting(&short, "knowledge")["omitted_for_budget"], 2);
+    assert_accounted(&short);
 }
 
 fn identity(predicate: &str, environment: &str) -> Value {
@@ -1028,6 +1222,14 @@ async fn evidence_partial_mode_is_explicit_and_consistent_across_routes() {
         }
         assert_accounted(&result);
     }
+    let mut input = request("Fallbackneedle", &["knowledge"]);
+    input["allow_partial"] = json!(true);
+    crate::support::fixture(dir.path(), None).unavailable(true);
+    let error = s
+        .evidence_bundle(&a, serde_json::from_value(input).unwrap())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "DEPENDENCY_UNAVAILABLE");
 }
 
 #[tokio::test]
@@ -1137,6 +1339,15 @@ async fn evidence_embeds_once_and_rechecks_visibility_and_keys_after_external_io
     let mut input = request("Guardneedle", &["memory", "knowledge", "learning"]);
     input["mode"] = json!("hybrid");
     let before_calls = gate.calls.load(Ordering::SeqCst);
+    let mut foreign = request("Guardneedle", &["session", "knowledge"]);
+    foreign["session_id"] = json!(Uuid::new_v4());
+    foreign["mode"] = json!("hybrid");
+    assert!(matches!(
+        s.evidence_bundle(&a, serde_json::from_value(foreign).unwrap())
+            .await,
+        Err(AppError::NotFound)
+    ));
+    assert_eq!(gate.calls.load(Ordering::SeqCst), before_calls);
     let initial = bundle(&s, &a, input.clone()).await;
     assert_eq!(items(&initial).len(), 2);
     assert_eq!(gate.calls.load(Ordering::SeqCst) - before_calls, 1);

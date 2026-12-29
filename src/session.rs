@@ -60,6 +60,47 @@ pub struct UsedEvidence {
 }
 
 impl UsedEvidence {
+    /// Map an ordered, host-observed selection from a delivered bundle. Never
+    /// copy a turn's nested citations or silently drop unsupported evidence.
+    /// If use cannot be observed, submit Unknown with an empty list instead.
+    pub fn from_bundle(
+        bundle: &crate::evidence::EvidenceBundle,
+        used_ids: &[&str],
+    ) -> Result<Vec<Self>, &'static str> {
+        if used_ids.len() > MAX_USED_EVIDENCE {
+            return Err("used_evidence must contain at most 64 references");
+        }
+        let mut selected = Vec::with_capacity(used_ids.len());
+        for &id in used_ids {
+            let item = bundle
+                .items
+                .iter()
+                .find(|item| item.evidence_id == id)
+                .ok_or("evidence was not delivered")?;
+            let crate::evidence::EvidenceProvenance::AssetChunk {
+                chunk_id,
+                asset_id,
+                asset_version,
+                ..
+            } = item.provenance
+            else {
+                return Err("unsupported archive reference");
+            };
+            if id != format!("chunk:{chunk_id}") {
+                return Err("chunk citation does not match provenance");
+            }
+            selected.push(Self {
+                kind: EvidenceKind::Chunk,
+                id: chunk_id,
+                asset_id,
+                asset_version,
+                chunk_id,
+            });
+        }
+        validate_references(&selected)?;
+        Ok(selected)
+    }
+
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.id.is_nil() || self.asset_id.is_nil() || self.chunk_id.is_nil() {
             return Err("evidence identifiers must not be nil");
@@ -184,21 +225,25 @@ impl SessionTurnInput {
         {
             return Err("question and answer must each be at most 65536 UTF-8 bytes");
         }
-        if self.used_evidence.len() > MAX_USED_EVIDENCE {
-            return Err("used_evidence must contain at most 64 references");
-        }
         if !self.evidence_use.is_reported() && !self.used_evidence.is_empty() {
             return Err("unknown evidence use requires an empty used_evidence list");
         }
-        let mut seen = HashSet::with_capacity(self.used_evidence.len());
-        for reference in &self.used_evidence {
-            reference.validate()?;
-            if !seen.insert(reference) {
-                return Err("used_evidence must not contain duplicate references");
-            }
-        }
-        Ok(())
+        validate_references(&self.used_evidence)
     }
+}
+
+fn validate_references(references: &[UsedEvidence]) -> Result<(), &'static str> {
+    if references.len() > MAX_USED_EVIDENCE {
+        return Err("used_evidence must contain at most 64 references");
+    }
+    let mut seen = HashSet::with_capacity(references.len());
+    for reference in references {
+        reference.validate()?;
+        if !seen.insert(reference) {
+            return Err("used_evidence must not contain duplicate references");
+        }
+    }
+    Ok(())
 }
 
 /// Server-derived provenance captured when a turn is accepted.

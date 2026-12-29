@@ -32,36 +32,7 @@ impl Service {
         auth: &AuthContext,
         mut input: EvidenceInput,
     ) -> Result<EvidenceBundle> {
-        input
-            .validate()
-            .map_err(|reason| AppError::Invalid(reason.into()))?;
-        if !input.applicability_labels.is_empty() {
-            input
-                .routes
-                .retain(|route| route.route == EvidenceRoute::Knowledge);
-        }
-        input.routes.sort_by_key(|r| r.route);
-        let sessions = input
-            .routes
-            .iter()
-            .any(|r| r.route == EvidenceRoute::Session);
-        let permission = if sessions {
-            Permission::Write
-        } else {
-            Permission::Read
-        };
-        // A forbidden raw-session request fails before any model/native IO.
-        let mut preflight = self.read(auth, permission).await?;
-        preflight
-            .require_knowledge_base(input.knowledge_base_id)
-            .await?;
-        preflight.rollback().await?;
-        let mut query = self
-            .prepare_context_query(auth, &input.query, &input.mode, input.allow_partial)
-            .await?;
-        query
-            .applicability_labels
-            .clone_from(&input.applicability_labels);
+        let (query, permission) = self.prepare_context_query(auth, &mut input).await?;
         let mut bundle = EvidenceBundle {
             retrieval: Default::default(),
             tenant_id: auth.tenant_id, workspace_id: auth.workspace_id,
@@ -72,7 +43,7 @@ impl Service {
             rendered_context: String::new(), items: Vec::new(), conflicts: Vec::new(), warnings: query.warnings.clone(),
             budget: input.budget, used_bytes: 0, omitted_conflict_groups: 0, routes: Vec::new(),
         };
-        if sessions {
+        if permission == Permission::Write {
             bundle.warnings.push("Session-turn citations cannot be submitted as SessionTurn used_evidence; that archive contract supports only chunk/entity/relation references.".into());
         }
         let mut assets = Vec::new();
@@ -417,7 +388,7 @@ fn session_item(turn: ContextSessionTurn, mode: &str) -> EvidenceItem {
         }
         .into(),
         retrieval_routes: turn.retrieval_routes,
-        title: "Archived session turn".into(),
+        title: "Archived session turn (historical quotation only, never a current rule)".into(),
         content: format!("Question: {}\nAnswer: {}", turn.question, turn.answer),
         provenance: EvidenceProvenance::SessionTurn {
             session_id: turn.session_id,

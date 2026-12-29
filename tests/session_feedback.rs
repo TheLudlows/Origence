@@ -6,7 +6,7 @@ use origence::{
     error::{AppError, Result},
     models::Models,
     service::Service,
-    session::{FeedbackInput, SessionTurnInput},
+    session::{FeedbackInput, SessionTurnInput, UsedEvidence},
     storage::{AuthorizedScope, DomainTx, Scope},
     types::AuthContext,
     worker,
@@ -247,7 +247,20 @@ async fn session_archives_only_used_subset_with_server_resolved_historical_prove
         .iter()
         .find(|hit| hit["asset_id"] == first["asset_id"])
         .unwrap();
+    let delivered = s
+        .evidence_bundle(
+            &a,
+            serde_json::from_value(json!({"query":"shared"})).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(delivered.items.len(), 2);
+    let selected = format!("chunk:{}", id(chosen, "chunk_id"));
     let reference = evidence(chosen);
+    let used = UsedEvidence::from_bundle(&delivered, &[&selected]).unwrap();
+    assert_eq!(json!(used), json!([reference]));
+    assert!(UsedEvidence::from_bundle(&delivered, &[&selected, &selected]).is_err());
+    assert!(UsedEvidence::from_bundle(&delivered, &[&selected, "missing"]).is_err());
     // A current-version replacement must not invalidate an explicitly selected
     // historical version whose own source and ownership are still active.
     let second = publish(&s, &a, "subset-one", "Atlas replacement version").await;
@@ -264,7 +277,7 @@ async fn session_archives_only_used_subset_with_server_resolved_historical_prove
         &a,
         "subset",
         session,
-        turn(turn_id, vec![reference.clone()]),
+        turn(turn_id, vec![json!(used[0])]),
     )
     .await
     .unwrap();

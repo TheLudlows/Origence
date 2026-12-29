@@ -8,7 +8,12 @@ This contract defines read-only context assembly over memory, knowledge, Learnin
 and authorized private session turns. Skill packages have their own
 access contracts. `Service::evidence_bundle`, HTTP
 `POST /v1/context`, and MCP `recall` share request fields and response structure. See the [API reference](../API.en.md#evidencebundle-for-unified-context)
-for each entry point's default when `routes` is omitted.
+for request fields. With `routes` omitted, ordinary HTTP and Rust reads select memory,
+knowledge and Learning. Daily MCP recall includes session. Explicit lists never gain
+extra routes. Nonempty `applicability_labels` restrict delivery to knowledge.
+`knowledge_base_id` alone scopes only that route. Session access requires write
+permission and an explicit session ID must belong to the caller's logical key.
+These checks run before model or native IO.
 Search/resolve retain their separate contracts. Guidance remains external
 evidence without an independent publication lifecycle. Current-stage databases are fresh databases per AGENTS.md.
 
@@ -49,9 +54,9 @@ to that revision.
 The [session archive API](../API.en.md#session-archiving-and-idempotent-feedback)
 defines private retrieval, authorization, and coverage.
 
-All returned candidates are rebuilt in a fresh authorized relational snapshot
-after embedding/native IO, then rendered while the snapshot remains open.
-Commit rechecks the live role. Withdrawal before that snapshot hides evidence
+After embedding and native IO, a fresh authorized snapshot revalidates the
+main candidates. Commit rechecks the live role. The optional one-hop branch
+uses separate verification before rendering. Withdrawal before that snapshot hides evidence
 before asynchronous cleanup. Snapshot visibility is neither factual truth nor a
 claim of linearizability with a withdrawal committed after the read snapshot.
 
@@ -97,6 +102,14 @@ must not invent chunk IDs or claim complete archive coverage.
 Consolidated fact citations are marked `unsupported_long_term_memory_reference`
 for that same archive contract.
 
+Rust hosts can call `UsedEvidence::from_bundle(&bundle, &["chunk:…"])` with the
+ordered subset they observed being used. Missing, duplicate, unsupported or
+mismatched references fail the whole selection. The archive still validates
+authority and sources. Read back the original turn and compare chunk, asset
+version, source version, root event and locator. Delivery and citation strings
+alone cannot establish use. When coverage is uncertain, submit
+`evidence_use:"unknown"` with an empty list, as the automatic hooks do.
+
 ## Conflict and budgeting contract
 
 Only identical typed evidence locations coalesce, retaining keyword/vector
@@ -119,12 +132,22 @@ remain visible through the topic's timeline when the topic fits.
 
 `budget` and per-route `max_bytes` are actual UTF-8 bytes, not tokens. Defaults
 are 4000 total bytes, 20 candidates per enabled route and 4000 bytes per route.
-These neutral caps are not learned quality weights or reserved percentages.
-Routes are processed in stable memory/knowledge/Learning/session round-robin
-order; oversized units are skipped, so a later smaller unit may fit. All titles,
+An explicit `session_id` gives history the first opportunity each round.
+Otherwise `memory_identity` or `as_of_ms` prioritizes memory. Other requests
+try current knowledge first. Remaining routes follow stable memory, knowledge,
+Learning, session order. Recalled chunks and applicability labels from one
+knowledge asset revision stay together. Later independent units may still fit.
+This guarantee covers only retrieved candidates. All titles,
 conditions, provenance, citation markers, conflict warnings and separators count.
 Whole blocks only: no Unicode cutting, orphan citations or dropped warnings.
 Response JSON outside `rendered_context` is not charged to the context budget.
+
+For current rules select knowledge only and specify the applicable scope.
+`warnings` distinguishes `current_knowledge_missing:` from `current_knowledge_budget:`.
+Mixed requests may still deliver independent evidence. Historical statements
+and preferences cannot establish a current rule. For quotations select session
+only. For preferences select memory only and confirm conflicting values.
+No task type is inferred from natural language.
 
 ## Independent Agent evidence
 
