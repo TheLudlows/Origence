@@ -138,6 +138,14 @@ impl SqliteTx {
                 }
             };
             let memory_id = topic.id;
+            let version = self
+                .append_long_term_revision(memory_id, topic.current_version, None)
+                .await?;
+            // Count the resulting active set. A correction can replace even
+            // a full set, without exceeding the limit or losing prior versions.
+            if archive.is_some_and(|citation| citation.corrects_version.is_some()) {
+                self.close_automatic_support(memory_id, version).await?;
+            }
             let active_count: i64 = sqlite_db::query_scalar(
                 "SELECT count(*) FROM oc_long_term_memory_facts
                  WHERE tenant_id=? AND workspace_id=? AND memory_id=? AND withdrawn_version IS NULL",
@@ -154,9 +162,6 @@ impl SqliteTx {
                 ));
             }
 
-            let version = self
-                .append_long_term_revision(memory_id, topic.current_version, None)
-                .await?;
             for (ordinal, fact) in entries {
                 sqlite_db::query(
                     "INSERT INTO oc_long_term_memory_facts
@@ -179,6 +184,49 @@ impl SqliteTx {
             revisions.push(MemoryRevision { memory_id, version });
         }
         Ok(revisions)
+    }
+
+    /// The first explicit reservation supersedes only automatic evidence.
+    /// Close it in the same transaction so later Retain or withdrawal cannot
+    /// bring these rows back into current search or a newer exact revision.
+    pub(super) async fn reserve_preference(&mut self, owner: Uuid, key: &str) -> StorageResult<()> {
+        let Some(topic) = self.long_term_slot(key, owner).await? else {
+            return Ok(());
+        };
+        let active: bool = sqlite_db::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM oc_long_term_memory_facts
+             WHERE tenant_id=? AND workspace_id=? AND memory_id=?
+             AND withdrawn_version IS NULL AND archive IS NOT NULL)",
+        )
+        .bind(self.scope.tenant_id)
+        .bind(self.scope.workspace_id)
+        .bind(topic.id)
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(sqlite_err)?;
+        if active {
+            let version = self
+                .append_long_term_revision(topic.id, topic.current_version, None)
+                .await?;
+            self.close_automatic_support(topic.id, version).await?;
+        }
+        Ok(())
+    }
+
+    async fn close_automatic_support(&mut self, memory: Uuid, version: i32) -> StorageResult<()> {
+        sqlite_db::query(
+            "UPDATE oc_long_term_memory_facts SET withdrawn_version=?
+             WHERE tenant_id=? AND workspace_id=? AND memory_id=?
+             AND withdrawn_version IS NULL AND archive IS NOT NULL",
+        )
+        .bind(version)
+        .bind(self.scope.tenant_id)
+        .bind(self.scope.workspace_id)
+        .bind(memory)
+        .execute(&mut *self.tx)
+        .await
+        .map_err(sqlite_err)?;
+        Ok(())
     }
 
     /// Called after the original event is tombstoned, in that same transaction.
@@ -237,8 +285,10 @@ impl SqliteTx {
         let Some(topic) = self.long_term_slot(&key, owner).await? else {
             return Ok(None);
         };
-        self.read_long_term_memory(owner, topic, version, as_of_ms)
-            .await
+        let view = self
+            .read_long_term_memory(owner, topic, version, as_of_ms)
+            .await?;
+        Ok(view.map(|view| view.select_support(version)))
     }
 
     pub(crate) async fn long_term_memory_by_id(
@@ -324,7 +374,6 @@ impl SqliteTx {
     ) -> StorageResult<Option<MemoryView>> {
         let memory_id = topic.id;
         let current = topic.current_version;
-        let exact_version = version.is_some();
         let version = version.unwrap_or(current);
         if !(1..=current).contains(&version) {
             return Ok(None);
@@ -363,15 +412,6 @@ impl SqliteTx {
             return Err(StorageError::Unavailable(
                 "invalid long-term memory evidence count".into(),
             ));
-        }
-        // An explicit save made after an automatic assertion takes priority
-        // in current recall, even after withdrawal. Exact history is separate.
-        if !exact_version
-            && !rows.is_empty()
-            && rows.iter().all(|row| row.3.is_some())
-            && self.unreserved_preference(&topic.identity).await?.is_none()
-        {
-            return Ok(None);
         }
         let sources: BTreeSet<_> = rows.iter().map(|row| row.0).collect();
         if sources.is_empty() || !self.active_retain_sources(&sources).await? {

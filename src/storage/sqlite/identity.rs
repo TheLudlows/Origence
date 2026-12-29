@@ -179,6 +179,10 @@ impl SqliteTx {
         .execute(&mut *self.tx)
         .await
         .map_err(sqlite_err)?;
+        #[cfg(feature = "host")]
+        if identity.predicate.starts_with("preference.") {
+            self.reserve_preference(owner, &key).await?;
+        }
         Ok((asset, None))
     }
 }

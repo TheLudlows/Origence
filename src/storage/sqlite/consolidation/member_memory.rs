@@ -14,14 +14,18 @@ impl SqliteTx {
         let key = identity
             .key(self.scope)
             .map_err(|_| StorageError::InvalidArgument("invalid memory identity"))?;
-        let key = format!("authored:{key}");
-        let topic = match self.long_term_slot(&key, owner).await? {
+        let authored = format!("authored:{key}");
+        let topic = match self.long_term_slot(&authored, owner).await? {
             Some(topic) => {
                 self.member_topic(topic.id, Some(owner)).await?;
                 topic
             }
             None if expected_version == 0 => {
-                self.create_long_term_slot(&key, identity, owner).await?
+                if identity.predicate.starts_with("preference.") {
+                    self.reserve_preference(owner, &key).await?;
+                }
+                self.create_long_term_slot(&authored, identity, owner)
+                    .await?
             }
             None => return Err(StorageError::NotFound),
         };
