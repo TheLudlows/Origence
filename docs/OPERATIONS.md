@@ -110,6 +110,28 @@ docker compose up --build -d host
 云上裸机可用 `cargo build --release --locked --no-default-features --features host --bin origence`
 构建远端模式的二进制。
 
+#### 固定 Linux 制品
+
+用干净检出固定 Origence 提交和独立 AnySeek 源码目录 `ANYSEEK_SRC`，将 `ARTIFACT_DIR` 设为已有的制品记录目录。记录工具链、架构和 CPU 特性，独立 AnySeek 仓库配置会使用本机 CPU 指令。Docker 的 `build-inputs` 可能漏报缺失的示例目标，必须完成整镜构建。
+
+```sh
+set -eu
+git rev-parse HEAD
+git -C "$ANYSEEK_SRC" rev-parse HEAD
+test "$(git -C "$ANYSEEK_SRC" rev-parse HEAD)" = 8b535a7e8d305b1b6c3fbe81070b7c4589690eba || exit 1
+cargo build --release --locked --bins
+(cd "$ANYSEEK_SRC" && cargo +1.98.0 build --release --locked --bin anyseek_server)
+peer="$ANYSEEK_SRC/target/release/anyseek_server"
+sha256sum Cargo.lock target/release/origence target/release/origence-skill "$peer" > "$ARTIFACT_DIR/SHA256SUMS"
+sha256sum -c "$ARTIFACT_DIR/SHA256SUMS"
+docker build -t "origence:$(git rev-parse HEAD)" .
+docker image inspect --format '{{.Id}}' "origence:$(git rev-parse HEAD)"
+```
+
+将两端源码提交、构建基础镜像摘要、校验清单和镜像 ID 存在检出目录外，部署前核验下载件。服务镜像只包含独立模式服务端，同提交的 `origence-skill` 另行发放。替换服务容器时复用原数据卷，核对就绪、现行版本、已撤回来源和 MCP 后恢复流量。
+
+内网 CA 使用受信的公开证书。Linux Compose 可通过覆盖文件把 PEM 证书包只读挂载到容器，将 `SSL_CERT_FILE` 设为容器内的路径。宿主构建同时信任系统根和内置根，也会影响模型 HTTPS 客户端。不要挂载 CA 私钥。用不受信任证书复验连接被拒绝。AnySeek 的内网 TLS 终止与外部 MCP 入口分别配置。
+
 每个数据请求从服务端已鉴权
 Scope 取得 `tenant_id`，作为 `X-AnySeek-Tenant`；`workspace_id` 转为
 `ws_<去掉连字符的 UUID>` 集合名。一个 workspace 对应一个集合，同租户不同 workspace
@@ -224,7 +246,9 @@ python3 tools/private_archive_smoke.py --paired-backup --binary target/debug/ori
   --anyseek-binary /path/to/pinned/anyseek_server
 ```
 
-独立服务按 [AnySeek 固定版本的备份接口](https://github.com/TheLudlows/anyseek/blob/8b535a7e8d305b1b6c3fbe81070b7c4589690eba/anyseek/src/server/README.md#备份与恢复) 操作。停止 Origence 后，在已隔离写入的本地 AnySeek 上依次调用 `POST /api/v1/service-backups` 和 `POST /api/v1/service-restores`。记录备份 ID 与每次操作的 `operation_id`。若结果未知，沿用原 ID 和请求体确认。恢复接口生成尚未启动的根目录。关闭原 AnySeek，再将该根目录用于原绑定的 endpoint 并启动 Origence 副本。演练中原 AnySeek 服务根保留并用于恢复 API。原服务根丢失后的灾备还需单独演练。正式备份需另存完整的 AnySeek 服务归档和配套 Origence 目录。服务凭据单独管理。
+命令追加 `--backup-parent /mnt/test-backup` 可将临时备份放到独立测试挂载点。导出和恢复时逐文件核对 SHA-256，演练退出时清理临时副本。
+
+独立服务按 [AnySeek 固定版本的备份接口](https://github.com/TheLudlows/anyseek/blob/8b535a7e8d305b1b6c3fbe81070b7c4589690eba/anyseek/src/server/README.md#备份与恢复) 操作。停写后在原本地服务调用 `POST /api/v1/service-backups`，将 `backup_id`、各操作 ID、完整的 `service-backup-<backup_id>` 目录与同期 Origence 目录配套保存。服务凭据单独管理。停止原服务，使用空根目录和新凭据启动隔离的临时服务。仅将已校验的服务归档按原目录名复制到临时服务根下，用备份 ID 调用 `POST /api/v1/service-restores`。结果未知时沿用原操作 ID 和请求体核对。确认 `started=false`，且快照 `restored_from` 匹配。停止临时服务，在原绑定的 endpoint 启动返回的新根目录，再启动 Origence 恢复副本。原服务数据保持离线、完整。
 
 Windows 手工复验先用 [原生构建入口](WINDOWS-DEV.md#启动-api-与嵌入式-anyseek) 构建。在干净检出的 PowerShell 中启动合成库。
 
@@ -327,7 +351,9 @@ HTTP 错误提供安全的 x-anyseek-error-code。该日志只说明响应已准
 
 客户端 `Stop` 持久化本地队列并启动后台上传进程后返回。后台将已核对的回执单独落盘，不占用 Hook 写队列的锁。下一次同范围的 Hook 清理已确认的本地问答，本地待发与待清理的配对问答合计最多 16 轮。`SessionEnd` 也可唤醒上传进程，正常退出客户端后进程可继续运行。队列初次绑定时，提示提交 Hook 仍有 2 秒的在线身份查询预算。每个队列同时由一个进程按顺序发送，每批最多 4 轮，身份查询与归档请求合用 8 秒 HTTP 预算。临时失败最多退避重试 5 次，间隔依次为 250 毫秒、1 秒、4 秒、15 秒和 30 秒。持续失败或后台进程被终止时，已配对问答留在队列中，下一次提示可按原轮次和幂等键恢复投递。明确的归档冲突和来源不可用会报告给后续 Hook。
 
-诊断冷启动归档时，在服务端设置 `RUST_LOG=warn,origence::archive_timing=debug`。`private archive completed` 记录集合准备、词项和向量计算、AnySeek 写入、来源证明和提取作业登记的毫秒耗时。`archive_initialized` 区分归档是否已初始化，`job_reused` 标记作业复用。事件仅记录成功归档和重放的服务端耗时。分别测量客户端 Hook 返回和服务端可回读的耗时。
+诊断冷启动归档时，在服务端设置 `RUST_LOG=warn,origence::archive_timing=debug,origence::anyseek=debug`。`private archive completed` 记录集合准备、词项和向量计算、AnySeek 写入、来源证明和提取作业登记的毫秒耗时。`archive_initialized` 区分归档是否已初始化，`job_reused` 标记作业复用。事件仅记录成功归档和重放的服务端耗时。分别测量客户端 Hook 返回和服务端可回读的耗时。
+
+遇到归档 503，查 `AnySeek temporarily unavailable` 的操作、上游状态、白名单错误码和校验后的请求 ID。若 `create` 返回 429 `busy`，错开共享服务的首次建集合请求。保留原轮次和幂等键，让现有上传进程排空。传输异常先查连通性、证书链与就绪探针。归档已确认而提取滞后时查 `GET /v1/jobs/{memory_job_id}`，按作业状态处理。
 
 1. 停止 Origence 和配套 AnySeek，记录版本并备份完整 Origence 数据目录。独立模式另备份 AnySeek
    数据目录，嵌入模式的 AnySeek 在 Origence 目录内。保留原始备份。
@@ -335,3 +361,17 @@ HTTP 错误提供安全的 x-anyseek-error-code。该日志只说明响应已准
 3. 需要精确清单时，库调用方可在停机副本上使用 `archive_maintenance::run` 或嵌入模式的 `run_embedded`，比较恢复前后的条数和 `directory_sha256`。
 
 在线快照、跨版本恢复和介质物理擦除超出本验证范围。
+
+## Linux 私有归档耐久验证
+
+在隔离的 Linux 测试机上使用 Python 3.11+、Node 24 和上面核验过的制品。插件演练在隔离代理上给首次建集合返回 429，检查真实上传进程退避 5 次后停止。重启宿主、唤醒上传后，通过 HTTP 和 MCP 核对同一条归档。长测使用可持续运行的监督进程，从检出根目录执行。两种部署分机或分目录运行。
+
+```sh
+python3 tools/private_archive_smoke.py --hook-recovery --binary target/release/origence --anyseek-binary "$peer"
+python3 tools/archive_soak.py --binary target/release/origence --directory "$ARTIFACT_DIR/embedded"
+python3 tools/archive_soak.py --binary target/release/origence --anyseek-binary "$peer" --directory "$ARTIFACT_DIR/standalone"
+```
+
+每次仅启动隔离的回环进程。样本是合成问答，提取端固定延迟 200 毫秒返回空候选。计时前在提取中强制结束测试宿主，重启后核对原回执与作业恢复。默认每分钟并发提交 4 轮 HTTP，MCP 重放并回读其中 1 轮，逐轮检查提取作业。记录退避状态。非预期 HTTP 状态、终态失败、单批超过 60 秒或采样间隔超过设定值加 60 秒时失败退出。短测可加 `--seconds 120 --interval 3`。这些观察值不能证明模型质量或生产吞吐量。
+
+保护 `fixture.json`、测试凭据及数据目录，单独保存并校验 `observations.jsonl` 的摘要。将二进制摘要与制品清单核对。按 `segment` 检查 UTC、连续批号、延迟、待处理数、重试和排空时间、CPU 秒、RSS（KiB）、文件描述符及磁盘余量。单段须包含恢复记录、连续采样满 259200 秒和末尾的 `completed_72h=true` 才算达到时长。中断后先停止上次测试残留的进程，再用原命令加 `--resume`。工具校验制品与负载配置，在原库开启新计时段，不累加中断前的时间。

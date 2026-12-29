@@ -99,6 +99,28 @@ docker compose up --build -d host
 
 On bare-metal cloud hosts, build the remote-only binary with `cargo build --release --locked --no-default-features --features host --bin origence`.
 
+#### Freeze Linux artifacts
+
+Use clean, detached checkouts of the selected Origence commit and the pinned AnySeek source (`ANYSEEK_SRC`), and an existing external directory `ARTIFACT_DIR` for retained manifests. Run a full build. The Docker metadata stage alone cannot detect every missing example target. Record toolchain, architecture and CPU flags. AnySeek's build configuration can select native CPU instructions.
+
+```sh
+set -eu
+git rev-parse HEAD
+git -C "$ANYSEEK_SRC" rev-parse HEAD
+test "$(git -C "$ANYSEEK_SRC" rev-parse HEAD)" = 8b535a7e8d305b1b6c3fbe81070b7c4589690eba || exit 1
+cargo build --release --locked --bins
+(cd "$ANYSEEK_SRC" && cargo +1.98.0 build --release --locked --bin anyseek_server)
+peer="$ANYSEEK_SRC/target/release/anyseek_server"
+sha256sum Cargo.lock target/release/origence target/release/origence-skill "$peer" > "$ARTIFACT_DIR/SHA256SUMS"
+sha256sum -c "$ARTIFACT_DIR/SHA256SUMS"
+docker build -t "origence:$(git rev-parse HEAD)" .
+docker image inspect --format '{{.Id}}' "origence:$(git rev-parse HEAD)"
+```
+
+Retain the source commits, base image digests, checksums and image ID outside the checkout. Verify the artifact hashes before deployment. The service image contains only the remote server. Distribute the matching `origence-skill` separately. Recreate only the host on the same data volume, verify readiness, the current version, a withdrawn source and MCP, then resume traffic.
+
+For a private CA, install the trusted public certificate in the service trust store. On Linux a Compose override can mount a read-only PEM bundle and set `SSL_CERT_FILE` to its container path. Host builds load native roots alongside built-in roots, including for model HTTPS clients. Never mount the CA private key. Confirm that the same endpoint fails with an untrusted chain. Configure TLS termination for the private AnySeek network separately from public MCP access.
+
 Each request takes `tenant_id` from the authenticated server-side Scope and sends it as `X-AnySeek-Tenant`. The `workspace_id` maps to `ws_<去掉连字符的 UUID>` (the UUID without hyphens). Each workspace has one collection. Separate workspaces within one tenant use different collections and separate tenants use different namespaces. Clients and models cannot set AnySeek routing or service credentials. Origence user keys, private sessions, candidate scope filtering, and final authorization, source, and version checks still apply.
 
 At startup, the host validates the service credential and version through `/api/v1/live`. It creates no placeholder collections. At first retrieval or publication, the host reads the workspace collection and creates it from the fixed schema only if absent. After concurrent creation or a lost creation response, strict readback verifies the schema, tokenizer implementation, stop-word digest, capacity, dimensions, and embedding_space_id. An incompatible collection is never overwritten.
@@ -191,7 +213,9 @@ python3 tools/private_archive_smoke.py --paired-backup --binary target/debug/ori
   --anyseek-binary /path/to/pinned/anyseek_server
 ```
 
-For standalone service backups, use the [pinned AnySeek backup API](https://github.com/TheLudlows/anyseek/blob/8b535a7e8d305b1b6c3fbe81070b7c4589690eba/anyseek/src/server/README.en.md#backup-and-restore). After stopping Origence, keep other writes out of AnySeek and call `POST /api/v1/service-backups`, then `POST /api/v1/service-restores`. Save the backup ID and each `operation_id`. If an outcome is unknown, retry the same ID and request body. Restore produces a new, unstarted root. Stop the original AnySeek, start the restored root at the endpoint in the original binding, then start the Origence copy. The drill keeps the original AnySeek service root available to the restore API. Recovery after losing that root still needs a separate drill. For retained backups, save the complete service archive alongside the matched Origence directory and manage service credentials separately.
+Add `--backup-parent /mnt/test-backup` to put the temporary export on a separate test filesystem. Both copies check SHA-256 per file. The fixture removes temporary data on exit.
+
+With writes stopped, call `POST /api/v1/service-backups` on the original local service using the [pinned AnySeek backup API](https://github.com/TheLudlows/anyseek/blob/8b535a7e8d305b1b6c3fbe81070b7c4589690eba/anyseek/src/server/README.en.md#backup-and-restore). Save `backup_id`, each operation ID, the complete `service-backup-<backup_id>` directory and the paired Origence directory together. Store service credentials separately. After stopping the original service, start a clean, isolated staging service with its own credential. Copy only the verified service archive under its root, preserving its directory name, then call `POST /api/v1/service-restores` with that backup ID. Resolve unknown outcomes with the original operation ID and body. Check `started=false` and the returned snapshot's `restored_from`. Stop staging and start the returned root on the original bound endpoint, then open the restored Origence copy. Keep the originals offline and intact.
 
 For a manual Windows drill, follow the [native build instructions](WINDOWS-DEV.en.md#start-the-api-and-embedded-anyseek). Start the synthetic instance from a clean checkout in PowerShell.
 
@@ -279,7 +303,9 @@ Private archive recovery requires paired SQLite and AnySeek backups. Workspace a
 
 The client's `Stop` hook saves the local queue and starts background upload before returning. The uploader saves verified receipts separately from hook writes. The next hook in that scope removes confirmed turns from the local queue. The queue holds at most 16 paired turns, including any waiting for that cleanup. `SessionEnd` can also start the uploader, which can continue after a normal client exit. The prompt hook uses a 2-second online identity check when it first binds the queue. One process sends each queue in order. A batch sends up to four turns and shares an 8-second HTTP budget across identity and archive requests. Temporary failures retry up to five times, after 250 milliseconds, 1 second, 4 seconds, 15 seconds and 30 seconds. After repeated failures or worker termination, a later prompt can resume paired turns with their original IDs and idempotency keys. The next hook can report a definitive archive conflict or unavailable source.
 
-For cold archive diagnostics, set `RUST_LOG=warn,origence::archive_timing=debug` on the server. The `private archive completed` event measures collection preparation, terms and embeddings, AnySeek writes, source proofs, and extraction job registration in milliseconds. `archive_initialized` identifies an already initialized archive, and `job_reused` identifies a reused extraction job. The event records server timings for completed calls. Measure client hook latency and server read-back latency separately.
+For cold archive diagnostics, set `RUST_LOG=warn,origence::archive_timing=debug,origence::anyseek=debug` on the server. The `private archive completed` event measures collection preparation, terms and embeddings, AnySeek writes, source proofs, and extraction job registration in milliseconds. `archive_initialized` identifies an already initialized archive, and `job_reused` identifies a reused extraction job. The event records server timings for completed calls. Measure client hook latency and server read-back latency separately.
+
+For a 503, check `AnySeek temporarily unavailable` for operation, upstream status, allowlisted error code and validated request ID. A `create` with 429 `busy` points to shared provisioning pressure. Stagger first writes across hosts. Keep the same turn and idempotency key, and let the existing uploader drain. For transport errors, inspect connectivity, trust roots and readiness. For an acknowledged archive, check the extraction job at `GET /v1/jobs/{memory_job_id}` before retrying any work.
 
 1. Stop Origence and AnySeek, record both versions, and back up the complete Origence data directory.
    A standalone AnySeek uses a separate data directory. Embedded AnySeek lives inside the Origence
@@ -288,3 +314,17 @@ For cold archive diagnostics, set `RUST_LOG=warn,origence::archive_timing=debug`
 3. To compare exact manifests, library callers may use `archive_maintenance::run` or `run_embedded` on stopped copies and compare counts and `directory_sha256` before and after restoration.
 
 Online snapshots, cross-version restoration, and physical erasure are outside this verification.
+
+## Linux private archive endurance
+
+Use an isolated Linux test machine with Python 3.11+, Node 24 for the plugin test, and the binaries verified above. Run one command per machine or use separate directories. A persistent supervisor must run from the checkout root and retain the private fixture directory. The Node test first rejects collection creation with a local 429 and checks that the real uploader stops after its fifth backoff. It then restarts the host, wakes the uploader and verifies a single HTTP/MCP turn.
+
+```sh
+python3 tools/private_archive_smoke.py --hook-recovery --binary target/release/origence --anyseek-binary "$peer"
+python3 tools/archive_soak.py --binary target/release/origence --directory "$ARTIFACT_DIR/embedded"
+python3 tools/archive_soak.py --binary target/release/origence --anyseek-binary "$peer" --directory "$ARTIFACT_DIR/standalone"
+```
+
+Each invocation starts isolated processes on loopback. Only synthetic questions and a local 200 ms fixed extraction response are used. Before timing starts, the runner kills the test host during extraction and verifies restart, replay and job recovery. The default burst submits four concurrent HTTP turns per minute, replays and reads one via MCP and checks every extraction job. A retry wait is recorded. An unexpected HTTP status, terminal job failure, burst over 60 seconds or sampling gap over the interval plus 60 seconds fails the run. Use `--seconds 120 --interval 3` for a short check. No model quality or production throughput is inferred.
+
+Keep `fixture.json`, the test credentials and the databases private. Retain and hash `observations.jsonl` externally. Compare the binary hashes with the release manifest. Group by `segment`, check UTC timestamps, consecutive ticks, latencies, pending jobs, retries, drainage, CPU seconds, RSS (KiB), descriptors and free disk. Only a complete segment with the recovery probe, uninterrupted samples over 259200 seconds and a final `completed_72h=true` establishes duration. If interrupted, stop remaining fixture processes, then repeat the command with `--resume`. The runner verifies the binary and load profile, reopens the same directories and starts a new window. Never add separate segments.
