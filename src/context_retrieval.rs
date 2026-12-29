@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::{
     error::{AppError, Result},
+    evidence::EvidenceInput,
     learning::{ExperiencePublication, SupportField},
     memory_identity::MemoryIdentity,
     parsing,
@@ -137,31 +138,32 @@ impl Service {
     pub(crate) async fn prepare_context_query(
         &self,
         auth: &AuthContext,
-        query: &str,
-        mode: &str,
-        allow_partial: bool,
-    ) -> Result<ContextQuery> {
-        if query.trim().is_empty()
-            || query.len() > 4000
-            || query.contains('\0')
-            || !["keyword", "vector", "hybrid"].contains(&mode)
-        {
-            return Err(AppError::Invalid("query or mode invalid".into()));
+        input: &mut EvidenceInput,
+    ) -> Result<(ContextQuery, Permission)> {
+        let permission = input
+            .prepare_routes()
+            .map_err(|reason| AppError::Invalid(reason.into()))?;
+        // A forbidden raw-session request fails before any model/native IO.
+        let mut preflight = self.read(auth, permission).await?;
+        preflight
+            .require_knowledge_base(input.knowledge_base_id)
+            .await?;
+        if let Some(session) = input.session_id {
+            preflight.require_private_session(session).await?;
         }
-        // Reject revoked/unauthorized callers before external model IO.
-        self.read(auth, Permission::Read).await?.rollback().await?;
+        preflight.rollback().await?;
         let mut prepared = ContextQuery {
-            applicability_labels: Default::default(),
-            terms: parsing::lexical(query),
-            requested_mode: mode.into(),
-            effective_mode: mode.into(),
+            applicability_labels: input.applicability_labels.clone(),
+            terms: parsing::lexical(&input.query),
+            requested_mode: input.mode.clone(),
+            effective_mode: input.mode.clone(),
             warnings: Vec::new(),
             embedding: None,
         };
-        if mode != "keyword" {
+        if input.mode != "keyword" {
             let embedding = self
                 .models
-                .embed_observed(query, |provider_reported_prompt_tokens| {
+                .embed_observed(&input.query, |provider_reported_prompt_tokens| {
                     if let Some(profile) = &self.models.profile {
                         crate::retrieval_diagnostics::record_context_query_embedding(
                             crate::retrieval_diagnostics::ContextQueryEmbedding {
@@ -174,7 +176,7 @@ impl Service {
                 .await;
             match embedding {
                 Ok(embedding) => prepared.embedding = Some(embedding),
-                Err(_) if allow_partial => {
+                Err(_) if input.allow_partial => {
                     prepared.effective_mode = "keyword".into();
                     prepared
                         .warnings
@@ -183,7 +185,7 @@ impl Service {
                 Err(error) => return Err(error),
             }
         }
-        Ok(prepared)
+        Ok((prepared, permission))
     }
 
     pub(crate) async fn context_candidates(

@@ -362,7 +362,7 @@ mod host {
                 let proof = serde_json::to_string(evidence).map_err(|_| corrupt())?;
                 sqlite_db::query("INSERT INTO oc_session_turn_evidence(tenant_id,workspace_id,session_id,turn_id,evidence_ref_id,ordinal,evidence) VALUES(?,?,?,?,?,?,?)")
                     .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(session).bind(turn)
-                    .bind(evidence.evidence_ref_id).bind(ordinal as i64).bind(proof)
+                    .bind(evidence.evidence_ref_id()).bind(ordinal as i64).bind(proof)
                     .execute(&mut *self.tx).await.map_err(sqlite_err)?;
             }
             sqlite_db::query("INSERT INTO oc_native_archive_proofs(tenant_id,workspace_id,session_id,turn_id,evidence_reported,body_bytes) VALUES(?,?,?,?,?,?)")

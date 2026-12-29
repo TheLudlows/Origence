@@ -242,6 +242,18 @@ impl SqliteTx {
         as_of_ms: i64,
     ) -> StorageResult<Option<MemoryView>> {
         let owner = self.private_key_id().await?;
+        self.long_term_memory_for_owner(owner, memory_id, version, as_of_ms)
+            .await
+    }
+
+    /// Resolve a caller's key or the verified owner of a stored archive.
+    pub(super) async fn long_term_memory_for_owner(
+        &mut self,
+        owner: Uuid,
+        memory_id: Uuid,
+        version: Option<i32>,
+        as_of_ms: i64,
+    ) -> StorageResult<Option<MemoryView>> {
         let row: Option<(String, i32, String)> = sqlite_db::query_as(
             "SELECT identity_key,current_version,identity_json FROM oc_long_term_memories
              WHERE tenant_id=? AND workspace_id=? AND id=? AND owner_logical_key_id=?",

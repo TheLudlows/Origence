@@ -8,7 +8,12 @@ This contract defines read-only context assembly over memory, knowledge, Learnin
 and authorized private session turns. Skill packages have their own
 access contracts. `Service::evidence_bundle`, HTTP
 `POST /v1/context`, and MCP `recall` share request fields and response structure. See the [API reference](../API.en.md#evidencebundle-for-unified-context)
-for each entry point's default when `routes` is omitted.
+for request fields. With `routes` omitted, ordinary HTTP and Rust reads select memory,
+knowledge and Learning. Daily MCP recall includes session. Explicit lists never gain
+extra routes. Nonempty `applicability_labels` restrict delivery to knowledge.
+`knowledge_base_id` alone scopes only that route. Session access requires write
+permission and an explicit session ID must belong to the caller's logical key.
+These checks run before model or native IO.
 Search/resolve retain their separate contracts. Guidance remains external
 evidence without an independent publication lifecycle. Current-stage databases are fresh databases per AGENTS.md.
 
@@ -49,9 +54,9 @@ to that revision.
 The [session archive API](../API.en.md#session-archiving-and-idempotent-feedback)
 defines private retrieval, authorization, and coverage.
 
-All returned candidates are rebuilt in a fresh authorized relational snapshot
-after embedding/native IO, then rendered while the snapshot remains open.
-Commit rechecks the live role. Withdrawal before that snapshot hides evidence
+After embedding and native IO, a fresh authorized snapshot revalidates the
+main candidates. Commit rechecks the live role. The optional one-hop branch
+uses separate verification before rendering. Withdrawal before that snapshot hides evidence
 before asynchronous cleanup. Snapshot visibility is neither factual truth nor a
 claim of linearizability with a withdrawal committed after the read snapshot.
 
@@ -59,7 +64,6 @@ claim of linearizability with a withdrawal committed after the read snapshot.
 
 Explicitly saved private memories use `authored_memory` provenance with `memory_id` and `version`.
 Use `GET /v1/memories/private/{id}?version=N` to verify that fixed version when authorized.
-The archive contract reports `unsupported_authored_memory_reference` for this reference type.
 
 Content item citations include chunk, content item, and version, original source and source version,
 version-root source event, and immutable locator. These three version/source
@@ -89,13 +93,23 @@ provenance. Caller context uses exact string membership for every condition;
 Otherwise applicability is explicitly `unverified`. No model interprets,
 broadens or infers applicability.
 
-The current archive API accepts only chunk/entity/relation `used_evidence`.
-Content citations in a bundle can be mapped to exact chunk references. Session-turn
-citations cannot round-trip into that contract. The response, retained session
-block and API documentation explicitly disclose this unsupported case; callers
-must not invent chunk IDs or claim complete archive coverage.
-Consolidated fact citations are marked `unsupported_long_term_memory_reference`
-for that same archive contract.
+In the existing `used_evidence` list, submit a chunk, entity or relation with its
+exact supporting asset fields. For `authored_memory` use the exact memory ID and
+version. For `long_term_memory` also preserve the delivered `as_of_ms`. For
+`session_turn` use the owning session and original turn IDs. Set `kind` to the
+corresponding private provenance type. The [archive contract](../API.en.md#session-archiving-and-idempotent-feedback)
+specifies the returned byte ranges, hashes and source events. The server verifies
+ownership and current visibility and derives the locators. Referencing a turn
+does not copy the turn's own claims of use.
+
+Rust hosts can call `UsedEvidence::from_bundle(&bundle, &["chunk:…", "turn:…:…"])`
+with the ordered subset observed being used. Missing, duplicate, unsupported or
+mismatched IDs fail the whole selection. Direct constructors use
+`UsedEvidence::Asset(AssetReference { … })` or `UsedEvidence::Private(PrivateReference::…)`.
+Compare the archived reference and locator against the exact source on read.
+A delivery or an answer's citation string does not establish use. When coverage
+is uncertain submit `evidence_use:"unknown"` with an empty list, as the automatic
+hooks do.
 
 ## Conflict and budgeting contract
 
@@ -119,12 +133,26 @@ remain visible through the topic's timeline when the topic fits.
 
 `budget` and per-route `max_bytes` are actual UTF-8 bytes, not tokens. Defaults
 are 4000 total bytes, 20 candidates per enabled route and 4000 bytes per route.
-These neutral caps are not learned quality weights or reserved percentages.
-Routes are processed in stable memory/knowledge/Learning/session round-robin
-order; oversized units are skipped, so a later smaller unit may fit. All titles,
+An explicit `session_id` gives history the first opportunity each round.
+Otherwise `memory_identity` or `as_of_ms` prioritizes memory. Other requests
+try current knowledge first. Remaining routes follow stable memory, knowledge,
+Learning, session order. Recalled chunks and applicability labels from one
+knowledge asset revision stay together. Later independent units may still fit.
+This guarantee covers only retrieved candidates. All titles,
 conditions, provenance, citation markers, conflict warnings and separators count.
 Whole blocks only: no Unicode cutting, orphan citations or dropped warnings.
 Response JSON outside `rendered_context` is not charged to the context budget.
+
+For current rules select knowledge only and specify the applicable scope.
+`warnings` distinguishes `current_knowledge_missing:` from `current_knowledge_budget:`.
+Mixed requests may still deliver independent evidence. Historical statements
+and preferences cannot establish a current rule. For quotations select session
+only. For preferences select memory only and confirm conflicting values.
+No task type is inferred from natural language.
+The daily current selector filters on the selected library and environment.
+Both delivery and the source notice include the approved labels. Confirm other
+dimensions such as region before using a rule, or specify them in an explicit
+HTTP or MCP request.
 
 ## Independent Agent evidence
 
