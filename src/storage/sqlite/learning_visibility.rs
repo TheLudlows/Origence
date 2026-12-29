@@ -23,9 +23,15 @@ struct LearningRecord {
     accepted: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Dependency {
+    Asset(Uuid),
+    Turn(Uuid, Uuid),
+}
+
 enum Visit {
-    Enter(Uuid),
-    Leave(Uuid),
+    Enter(Dependency),
+    Leave(Dependency),
 }
 
 impl SqliteTx {
@@ -332,7 +338,7 @@ impl SqliteTx {
                     break;
                 }
                 if let Some(asset) = asset {
-                    roots.push(asset);
+                    roots.push(Dependency::Asset(asset));
                 }
             }
             if orphaned {
@@ -395,17 +401,13 @@ impl SqliteTx {
 
     /// All archived references matter, including references the candidate did
     /// not quote and original S2 member sources different from the asset root.
-    async fn learning_roots_for_archives(
+    async fn archive_dependencies(
         &mut self,
         evidence: &[ArchivedEvidence],
-    ) -> StorageResult<Vec<Uuid>> {
-        let mut assets = HashSet::new();
+    ) -> StorageResult<Vec<Dependency>> {
+        let mut dependencies = std::collections::BTreeSet::new();
         let mut sources = HashSet::new();
-        // A cited turn is a dependency, not permission to copy its citations.
-        // Walk the private chain once per turn, inside this same snapshot.
-        let mut seen = HashSet::new();
-        let mut pending = evidence.to_vec();
-        while let Some(proof) = pending.pop() {
+        for proof in evidence {
             let item = match proof {
                 ArchivedEvidence::Asset(asset) => asset,
                 ArchivedEvidence::Private(private) => {
@@ -413,19 +415,13 @@ impl SqliteTx {
                         session_id,
                         turn_id,
                     } = private.reference
-                        && seen.insert((session_id, turn_id))
                     {
-                        if seen.len() > MAX_LEARNING_CLOSURE {
-                            return Err(StorageError::NotFound);
-                        }
-                        let (_, nested) =
-                            self.require_turn_visible_local(session_id, turn_id).await?;
-                        pending.extend(nested);
+                        dependencies.insert(Dependency::Turn(session_id, turn_id));
                     }
                     continue;
                 }
             };
-            assets.insert(item.reference.asset_id);
+            dependencies.insert(Dependency::Asset(item.reference.asset_id));
             sources.insert(item.source_event_id);
             sources.insert(item.version_source_event_id);
             if item.locator["parser"] == crate::memory_semantics::PARSER {
@@ -446,42 +442,56 @@ impl SqliteTx {
         }
         for source in sources {
             if let Some(asset) = self.learning_asset_for_source(source).await? {
-                assets.insert(asset);
+                dependencies.insert(Dependency::Asset(asset));
             }
         }
-        let mut assets: Vec<_> = assets.into_iter().collect();
-        assets.sort_unstable();
-        Ok(assets)
+        Ok(dependencies.into_iter().collect())
     }
 
     /// DFS colors distinguish a shared dependency from a cycle. The accepted
     /// exception applies only to the exact worker root, never its dependencies.
     async fn guard_learning_dependencies(
         &mut self,
-        roots: Vec<Uuid>,
+        roots: Vec<Dependency>,
         publication_root: Option<LearningRecord>,
     ) -> StorageResult<()> {
         let catalog = publication_root.is_some() || self.learning_catalog_present().await?;
         let mut stack: Vec<_> = roots.into_iter().rev().map(Visit::Enter).collect();
         let mut visiting = HashSet::new();
         let mut complete = HashSet::new();
-        let mut learning_count = 0;
-        let mut turn_dependencies: HashMap<(Uuid, Uuid), Vec<Uuid>> = HashMap::new();
+        // A single budget for all roots, across support and citation edges.
+        // Ordinary assets still require source checks but do not consume slots.
+        let mut remaining = MAX_LEARNING_CLOSURE;
+        let mut charge = || -> StorageResult<()> {
+            remaining = remaining.checked_sub(1).ok_or(StorageError::NotFound)?;
+            Ok(())
+        };
         while let Some(visit) = stack.pop() {
-            let asset = match visit {
-                Visit::Leave(asset) => {
-                    visiting.remove(&asset);
-                    complete.insert(asset);
+            let node = match visit {
+                Visit::Leave(node) => {
+                    visiting.remove(&node);
+                    complete.insert(node);
                     continue;
                 }
-                Visit::Enter(asset) => asset,
+                Visit::Enter(node) => node,
             };
-            if complete.contains(&asset) {
+            if complete.contains(&node) {
                 continue;
             }
-            if visiting.contains(&asset) {
+            if !visiting.insert(node) {
                 return Err(StorageError::NotFound);
             }
+            stack.push(Visit::Leave(node));
+            let asset = match node {
+                Dependency::Asset(asset) => asset,
+                Dependency::Turn(session, turn) => {
+                    charge()?;
+                    let (_, evidence) = self.require_turn_visible_local(session, turn).await?;
+                    let children = self.archive_dependencies(&evidence).await?;
+                    stack.extend(children.into_iter().rev().map(Visit::Enter));
+                    continue;
+                }
+            };
             let is_publication_root = publication_root.is_some_and(|record| record.asset == asset);
             let record = if is_publication_root {
                 publication_root
@@ -494,13 +504,10 @@ impl SqliteTx {
                 if self.has_learning_source_version(asset).await? {
                     return Err(StorageError::NotFound);
                 }
-                complete.insert(asset);
                 continue;
             };
-            learning_count += 1;
-            if learning_count + turn_dependencies.len() > MAX_LEARNING_CLOSURE
-                || !(record.published || (is_publication_root && record.accepted))
-            {
+            charge()?;
+            if !(record.published || (is_publication_root && record.accepted)) {
                 return Err(StorageError::NotFound);
             }
             let active_asset: Option<Uuid> = sqlite_db::query_scalar(
@@ -530,7 +537,6 @@ impl SqliteTx {
                 let publication = self.experience_provenance(record.id).await?;
                 self.require_experience_basis_visible(&publication.basis)
                     .await?;
-                complete.insert(asset);
                 continue;
             };
             // Fetch one extra row to detect truncation, never authorize a prefix.
@@ -540,28 +546,12 @@ impl SqliteTx {
             if supports.is_empty() || supports.len() > MAX_LEARNING_CLOSURE {
                 return Err(StorageError::NotFound);
             }
-            let mut dependencies = HashSet::new();
-            for (session, turn) in supports {
+            for (session, turn) in supports.into_iter().rev() {
                 if session != archive_session {
                     return Err(StorageError::NotFound);
                 }
-                if let Some(roots) = turn_dependencies.get(&(session, turn)) {
-                    dependencies.extend(roots.iter().copied());
-                } else {
-                    if learning_count + turn_dependencies.len() >= MAX_LEARNING_CLOSURE {
-                        return Err(StorageError::NotFound);
-                    }
-                    let (_, evidence) = self.require_turn_visible_local(session, turn).await?;
-                    let roots = self.learning_roots_for_archives(&evidence).await?;
-                    dependencies.extend(roots.iter().copied());
-                    turn_dependencies.insert((session, turn), roots);
-                }
+                stack.push(Visit::Enter(Dependency::Turn(session, turn)));
             }
-            let mut dependencies: Vec<_> = dependencies.into_iter().collect();
-            dependencies.sort_unstable();
-            visiting.insert(asset);
-            stack.push(Visit::Leave(asset));
-            stack.extend(dependencies.into_iter().rev().map(Visit::Enter));
         }
         Ok(())
     }
@@ -570,12 +560,13 @@ impl SqliteTx {
         &mut self,
         evidence: &[ArchivedEvidence],
     ) -> StorageResult<()> {
-        let roots = self.learning_roots_for_archives(evidence).await?;
+        let roots = self.archive_dependencies(evidence).await?;
         self.guard_learning_dependencies(roots, None).await
     }
 
     pub async fn require_learning_asset_visible(&mut self, asset: Uuid) -> StorageResult<()> {
-        self.guard_learning_dependencies(vec![asset], None).await
+        self.guard_learning_dependencies(vec![Dependency::Asset(asset)], None)
+            .await
     }
 
     pub async fn learning_asset_visible(&mut self, asset: Uuid) -> StorageResult<bool> {
@@ -593,7 +584,7 @@ impl SqliteTx {
         let mut roots = HashSet::new();
         for source in sources {
             if let Some(asset) = self.learning_asset_for_source(*source).await? {
-                roots.insert(asset);
+                roots.insert(Dependency::Asset(asset));
             }
         }
         let mut roots: Vec<_> = roots.into_iter().collect();
@@ -642,7 +633,7 @@ impl SqliteTx {
                     return Err(StorageError::NotFound);
                 }
                 return self
-                    .guard_learning_dependencies(vec![asset], Some(record))
+                    .guard_learning_dependencies(vec![Dependency::Asset(asset)], Some(record))
                     .await;
             }
             if self.has_learning_source_version(asset).await? {

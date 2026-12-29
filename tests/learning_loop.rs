@@ -2548,6 +2548,57 @@ async fn learning_corrupt_cycle_fails_closed_without_hiding_independent_learning
 }
 
 #[tokio::test]
+async fn learning_counts_shared_and_nested_turns_once_across_the_entire_proof() {
+    let (models, fixture, _model) = models().await;
+    fixture.set_mode("unique_statement");
+    let dir = tempfile::tempdir().unwrap();
+    let s = crate::support::open_archive_service(dir.path(), models).await;
+    let (a, _) = provision(&s).await;
+    let session = id(&s.private_session(&a).await.unwrap(), "session_id");
+    let reference = |turn: &Value| {
+        json!({
+            "kind":"session_turn","session_id":session,"turn_id":turn["turn_id"]
+        })
+    };
+
+    let shared = archive(&s, &a, session, vec![]).await;
+    let middle = archive(&s, &a, session, vec![reference(&shared)]).await;
+    let mut refs = vec![reference(&middle), reference(&shared)];
+    for _ in 0..60 {
+        refs.push(reference(&archive(&s, &a, session, vec![]).await));
+    }
+    // 62 distinct referenced turns + the supporting turn + the Learning.
+    let supported = archive(&s, &a, session, refs.clone()).await;
+    feedback(&s, &a, &supported, Uuid::new_v4()).await;
+    let accepted = learn(&s, &a, session).await;
+
+    refs.push(reference(&archive(&s, &a, session, vec![]).await));
+    let excessive = archive(&s, &a, session, refs).await;
+    feedback(&s, &a, &excessive, Uuid::new_v4()).await;
+    let receipt = improve(&s, &a, session).await;
+    drain(&s).await;
+    let result = s.improvement(&a, id(&receipt, "improve_id")).await.unwrap();
+    assert_ne!(
+        result["status"], "completed",
+        "65 nodes must block publication"
+    );
+    let rejected = &result["learnings"][0];
+    assert!(matches!(
+        s.learning(&a, id(rejected, "learning_id")).await,
+        Err(AppError::NotFound)
+    ));
+    assert!(matches!(
+        s.get(&a, id(rejected, "asset_id"), Some(1)).await,
+        Err(AppError::NotFound)
+    ));
+    crate::support::invalidate_archive_proof(&s, &a, id(&shared, "source_event_id")).await;
+    assert!(matches!(
+        s.learning(&a, id(&accepted, "learning_id")).await,
+        Err(AppError::NotFound)
+    ));
+}
+
+#[tokio::test]
 async fn learning_corrupt_over_limit_closure_rejects_the_whole_root_not_a_prefix() {
     let (models, fixture, _model) = models().await;
     fixture.set_mode("unique_statement");

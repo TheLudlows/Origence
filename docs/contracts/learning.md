@@ -64,8 +64,9 @@ semantic snapshot. A generated source event being active alone is insufficient.
 The same dependency check runs on proposal/plan replay, before indexing, at final
 publication, before candidate limits and on final search/get/resolve/graph/source
 reads. Cleanup detaches invalid owners but is not the visibility boundary.
-Learning-backed turn evidence creates transitive dependencies: traverse them with a
-fixed bound and reject cycles or over-limit closure; never truncate and accept.
+A single limit of 64 distinct nodes covers the root Learning, dependent Learnings,
+supporting turns and all transitively cited turns. Count shared dependencies once.
+Reject cycles or excess nodes across the entire proof.
 Separate original member source versions from content item versions. Ordinary knowledge
 update and restore cannot be used to rewrite a Learning's support contract.
 
