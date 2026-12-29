@@ -159,16 +159,19 @@ def exercise(host, admin, temp):
         observed = time.monotonic()
         print(f"review {format}: approve→first observed search {(observed-approved_at)*1000:.0f} ms; "
               f"publish→first observed search {(observed-now)*1000:.0f} ms", flush=True)
-        file_id=f.read(id)['published_file_id']
+        initial = f.read(id)
+        file_id = initial["published_file_id"]
         if format!='text': assert f.request(f.reader,f"/v1/files/{file_id}",raw=True)==raw
         f.member(f"/v1/assets/{asset}/restore",{"target_version":1,"expected_version":1,"reason":"fixture"},status=409)
-        current, _=f.document(format,80,marker)
-        update=f.draft(current,asset,1)['draft_id']
+        current, current_raw = f.document(format, 80, marker)
+        f.member(path, {"expected_revision": 1, "document": current}, method="PUT", status=409)
+        assert not initial["can_edit"] and not initial["can_manage_job"]
+        proposed = f.document(format, 99, marker)[0] if format == "text" else current
+        update=f.draft(proposed,asset,1)['draft_id']
         f.job(f.submit(update))
         waiting=f.read(update)
         assert waiting['evidence']['diff']['baseline']['version']==1
         assert any('100' in x['quote'] for x in waiting['evidence']['diff']['removed'])
-        assert any('80' in x['quote'] for x in waiting['evidence']['diff']['added'])
         if format=='text':
             assert f.decide(waiting,approve=False)['state']=='rejected'
             f.publish(update,status=409)
@@ -176,18 +179,48 @@ def exercise(host, admin, temp):
             f.decide(waiting,status=409)
             f.job(f.submit(update,2))
             waiting=f.read(update)
+        assert any('80' in x['quote'] for x in waiting['evidence']['diff']['added'])
         assert f.decide(waiting)['state']=='approved'
         assert reader.tool("context_search",query)['hits'][0]['version']==1
         result=f.publish(update,waiting['revision'])
         assert f.job(result)['result']['version']==2
-        assert [x['version'] for x in reader.tool("context_search",query)['hits']]==[2]
+        assert result['asset_id'] == asset
+        publication = f.read(update)
+        assert publication["published_asset_id"] == asset and publication["publish_job_id"] == result["job_id"]
+        historical = f.member(path + "?revision=1")
+        assert historical["state"] == "published" and historical["decision"] == "approved"
+        assert historical["published_source_event_id"] == hits[0]["source_event_id"]
+        assert historical["publish_job_id"] == published["job_id"] and historical["published_file_id"] == file_id
+        assert f.member(path + "/original?revision=1", raw=True) == raw
+        if format == "text":
+            prior_path = f"/v1/knowledge-reviews/{update}?revision=1"
+            f.request(f.reader, prior_path, status=404)
+            prior = f.member(prior_path)
+            assert prior["state"] == "superseded" and not prior["can_edit"] and not prior["can_manage_job"]
+            assert prior["decision"] == "rejected" and prior["parts"][0]["content"] == proposed["content"]
+            for field in ("publish_job_id", "published_asset_id", "published_source_event_id", "published_file_id"):
+                assert prior[field] is None, field
+        hit, = reader.tool("context_search",query)['hits']
+        assert hit['version'] == 2 and hit['source_event_id'] == publication['published_source_event_id']
         bundle=reader.tool("recall",{**query,"routes":[{"route":"knowledge"}]})
         assert '80 units' in bundle['rendered_context'] and '100 units' not in bundle['rendered_context']
+        item, = bundle["items"]
+        proof = item["provenance"]
+        assert proof["asset_id"] == asset and proof["asset_version"] == 2
+        for field in ("source_event_id", "chunk_id", "locator"):
+            assert proof[field] == hit[field], field
+        part, = publication["parts"]
+        assert proof["locator"] == part["locator"] and item["content"] == part["content"]
+        event = f.member("/v1/events/" + proof["source_event_id"])
+        original = event["content"].encode() if format == "text" else f.member("/v1/files/" + event["file_id"], raw=True)
+        assert original == current_raw
         old=reader.tool("context_get",{"asset_id":asset,"version":1})
-        assert '100 units' in old['content']
+        assert '100 units' in old['content'] and old['source_event_id'] == hits[0]['source_event_id']
+        assert old['source_event_id'] != proof['source_event_id']
         now=time.monotonic()
-        f.member('/v1/events/'+f.read(update)['published_source_event_id'],{},method="DELETE")
+        f.member('/v1/events/'+proof['source_event_id'],{},method="DELETE")
         assert reader.tool("context_search",query)['hits']==[]
+        assert reader.tool("recall",{**query,"routes":[{"route":"knowledge"}]})['items']==[]
         print(f"review {format}: withdrawal→first observed absent {(time.monotonic()-now)*1000:.0f} ms",flush=True)
         assert '100 units' in reader.tool("context_get",{"asset_id":asset,"version":1})['content']
 
@@ -216,11 +249,25 @@ def exercise(host, admin, temp):
     repeated = f.draft(anchor)['draft_id']
     f.job(f.submit(repeated))
     assert 'duplicate' in {item['kind'] for item in f.read(repeated)['evidence']['overlap']['hints']}
-    attachment=f.member('/v1/knowledge-review-files?name=broken.pdf&format=pdf',b'%PDF-1.4 invalid fixture')
+    bad_bytes = b'%PDF-1.4 invalid fixture'
+    attachment=f.member('/v1/knowledge-review-files?name=broken.pdf&format=pdf',bad_bytes)
     broken=f.draft({'title':'Broken PDF','format':'pdf','attachment_id':attachment['attachment_id']})['draft_id']
-    failed=f.job(f.submit(broken),state='failed')
+    preparation = f.submit(broken)
+    failed=f.job(preparation,state='failed')
     assert failed['error_code']=='INVALID_ARGUMENT' and f.read(broken)['approval_digest'] is None
     f.publish(broken,status=409)
+    path = f"/v1/knowledge-reviews/{broken}"
+    corrected = {"title": "值班记录", "format": "text", "content": "交接前核对负责人，并保留工单号。"}
+    f.member(path, {"expected_revision": 1, "document": corrected}, method="PUT")
+    f.job(f.submit(broken, 2))
+    f.decide(f.read(broken))
+    fixed = f.publish(broken, 2)
+    f.job(fixed)
+    previous = f.member(path + "?revision=1")
+    assert previous["state"] == "superseded" and previous["prepare_job_id"] == preparation["job_id"]
+    assert previous["decision"] is None and previous["approval_digest"] is None and previous["publish_job_id"] is None
+    assert f.member(path + "/original?revision=1", raw=True) == bad_bytes
+    assert f.request(f.reader, f"/v1/assets/{fixed['asset_id']}")["content"] == corrected["content"]
 
     admin_base=f"{ADMIN}/{f.space}"
     submitted=f.request(admin,admin_base+'/knowledge-reviews',{'knowledge_base_id':f.library,
@@ -355,6 +402,10 @@ def exercise_applicability(host, admin):
     evidence("production", asset, 1, {"environment": ["production", "staging"], "region": ["cn"]})
     evidence("test")
     assert f.job(f.publish(second, 2))["result"]["version"] == 2
+    approved_prior = f.member(f"/v1/knowledge-reviews/{second}?revision=1")
+    assert approved_prior["state"] == "superseded" and approved_prior["decision"] == "approved"
+    assert approved_prior["approval_digest"] == digest1 and approved_prior["published_source_event_id"] is None
+    assert approved_prior["document"]["applicability_labels"] == {"environment": ["staging"], "region": ["cn"]}
     f.publish(competitor, status=409)
     evidence("production")
     evidence("test", asset, 2, {"environment": ["test"], "region": ["cn"]})
@@ -488,7 +539,16 @@ def main():
             admin=(root/'deployment-admin.key').read_text().strip()
             if args.browser:
                 fixture = ReviewFixture(host,admin)
-                payload = dict(upstream=host.base, data=str(root), owner=fixture.owner, reader=fixture.reader, library=fixture.library)
+                # Existing unlabelled versions predate the administrator turning on mandatory review.
+                handbook = dict(knowledge_base_id=fixture.library, title="夜班交接", format="markdown",
+                                content="# 夜班交接\n\n- 交接前核对排班表。\n- 记录未完成事项。\n")
+                earlier = fixture.member("/v1/knowledge", handbook)
+                fixture.job(earlier)
+                asset = earlier["asset_id"]
+                fixture.job(fixture.member("/v1/knowledge", dict(handbook, asset_id=asset, expected_version=1,
+                            format="text", content="交接完成后，在工单中记录值班人。")))
+                payload = dict(upstream=host.base, data=str(root), owner=fixture.owner, reader=fixture.reader,
+                               library=fixture.library, unlabelled=asset, original=handbook["content"])
                 subprocess.run(["node", "ui/scripts/check-knowledge-review-browser.cjs"],
                     cwd=Path(__file__).resolve().parents[1], input=json.dumps(payload), text=True, check=True, timeout=120)
             else:

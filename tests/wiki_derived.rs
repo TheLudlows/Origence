@@ -16,6 +16,7 @@ use std::sync::{
 };
 use uuid::Uuid;
 
+const OLD_A: &str = "ticket 设计：上限 100。";
 const A: &str = "ticket 设计：上限 80。";
 const B: &str = "ticket 实测：允许重试。";
 const C: &str = " 含共同条款：保留书面记录。";
@@ -39,6 +40,7 @@ async fn model(request: Value, wrong_inputs: Arc<AtomicUsize>) -> Json<Value> {
     if raw.contains("outside publication cohort") {
         wrong_inputs.fetch_add(1, Ordering::Relaxed);
     }
+    let mut old = None;
     let mut ca = None;
     let mut cb = None;
     for row in passages {
@@ -46,7 +48,7 @@ async fn model(request: Value, wrong_inputs: Arc<AtomicUsize>) -> Json<Value> {
         if body.contains("malformed-model") {
             return Json(json!({"choices":[{"message":{"content":"not valid JSON"}}]}));
         }
-        for (expected, c) in [(A, &mut ca), (B, &mut cb)] {
+        for (expected, c) in [(OLD_A, &mut old), (A, &mut ca), (B, &mut cb)] {
             if let Some(start) = body.find(expected) {
                 *c = Some(
                     json!({"passage":row["id"],"quote":expected,"start":start,"end":start+expected.len()}),
@@ -70,6 +72,9 @@ async fn model(request: Value, wrong_inputs: Arc<AtomicUsize>) -> Json<Value> {
         claims.push(claim("paper records required", json!(independent)));
     }
 
+    if let Some(quote) = old {
+        claims.push(json!({"topic":"上限","statement":"cap 100","groups":[[quote]]}));
+    }
     if let Some(a) = ca.clone() {
         claims.push(claim("maximum 80", json!([[a]])));
         claims.push(json!({"topic":"上限","statement":"cap 80","groups":[[a]]}));
@@ -112,6 +117,21 @@ async fn put(s: &Service, r: &Room, lib: Uuid, nonce: &str, text: &str) -> Value
     original
 }
 
+async fn assert_no_cap_or_relation(s: &Service, r: &Room) {
+    let topic = s
+        .wiki_topic(&r.auth, r.library, "上限", &Default::default(), 8)
+        .await
+        .unwrap();
+    assert_eq!(topic.coverage, "no_verified_claims");
+    assert!(topic.claims.is_empty());
+    assert!(
+        s.graph_one_hop(&r.auth, r.library, "Atlas", &Default::default())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
 #[tokio::test]
 async fn wiki_http_answers_from_checked_quotes_while_worker_is_stopped() {
     let wrong = Arc::new(AtomicUsize::new(0));
@@ -140,7 +160,7 @@ async fn wiki_http_answers_from_checked_quotes_while_worker_is_stopped() {
     let s = Service::open_with_anyseek(dir.path(), models, crate::config())
         .await
         .unwrap();
-    let r = Room::create(&s).await;
+    let mut r = Room::create(&s).await;
     let other_library = id(
         &s.create_knowledge_base(&r.auth, "elsewhere", "Elsewhere")
             .await
@@ -163,14 +183,29 @@ async fn wiki_http_answers_from_checked_quotes_while_worker_is_stopped() {
     .unwrap();
     put(&s, &r, other_library, "foreign-library", FOREIGN).await;
     while worker::process_next(&s).await.unwrap() {}
-    let first = put(&s, &r, r.library, "manual", &format!("{A}{C}\n{RELATION}")).await;
+    let bad = put(
+        &s,
+        &r,
+        r.library,
+        "failed-model",
+        "malformed-model remains searchable",
+    )
+    .await;
+    while worker::process_next(&s).await.unwrap() {}
+    r.policy(&s, 1, true).await;
+    r.labels = Some(serde_json::from_value(json!({"environment":["production"]})).unwrap());
+    let old_relation = RELATION.replace("routes_to", "used_by");
+    let v1 = format!("{OLD_A}\n{old_relation}");
+    let original = r.approve(&s, None, None, &v1).await;
+    let asset = id(&r.publish(&s, original, "initial").await, "asset_id");
+    assert!(worker::process_next(&s).await.unwrap());
     let mut job_ids = Vec::new();
     for (kind, recipe) in [
         (DerivedKind::Wiki, "wiki-claims:v1"),
         (DerivedKind::Graph, "declared-one-hop-v1"),
     ] {
         let status = s
-            .derived_status(&r.auth, r.library, kind, Some(id(&first, "asset_id")))
+            .derived_status(&r.auth, r.library, kind, Some(asset))
             .await
             .unwrap();
         assert_eq!(status["state"], "pending");
@@ -182,21 +217,39 @@ async fn wiki_http_answers_from_checked_quotes_while_worker_is_stopped() {
     }
     assert_ne!(job_ids[0], job_ids[1]);
     while worker::process_next(&s).await.unwrap() {}
+    let v2 = format!("{A}{C}\n{RELATION}");
+    let updated = r.approve(&s, Some(asset), Some(1), &v2).await;
+    let labels = r.labels.as_ref().unwrap();
+    let prior = s
+        .wiki_topic(&r.auth, r.library, "上限", labels, 8)
+        .await
+        .unwrap();
+    assert_eq!(prior.claims.len(), 1);
+    assert_eq!(prior.claims[0].sources[0].1, OLD_A);
+    let old_source = prior.claims[0].sources[0].0.source_event_id;
     let edges = s
-        .derived_evidence(
-            &r.auth,
-            r.library,
-            DerivedKind::Graph,
-            &["atlas".into()],
-            &Default::default(),
-            8,
-        )
+        .graph_one_hop(&r.auth, r.library, "Atlas", labels)
         .await
         .unwrap();
     assert_eq!(edges.len(), 1);
-    assert_eq!(edges[0].sources[0].1, RELATION);
-    let second = put(&s, &r, r.library, "output", &format!("{B}{C}")).await;
+    assert_eq!(edges[0].sources[0].1, old_relation);
+    assert_eq!(edges[0].sources[0].0.source_event_id, old_source);
+
+    let publication = r.publish(&s, updated, "update").await;
+    assert_eq!(id(&publication, "asset_id"), asset);
+    assert!(worker::process_next(&s).await.unwrap());
+    let first = s.get(&r.auth, asset, None).await.unwrap();
+    assert_eq!(first["version"], 2);
+    assert_eq!(first["content"], v2);
+    assert_ne!(id(&first, "source_event_id"), old_source);
+    assert_eq!(first["applicability_labels"], json!(labels));
+    // v2 has committed, but only the v1 Wiki and graph have been built.
+    assert_no_cap_or_relation(&s, &r).await;
     while worker::process_next(&s).await.unwrap() {}
+    let independent = r.approve(&s, None, None, &format!("{B}{C}")).await;
+    let second_asset = id(&r.publish(&s, independent, "output").await, "asset_id");
+    while worker::process_next(&s).await.unwrap() {}
+    let second = s.get(&r.auth, second_asset, None).await.unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let router = api::router(s.clone());
@@ -237,7 +290,7 @@ async fn wiki_http_answers_from_checked_quotes_while_worker_is_stopped() {
     let filtered: Value = topics(
         &r.token,
         r.library,
-        json!({"applicability_labels":{"environment":["production"]}}),
+        json!({"applicability_labels":{"environment":["staging"]}}),
     )
     .send()
     .await
@@ -273,11 +326,24 @@ async fn wiki_http_answers_from_checked_quotes_while_worker_is_stopped() {
             .unwrap();
         match route {
             "wiki/topics" => assert_eq!(reply, json!({"topics":["上限"]})),
-            "wiki/topic" => assert_eq!(reply["claims"][0]["sources"][0][1], A),
+            "wiki/topic" => {
+                let claim = &reply["claims"][0];
+                assert_eq!(claim["applicability_labels"], json!(labels));
+                assert_eq!(claim["sources"][0][1], A);
+                assert_eq!(
+                    claim["sources"][0][0]["source_event_id"],
+                    first["source_event_id"]
+                );
+            }
             _ => {
                 let relation = &reply["relations"][0];
                 assert_eq!(relation["edge"]["predicate"], "routes_to");
                 assert_eq!(relation["sources"][0][0]["asset_id"], first["asset_id"]);
+                assert_eq!(relation["sources"][0][0]["version"], 2);
+                assert_eq!(
+                    relation["sources"][0][0]["source_event_id"],
+                    first["source_event_id"]
+                );
                 assert_eq!(relation["sources"][0][1], RELATION);
             }
         }
@@ -309,14 +375,14 @@ async fn wiki_http_answers_from_checked_quotes_while_worker_is_stopped() {
         .unwrap();
     let sources = both["sources"].as_array().unwrap();
     assert_eq!(sources.len(), 2);
-    for (text, event, original) in [(A, "manual", first.clone()), (B, "output", second.clone())] {
+    for (text, original, version) in [(A, &first, 2), (B, &second, 1)] {
         let row = sources
             .iter()
             .find(|p| p[1] == text)
-            .unwrap_or_else(|| panic!("missing {event}"));
+            .unwrap_or_else(|| panic!("missing {text}"));
         assert_eq!(row[0]["asset_id"], original["asset_id"]);
         assert_eq!(row[0]["source_event_id"], original["source_event_id"]);
-        assert_eq!(row[0]["version"], 1);
+        assert_eq!(row[0]["version"], version);
         assert_eq!(row[0]["locator"]["byte_start"], 0);
         assert_eq!(row[0]["start"], 0);
         assert_eq!(row[0]["end"], text.len());
@@ -351,6 +417,19 @@ async fn wiki_http_answers_from_checked_quotes_while_worker_is_stopped() {
     .unwrap();
     // Do not advance the worker. The last authority check hides the withdrawn
     // theme and relation, while the other claims of the shared topic survive.
+    assert!(matches!(
+        s.get(&r.auth, asset, None).await,
+        Err(origence::error::AppError::NotFound)
+    ));
+    let history = s.get(&r.auth, asset, Some(1)).await.unwrap();
+    assert_eq!(history["content"], v1);
+    assert_eq!(history["applicability_labels"], json!(labels));
+    assert_eq!(id(&history, "source_event_id"), old_source);
+    assert_eq!(
+        s.source_event(&r.auth, old_source).await.unwrap()["content"],
+        v1
+    );
+    assert_no_cap_or_relation(&s, &r).await;
     let names: Value = topics(&r.token, r.library, json!({}))
         .send()
         .await
@@ -394,15 +473,7 @@ async fn wiki_http_answers_from_checked_quotes_while_worker_is_stopped() {
         assert_eq!(row["sources"][0][0]["asset_id"], second["asset_id"]);
     }
     while worker::process_next(&s).await.unwrap() {}
-    let bad = put(
-        &s,
-        &r,
-        r.library,
-        "failed-model",
-        "malformed-model remains searchable",
-    )
-    .await;
-    while worker::process_next(&s).await.unwrap() {}
+    assert_no_cap_or_relation(&s, &r).await;
     let status = s
         .derived_status(
             &r.auth,
@@ -413,6 +484,7 @@ async fn wiki_http_answers_from_checked_quotes_while_worker_is_stopped() {
         .await
         .unwrap();
     assert_ne!(status["state"], "ready");
+
     let raw: Value = client
         .post(format!("{url}/v1/search"))
         .bearer_auth(&r.token)

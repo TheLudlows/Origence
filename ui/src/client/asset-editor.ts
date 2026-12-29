@@ -16,7 +16,7 @@ import type { Asset, Receipt } from "./types.js";
 import { knowledgeStage, trackJob, type knowledgeImports } from "./jobs.js";
 import type { KnowledgeBase } from "./knowledge-bases.js";
 import { knowledgeDocumentFields } from "./knowledge-document.js";
-import { describeApplicability, documentDigest, environmentPicker, hasApplicabilityLabels, knowledgeReviewPage, uploadReviewAttachment, type ReviewPolicy, type ReviewReceipt } from "./knowledge-review.js";
+import { describeApplicability, documentDigest, environmentPicker, hasApplicabilityLabels, knowledgeReviewPage, readReviewPolicy, uploadReviewAttachment, type ReviewReceipt } from "./knowledge-review.js";
 
 let dialogCount = 0;
 
@@ -57,7 +57,7 @@ function dialog(title: string, ctx: ViewContext) {
 export function editor(
   kind: Asset["kind"], ctx: ViewContext, asset?: Asset, base = "/v1",
   knowledgeBases?: { choices: KnowledgeBase[]; selected: string; track?: ReturnType<typeof knowledgeImports>["track"] },
-  restoreFrom?: Pick<Asset, "title" | "content" | "version">,
+  restoreFrom?: Pick<Asset, "title" | "content" | "version" | "format">,
 ) {
   const view = dialog(
     restoreFrom ? "创建恢复评审稿" : `${asset ? "更新" : "新建"}${kind === "memory" ? "记忆" : "知识"}`,
@@ -71,7 +71,7 @@ export function editor(
   content.value = initial?.content ?? "";
   const documentFields = kind === "knowledge" ? knowledgeDocumentFields(content, {
     title: initial?.title,
-    format: restoreFrom ? "text" : asset?.format,
+    format: restoreFrom ? restoreFrom.format ?? "text" : asset?.format,
   }) : undefined;
   if (!documentFields) content.required = true;
   const result = el("div", "operation-result");
@@ -149,7 +149,7 @@ export function editor(
   } else {
     if (library) fields.push(field("目标知识库", library));
     if (restoreFrom) fields.push(el("p", "muted",
-      `已带入 v${restoreFrom.version} 的标题和正文，以当前 v${asset?.version} 为基线。现行版适用标签 ${describeApplicability(publishedLabels)}。请重新选择适用范围。此表单只为恢复稿填写环境，其它维度可通过评审 API 明确填写。`));
+      `已带入 v${restoreFrom.version} 的标题和正文，以当前 v${asset?.version} 为基线。现行版适用标签 ${describeApplicability(publishedLabels) || "未标注"}。请重新选择适用范围。此表单只为恢复稿填写环境，其它维度可通过评审 API 明确填写。`));
     fields.push(...documentFields.fields, field("先创建知识评审稿", review), environments.group);
   }
   const formNode = form(
@@ -198,7 +198,7 @@ export function editor(
           stage("正在检查文档");
           const book = asset?.knowledge_base_id ?? libraryId;
           if (book && !forReview) {
-            const policy = await api.get<ReviewPolicy>(`${base}/knowledge-bases/${book}/review-policy`, ctx.signal);
+            const policy = await readReviewPolicy(base, book, ctx.signal);
             if (policy.required) {
               review.checked = true;
               review.dispatchEvent(new Event("change"));

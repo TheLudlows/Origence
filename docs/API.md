@@ -177,7 +177,7 @@ chunk IDs 筛选，返回前再复核权威状态。向量候选核对额外包�
 
 命名库默认允许直接入库，也可以显式送审。部署管理员可把某个库设为写入须送审。强制策略同时约束普通入库、更新、历史恢复和正在排队的直写作业。恢复旧正文时，读取获准的固定旧版原文，在当前已发布版本上创建更新稿。撤回沿用现有权限并立即生效。已有精确审批的记忆晋升使用其审批证明进入同一个发布守卫。
 
-现行知识版本带适用标签时，控制台从固定历史版带入标题及可读正文，以现行版本为基线创建恢复评审稿。作者重新选择标签，经批准并显式发布后生成新版本。恢复稿不会自动继承历史标签。需要填写控制台环境选择以外的维度时，使用评审 API 提交完整标签。
+命名库要求评审或现行知识版本带适用标签时，控制台从固定历史版带入标题及可读正文，以现行版本为基线创建恢复评审稿。作者重新选择标签，经批准并显式发布后生成新版本。恢复稿不会自动继承历史标签。需要填写控制台环境选择以外的维度时，使用评审 API 提交完整标签。
 
 | 入口 | 请求与回执 |
 | --- | --- |
@@ -188,6 +188,12 @@ chunk IDs 筛选，返回前再复核权威状态。向量候选核对额外包�
 | `GET /v1/knowledge-reviews/{id}/original?revision=…` | 下载该修订的原始字节。 |
 | `PUT /v1/knowledge-reviews/{id}` | `{expected_revision,document}`。保存不可变的新修订，旧修订及评审留痕，旧批准失效。 |
 | `POST /v1/knowledge-reviews/{id}/action` | `{expected_revision,action}`。`submit` 给原作业队列登记准备任务，`cancel` 作废稿件的活动修订，`publish` 为当前获批稿绑定唯一正式发布作业。 |
+
+稿件的 `revision` 与已发布资产的 `version` 分别计数。读取修订时按以下规则判断归属。
+
+- 同一稿件保存新修订后，旧修订返回 `state=superseded`。保留它自己的原件、准备作业、摘要、决定和理由，未产生的字段为空。该修订没有发布作业和发布来源。即使旧修订曾获批准，也不能用它批准或发布新正文。
+- `can_edit` 仅在作者读取尚未绑定发布作业的当前修订时为真。绑定后用新请求修改该稿返回 409。作者在 `preparing` 或 `queued` 阶段可按 `can_manage_job` 进入作业管理，取消和重试还须满足作业状态及权限检查。`publish_job_id` 只表示已受理，发布成功后才有 `published_asset_id`、`published_source_event_id` 及可选的 `published_file_id`。
+- 更新已发布文档应另建评审稿，传原 `asset_id` 与现行 `expected_version`。后续版本发布后，原稿仍为 `published`，保留自己的审批和发布回执。查现行正文用 `GET /v1/assets/{id}`，查固定版加 `?version=…`。二者均按当前授权和来源状态校验。撤回唯一现行来源后，现行读取返回 404，不会自动回到旧版。
 
 部署管理员在 `/admin/deployment/workspaces/{workspace}` 使用等价的选定空间路径。`GET /knowledge-reviews?after=…&limit=…` 分页列出提交后的稿件。`PUT /knowledge-bases/{id}/review-policy` 接受 `{required,expected_version}`。`POST /knowledge-reviews/{id}/decision` 接受 `{expected_revision,digest,approve,reason}`，`digest` 来自该修订的 `approval_digest`。管理员自己投稿也需分别批准和发布。
 

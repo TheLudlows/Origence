@@ -154,7 +154,7 @@ Search, Resolve, and their MCP tools accept an optional `knowledge_base_id` to r
 
 Named bases default to optional review with direct ingestion available. A deployment administrator can require review for a selected base. The service enforces the policy on direct ingestion, updates, history restoration, and queued direct writes. To restore content in a required base, read the authorized pinned version and submit it as an update against the current version. Withdrawal retains the existing immediate behavior. An already approved memory promotion presents its exact approval to the same publication guard.
 
-When the current knowledge version has applicability labels, the console starts a restoration review draft against the current version using the pinned historical title and readable text. The author selects scope again and explicitly publishes the approved draft as a new version. Historical labels are never copied automatically. Use the review API to submit the complete scope when a restoration needs dimensions beyond the console environment choices.
+When the library requires review or the current knowledge version has applicability labels, the console starts a restoration review draft against the current version using the pinned historical title and readable text. The author selects scope again and explicitly publishes the approved draft as a new version. Historical labels are never copied automatically. Use the review API to submit the complete scope when a restoration needs dimensions beyond the console environment choices.
 
 | Endpoint | Input and result |
 | --- | --- |
@@ -165,6 +165,12 @@ When the current knowledge version has applicability labels, the console starts 
 | `GET /v1/knowledge-reviews/{id}/original?revision=…` | Downloads the authorized revision's original bytes. |
 | `PUT /v1/knowledge-reviews/{id}` | `{expected_revision,document}` creates an immutable new revision and invalidates the earlier approval. |
 | `POST /v1/knowledge-reviews/{id}/action` | `{expected_revision,action}`. `submit` queues preparation, `cancel` invalidates the active review, and `publish` binds the approved revision to one knowledge ingestion job. |
+
+Draft `revision` and published asset `version` are separate counters.
+
+- Saving a new revision of the same draft makes earlier revisions `state=superseded`. Each retains its own original, preparation job, digest, decision and reason where available. It has no publication job or published source. A prior approval cannot authorize revised content.
+- `can_edit` is true only for the author reading the current revision before a publication job is bound. A new edit after binding returns 409. During `preparing` or `queued`, `can_manage_job` indicates author access to job controls. Cancellation and retry still depend on job state and permissions. A `publish_job_id` indicates acceptance. Only a successful publication supplies `published_asset_id`, `published_source_event_id` and an optional `published_file_id`.
+- To update published content, create a separate draft using the same `asset_id` and the current `expected_version`. When a later version publishes, the earlier draft remains `published` with its original decision and receipt. Use `GET /v1/assets/{id}` for current content and append `?version=…` for a pinned version. Both check current access and source validity. Withdrawing the only current source makes the current read return 404 without falling back to an older version.
 
 The deployment administrator uses the equivalent scoped paths under `/admin/deployment/workspaces/{workspace}`. `GET /knowledge-reviews` lists submitted reviews with `after` and `limit`. `PUT /knowledge-bases/{id}/review-policy` accepts `{required,expected_version}`. `POST /knowledge-reviews/{id}/decision` accepts `{expected_revision,digest,approve,reason}`. Use the exact `approval_digest` and revision returned by the draft. A deployment administrator who authors a draft still explicitly approves and publishes it.
 

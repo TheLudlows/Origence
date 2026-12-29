@@ -15,7 +15,7 @@ export async function readKnowledgeBases(base: string, signal: AbortSignal) {
   return items;
 }
 
-export function knowledgeBaseControls(base: string, signal: AbortSignal, onChange: () => void) {
+export function knowledgeBaseControls(base: string, signal: AbortSignal, upload: HTMLButtonElement, onChange: () => void) {
   const path = `${base}/knowledge-bases`;
   const selection = select([["", "全部知识"]]);
   const feedback = el("div");
@@ -49,12 +49,15 @@ export function knowledgeBaseControls(base: string, signal: AbortSignal, onChang
 
   async function load() {
     retry.hidden = true;
+    // The upload dialog takes a snapshot of the available target libraries.
+    upload.disabled = true;
     selection.disabled = true;
     createButton.disabled = true;
     feedback.replaceChildren();
     try {
       bases = await readKnowledgeBases(base, signal);
       updateOptions(selection.value);
+      upload.disabled = false;
     } catch (error) {
       if (!signal.aborted) {
         message(feedback, error);

@@ -6,13 +6,13 @@ import { knowledgeDocumentFields } from "./knowledge-document.js";
 import { downloadSource } from "./source.js";
 import type { ApplicabilityLabels, ConsoleEnvironment } from "./types.js";
 
-export type ReviewPolicy = { required: boolean; version: number };
+type ReviewPolicy = { required: boolean; version: number };
 export type ReviewReceipt = { draft_id: string; revision: number; job_id?: string };
 type Part = { content: string; locator: { page?: number; line_start?: number; byte_start?: number } };
 type Quote = { quote: string; page?: number; line?: number; quote_truncated?: boolean; scope?: string; effective?: string };
 type Source = { asset: string; version: number; source_event_id: string };
 type Draft = ReviewReceipt & {
-  state: string; can_edit: boolean; current_revision: number; base_version: number | null; knowledge_base_id: string;
+  state: string; can_edit: boolean; can_manage_job: boolean; current_revision: number; base_version: number | null; knowledge_base_id: string;
   document: { title: string; format: string; applicability_labels?: ApplicabilityLabels | null }; parser: string | null; original_sha256: string; content_sha256?: string;
   approval_digest: string | null; reason: string | null; prepare_job_id?: string; publish_job_id?: string;
   published_asset_id?: string; parts: Part[]; next_after: number | null; evidence_stale: boolean;
@@ -25,6 +25,10 @@ type Draft = ReviewReceipt & {
 const stages: Record<string, string> = { draft: "草稿", preparing: "准备差异", submitted: "待审核", approved: "已批准", rejected: "已拒绝", queued: "发布作业已受理", cancelled: "已取消", published: "已发布" };
 
 export const environmentLabels = { production: "正式", staging: "预发", test: "测试" } satisfies Record<ConsoleEnvironment, string>;
+
+export function readReviewPolicy(base: string, library: string, signal: AbortSignal) {
+  return api.get<ReviewPolicy>(`${base}/knowledge-bases/${library}/review-policy`, signal);
+}
 
 export function hasApplicabilityLabels(labels?: ApplicabilityLabels | null): boolean {
   return Object.keys(labels ?? {}).length > 0;
@@ -149,7 +153,7 @@ export async function knowledgeReviewPage(root: HTMLElement, id: string, ctx: Vi
       draft.parser ? el("p", "muted", `${draft.parser} · 正文 SHA-256 ${draft.content_sha256}`) : null,
       draft.reason ? el("p", "", draft.reason) : null, actions,
       evidence, panel("原文分页", readParts, more), feedback, job));
-    if (draft.can_edit && !draft.publish_job_id) {
+    if (draft.can_edit) {
       const documentFields = knowledgeDocumentFields(el("textarea"), {
         title: draft.document.title, format: draft.document.format, replacing: true,
       });
@@ -192,7 +196,7 @@ export async function knowledgeReviewPage(root: HTMLElement, id: string, ctx: Vi
     }
     const jobId = draft.state === "preparing" ? draft.prepare_job_id : draft.state === "queued" ? draft.publish_job_id : null;
     if (jobId) void trackJob({ job_id: jobId }, job, { ...ctx, signal: jobSignal }, base, {
-      review: true, readOnly: !draft.can_edit, knowledge: draft.state === "preparing" ? "review" : "publication",
+      review: true, readOnly: !draft.can_manage_job, knowledge: draft.state === "preparing" ? "review" : "publication",
       onTerminal: settled => {
         if (settled.state !== "completed" && settled.state !== "cancelled") return;
         void load().then(latest => {
@@ -235,7 +239,7 @@ export function deploymentKnowledgeReviews(root: HTMLElement, base: string, ctx:
     save.disabled = true;
     policy = undefined;
     if (!selected) return;
-    const current = await api.get<ReviewPolicy>(`${base}/knowledge-bases/${selected}/review-policy`, signal);
+    const current = await readReviewPolicy(base, selected, signal);
     if (selected !== selector.value || signal.aborted) return;
     policy = current;
     required.checked = policy.required;
