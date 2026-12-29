@@ -49,13 +49,14 @@ retrieval candidates. Session references still preserve the exact historical
 versions actually used when archived.
 
 In regular context reads, the memory route includes consolidated fact topics.
-A normal question uses the [long-term lexical scan](memory-consolidation.md#统一召回)
-with at most 32 query terms and 512 scoped fact rows. The route reports `scanned`
-and `scan_exhausted`. `memory_identity` bypasses the scan and selects an exact
-topic. Consolidated topics use the memory candidate limit first. When `as_of_ms` is omitted,
+A normal question uses up to 32 query terms for [lexical matching](memory-consolidation.md#统一召回).
+For the current logical key, the route ranks matching fact quotes by the number of distinct
+terms shared with the query and keeps up to 512. `memory_identity` bypasses this step
+and selects an exact topic. Consolidated topics use the memory candidate limit first. When `as_of_ms` is omitted,
 current explicitly saved private memories use the remaining slots before indexed memory chunks.
-Private memory matches are bounded to a 512-row scan in the final snapshot for the authenticated
-logical key and optional exact identity. The scan count and exhaustion flag cover both memory scans. A recalled consolidated topic takes precedence over
+In the final snapshot the route also ranks private memories for the authenticated logical key
+and optional exact identity, keeping up to 512 matches. `scanned` adds the two counts before
+further filtering. `scan_exhausted` is true if either set has more than 512 matches. A recalled consolidated topic takes precedence over
 chunks with the same complete identity in that request. This exclusion holds
 when the date's conclusion is conflicting or unknown, and when the topic is
 omitted for budget. Chunks with other identities remain eligible. This lookup works independently of the selected

@@ -1191,5 +1191,122 @@ async fn write_authority_is_rechecked_before_pending_evidence_can_publish() {
     assert_eq!(retained["content"], ORIGINAL);
 }
 
+#[tokio::test]
+async fn memory_term_matches_precede_the_candidate_limit_and_follow_withdrawal() {
+    use origence::member_memory::{MemberMemoryInput, MemberMemoryWithdrawal};
+    let f = setup().await;
+    // UUID order is random. Check the last topic in each set, which a scan
+    // limited before matching cannot reach. Use real member and Retain writes.
+    let mut manual = Vec::new();
+    let mut derived = Vec::new();
+    for group in 0..27 {
+        let mut source = String::new();
+        let mut facts = Vec::new();
+        for n in 0..19 {
+            let i = group * 19 + n;
+            let code = format!(
+                "{}{}",
+                char::from(b'a' + (i / 26) as u8),
+                char::from(b'a' + (i % 26) as u8)
+            );
+            let desk = format!("desk{code}");
+            let input = MemberMemoryInput {
+                identity: identity(&desk),
+                content: format!("{desk} operator"),
+                expected_version: 0,
+            };
+            let saved = f
+                .service
+                .save_member_memory(&f.auth, &desk, input)
+                .await
+                .unwrap();
+            manual.push((id(&saved, "memory_id"), desk));
+
+            let region = format!("site{code}");
+            let line = format!("云舟 {region} hotel limit 80 元。");
+            let mut item = fact(&line, &region, "80 元", None);
+            item["statement"]["byte_start"] = json!(source.len());
+            source.push_str(&line);
+            item["statement"]["byte_end"] = json!(source.len());
+            source.push('\n');
+            facts.push(item);
+        }
+        f.stub.respond(facts);
+        let receipt = retain(&f, &format!("group-{group}"), &source).await;
+        let job = settle(&f, &receipt).await;
+        for memory in job["result"]["memories"].as_array().unwrap() {
+            derived.push((id(memory, "memory_id"), id(&receipt, "source_event_id")));
+        }
+    }
+    assert_eq!((manual.len(), derived.len()), (513, 513));
+    let (manual_id, desk) = manual.into_iter().max().unwrap();
+    let (derived_id, event) = derived.into_iter().max().unwrap();
+    let view = f
+        .service
+        .recall_long_term_memory_by_id(&f.auth, derived_id, Default::default())
+        .await
+        .unwrap();
+    let site = &view.identity.context["region"];
+    let ask = async |query: &str| {
+        f.service
+            .evidence_bundle(
+                &f.auth,
+                serde_json::from_value(json!({
+                    "query":query,"routes":[{"route":"memory","limit":1}]
+                }))
+                .unwrap(),
+            )
+            .await
+            .unwrap()
+    };
+    for (term, common) in [(&desk, "operator"), (site, "hotel")] {
+        let unique = ask(term).await;
+        assert_eq!(unique.items[0].identity, Some(identity(term)));
+        assert_eq!(unique.routes[0].scanned, Some(1));
+        assert_eq!(unique.routes[0].scan_exhausted, Some(false));
+        let broad = ask(&format!("{term} {common}")).await;
+        assert_eq!(broad.items[0].identity, Some(identity(term)));
+        assert_eq!(broad.routes[0].scanned, Some(512));
+        assert_eq!(broad.routes[0].scan_exhausted, Some(true));
+    }
+    f.service
+        .save_member_memory(
+            &f.auth,
+            "correct-desk",
+            MemberMemoryInput {
+                identity: identity(&desk),
+                content: "nightshift".into(),
+                expected_version: 1,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(ask(&desk).await.items.is_empty());
+    assert_eq!(
+        ask("nightshift").await.items[0].identity,
+        Some(identity(&desk))
+    );
+    f.service
+        .withdraw_member_memory(
+            &f.auth,
+            "remove-desk",
+            manual_id,
+            MemberMemoryWithdrawal {
+                expected_version: 2,
+            },
+        )
+        .await
+        .unwrap();
+    f.service
+        .delete(&f.auth, "remove-group", event, "event")
+        .await
+        .unwrap();
+    for term in ["nightshift", site] {
+        let result = ask(term).await;
+        assert!(result.items.is_empty());
+        assert_eq!(result.routes[0].scanned, Some(0));
+    }
+}
+
 #[path = "support/fixture_keys.rs"]
 mod fixture_keys;

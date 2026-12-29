@@ -68,6 +68,17 @@ pub(super) async fn process(
         facts
     };
 
+    let facts = tokio::task::spawn_blocking(move || {
+        facts
+            .into_iter()
+            .map(|fact| {
+                let terms = crate::parsing::lexical(&fact.statement.quote);
+                (fact, terms)
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|error| AppError::Internal(error.into()))?;
     let mut write = service.write(&auth, Permission::Write).await?;
     guard(&mut write, claim, payload).await?;
     let memories = write.consolidate_memory_facts(source, &facts, None).await?;
@@ -90,6 +101,7 @@ pub(super) async fn process_preference(
     mut plan: ArchivePlan,
 ) -> Result<()> {
     let auth = auth(claim);
+    let terms = crate::long_term_memory::memory_terms(record.body.question.clone()).await?;
     let mut tx = service.write(&auth, Permission::Write).await?;
     guard(&mut tx, claim, payload).await?;
     tx.require_member_owner(record.created_by).await?;
@@ -173,7 +185,7 @@ pub(super) async fn process_preference(
         corrects_version: preference.previous.as_ref().map(|_| expected),
     };
     if let Some((source, revision)) = tx
-        .consolidate_preference(&preference, expected, &archive)
+        .consolidate_preference(preference, terms, expected, &archive)
         .await?
     {
         tx.audit(
