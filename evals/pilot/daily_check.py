@@ -27,12 +27,14 @@ ANSWER = "我记得是周六，最好核对一下值班通知。"
 REMINDERS = ("设备巡检请提前一天提醒我。", "设备巡检改为提前两小时提醒我。")
 
 
-def hook(f, project, client, event, *, key=None, daily=True, archive=False):
+def hook(f, project, client, event, *, key=None, daily=True, archive=False, evidence_bytes=None):
     # Run the actual shipped entry point in a disposable project. Pass no live client config.
     env = {k: v for k, v in os.environ.items() if k.upper() in {"PATH", "SYSTEMROOT", "TEMP", "TMP"}}
     env.update(OC_API_KEY=key or f.owner, OC_SERVER_URL=f.host.base, OC_WORKSPACE_ID=f.space)
     if daily:
         env.update(OC_DAILY_EVIDENCE_PROJECT=str(project), OC_DAILY_KNOWLEDGE_BASE_ID=f.library)
+    if evidence_bytes is not None:
+        env["OC_DAILY_EVIDENCE_BYTES"] = str(evidence_bytes)
     if archive:
         env.update(OC_TURN_SYNC_PROJECT=str(project), PLUGIN_DATA=str(project.parent / "plugin-data"))
     result = subprocess.run(["node", "--disable-warning=ExperimentalWarning", ENTRY, client],
@@ -133,6 +135,24 @@ def check_current(f, project, asset, event, external):
     return delivered["citation"]
 
 
+def check_delivery_budget(f, project):
+    # The first original chunk is full. Narrowing the query cannot make it fit.
+    rule = "Northdock dispatch requires a signed manifest.".ljust(2400)
+    exception = "Northdock exception: quarantine damaged seals."
+    asset, event = publish(f, rule + exception)
+    prompt = dict(hook_event_name="UserPromptSubmit", prompt="[origence current production] Northdock")
+    short = hook(f, project, "codex", prompt)
+    require(short.get("decision") == "block" and "预算不足" in short["reason"]
+            and "hookSpecificOutput" not in short and asset not in short["reason"], "partial rule delivery")
+    response = hook(f, project, "codex", prompt, evidence_bytes=6400)
+    require("hookSpecificOutput" in response, "explicit 6400-byte budget did not deliver both clauses")
+    payload = response["hookSpecificOutput"]["additionalContext"]
+    sources = sorted(json.loads(payload)["sources"], key=lambda s: s["locator"]["byte_start"])
+    require(len(payload.encode()) <= 6400 and [s["text"] for s in sources] == [rule, exception]
+            and all(s["source"] == event and s["citation"].startswith(f"asset:{asset}:1:") for s in sources),
+            "larger budget lost the rule, exception or approved version")
+
+
 def check_withdrawal(f, project, asset, turn, *, after_crash=False):
     f.member(f"/v1/assets/{asset}?version=2", status=404)
     began = time.monotonic()
@@ -218,6 +238,7 @@ def exercise(binary, root, backend):
         memory = save_preference(f)
         require(lookup(f, project, "current production", daily=False) == {}, "disabled lookup delivered data")
         citation = check_current(f, project, asset, event, external)
+        check_delivery_budget(f, project)
         old = f.owner
         f.owner = f.member("/v1/key/rotate", {})["token"]
         forbidden.append(f.owner)

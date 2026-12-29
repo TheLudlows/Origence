@@ -53,7 +53,21 @@ test("explicit daily selectors constrain the route and bound or refuse delivery"
   assert.ok(!notice.systemMessage.includes("\u001b"));
   assert.ok(!notice.systemMessage.includes("\u202e"));
   item.content = "长".repeat(1000);
-  assert.match(await run("[origence history] 回箱"), /budget/);
+  assert.match(await run("[origence history] 回箱"), /预算不足/);
+  context.evidenceBytes = "6400";
+  const expanded = await run("[origence history] 回箱");
+  assert.equal(JSON.parse(expanded).sources[0].text, item.content);
+  assert.equal(calls.at(-1).body.budget, 6400);
+  assert.equal(calls.at(-1).body.routes[0].max_bytes, 6400);
+  // The JSON wrapper and multibyte text both count, even if the server returned a hit.
+  context.evidenceBytes = String(Buffer.byteLength(expanded));
+  assert.equal(await run("[origence history] 回箱"), expanded);
+  context.evidenceBytes = String(Buffer.byteLength(expanded) - 1);
+  const short = await run("[origence sources history] 回箱");
+  assert.equal(short.decision, "block");
+  assert.match(short.reason, /预算不足/);
+  assert.doesNotMatch(short.reason, /长/);
+  delete context.evidenceBytes;
   reply = { ...reply, items: [], routes: [{ ...history, retained: 0, omitted_for_budget: 1 }] };
   const omitted = dailyOutput(await run("[origence history] 回箱"));
   assert.match(omitted.systemMessage, /预算不足/);
@@ -100,7 +114,7 @@ test("explicit daily selectors constrain the route and bound or refuse delivery"
   reply.routes[0].omitted_for_budget = 1;
   const partial = await run("[origence sources current test] 回箱");
   assert.equal(partial.decision, "block");
-  assert.match(partial.reason, /预算不足/);
+  assert.match(partial.reason, /预算不足.*2400.*OC_DAILY_EVIDENCE_BYTES/);
   assert.doesNotMatch(partial.reason, /fixture rule/);
   reply.routes = [{ ...route, candidates: 1, retained: 1 }];
   reply.items = [{ ...published, evidence_id: "chunk:wrong" }];
@@ -166,6 +180,12 @@ test("the opted-in hook ends source-only submissions and keeps evidence errors l
   }
   assert.match((await run(sourcesOnly, { OC_API_KEY: "" })).reason, /缺少可用凭据/);
   assert.match((await run(current, { OC_WORKSPACE_ID: "invalid" })).reason, /查询配置/);
+  for (const value of ["", "0", "01", "-1", "2e3", "32001"]) {
+    const denied = await run(current, { OC_DAILY_EVIDENCE_BYTES: value });
+    assert.equal(denied.decision, "block");
+    assert.match(denied.reason, /OC_DAILY_EVIDENCE_BYTES/);
+  }
+  assert.deepEqual(await run("ordinary", { OC_DAILY_EVIDENCE_BYTES: "invalid" }), {});
   for (const prompt of ["ordinary", "[origence history] example"])
     assert.deepEqual(await run(prompt, { OC_API_KEY: "" }), {});
   assert.deepEqual(await run(sourcesOnly, { OC_DAILY_EVIDENCE_PROJECT: "" }), {});

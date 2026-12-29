@@ -2,6 +2,24 @@
 
 更新于 2026-12-29。按主题保留最近一次有记录的验证。每项结果仅对应所列环境和基线。当前能力与验收缺口见 [STATUS](STATUS.md)，旧记录见[清理前的固定版本](https://github.com/TheLudlows/Origence/blob/f41e27a41c5bf57d39510e67f7a2ab98a1339c78/docs/VALIDATION.md)。
 
+## 日常客户端的完整证据交付
+
+2026-12-29，Linux x86-64，基于 #283 `b33a1c02cca679f3c9a1bf71963b4a0c68161c0c`。复用该头 Release 宿主（SHA-256 `090c2be27f87b74d2a5aaa204b208b2bb3587fa82938f0efb61c7e2d5b6785b2`）和固定的 AnySeek 3.4.1 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。仅修改插件交付，使用新库和合成业务资料。先冻结场景、范围和预算，再用相同输入比较两种后端。
+
+- 冷链交接的默认 HTTP Context 先给现行第 2 版和已更正的个人偏好，MCP Recall 另附历史原话。并发区分现行和原话，跨 Key 私有查询、失效凭据、跨空间、错误环境、缺证和撤回均未泄露原文。服务不可达时停止现行查询，恢复后重试成功。
+- 单个业务词命中一份已审核规程。HTTP 和 MCP 中第 1 版一段需 3,162 字节，第 2 版主条款和例外两段需 4,058 字节。各少一字节均整组省略，候选上限为一时第 2 版提示候选受限。原插件固定 2,400 字节，缩短查询无效。
+- 两个版本、两种客户端事件、两种后端共 8 次现行查询。设置 `OC_DAILY_EVIDENCE_BYTES=6400` 后，原插件完整交付 0/8，新插件 8/8。逐条核对原文、固定版本、来源事件、标签和字节位置。新插件耗时中位数 104 ms，最大 212 ms，含 Node 启动。另 8 次 `sources` 仅显示摘录及定位。默认预算仍全部拦截这些超限样本。
+- 在隔离目录实际安装插件，Codex 0.172.0-alpha.2 和 Claude Code 2.1.358 各连接两种后端。仅标注环境的双段第 2 版在 4 次回环请求中均逐字包含完整证据 JSON（3,513 字节）。固定响应只验证客户端发送内容。无授权模型，向量、混合检索及答案、模型引用、拒答、真实 token 和推理费用均未测。未验证 Windows 或生产负载。
+
+双后端各通过 6 项既有 SDK、HTTP、MCP 定向测试，覆盖指定时点的个人事实、Learning 适用条件、权限与分组交付。日常入口回归两端通过，Node 9 项、试点 Python 58 项、Rust 格式和全目标 Clippy 拒绝警告通过。以下命令复跑插件的字节边界及双后端日常入口回归，`peer` 指向固定版本的独立服务。
+
+```sh
+node --disable-warning=ExperimentalWarning --test tools/*.test.mjs
+python3 -m unittest discover -s evals/pilot
+python3 evals/pilot/daily_check.py --binary target/release/origence --backend embedded
+python3 tools/anyseek_smoke.py --anyseek-binary "$peer" --run python3 evals/pilot/daily_check.py --binary target/release/origence --backend external
+```
+
 ## 四线集成的中文问句复查
 
 2026-12-29，Linux x86-64。#277 的 `1ff119d7` 依次集成 #278 `c1cc2ac`、#279 `2033f19`、#281 `bed2b74` 和 #280 `4f98fe7`。四线合并点 `6befb69`，AnySeek 固定 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。仅在新工作区发布 S1 v1 前三份合成文档，关闭模型。原始 `corpus.jsonl` 在 #277 和当前检出的 SHA-256 均为 `5a5787d8a97fa4cf6e10fbfda2e80334e9a9a219a872329a43c5ac006faa65aa`，与 v1 历史清单不一致。已核对前三条与 v2 逐字段相同。脚本固定 #277 文件摘要，不改原题、清单及标注。
