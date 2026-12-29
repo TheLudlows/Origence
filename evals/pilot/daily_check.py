@@ -1,18 +1,22 @@
 """Exercise the shipped hook entry point against a fresh real Origence service. No model calls."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+from threading import Barrier
 import time
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 from knowledge_review_smoke import ReviewFixture
-from mcp_smoke import Host, Mcp, fixture_directory, isolated_env, require
+from mcp_smoke import Host, Mcp, fixture_directory, isolated_env, require, sanitized
+from private_archive_smoke import new_turn, request
 
 ENTRY = ROOT / "plugins/origence/hooks/entry.mjs"
 QUERY = "设备巡检"
@@ -148,6 +152,52 @@ def check_withdrawal(f, project, asset, turn, *, after_crash=False):
                 retry="MISSING" if timed_out else "NOT_RUN")
 
 
+def check_parallel_archives(binary, root):
+    """Exercise separate Origence authorities sharing one isolated AnySeek peer."""
+    start = Barrier(2, timeout=20)
+
+    def submit(f):
+        session = f.member("/v1/session")["session_id"]
+        path = f"/v1/sessions/{session}/turns"
+        turn = new_turn("今晚巡检由谁负责？", "请以值班表为准。")
+        key = uuid4().hex
+        start.wait()
+        statuses = []
+        # Keep the first status and reuse the exact turn and receipt key on backpressure.
+        for delay in (0, .25, 1, 4):
+            time.sleep(delay)
+            status, receipt = request(f.host.base, path, "POST", f.owner, turn, key)
+            statuses.append(status)
+            if status == 200:
+                break
+            sanitized(receipt, [f.owner, turn["question"], turn["answer"]])
+            require(status == 503, f"unexpected archive status {status}")
+        require(status == 200, "archive did not recover from contention")
+        return session, path, turn, key, receipt, statuses
+
+    with ExitStack() as stack:
+        fixtures = []
+        for name in ("west", "east"):
+            data = root / name
+            data.mkdir()
+            env = isolated_env(str(data))
+            host = stack.enter_context(Host(binary, env, "", [env["OC_ANYSEEK_API_KEY"]], ()))
+            fixtures.append(ReviewFixture(host, (data / "deployment-admin.key").read_text().strip()))
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            results = list(workers.map(submit, fixtures))
+        for i, (session, path, turn, key, receipt, statuses) in enumerate(results):
+            f = fixtures[i]
+            require(f.member(path, turn, key=key) == receipt, "replay changed the receipt")
+            saved, = f.member(path)["turns"]
+            require(receipt["session_id"] == session and saved["source_event_id"] == receipt["source_event_id"]
+                    and all(saved[k] == turn[k] for k in ("turn_id", "question", "answer")),
+                    "lost or altered archived turn")
+            f.request(f.reader, path + "/" + turn["turn_id"], status=404)
+            f.host.check_stderr()
+            print(json.dumps(dict(archive_attempts=statuses, originals=1, replay="STABLE",
+                                  result="ENGINEERING_CHECK_ONLY")))
+
+
 def exercise(binary, root, backend):
     project = root / "operator"
     project.mkdir()
@@ -213,4 +263,7 @@ if __name__ == "__main__":
     if not __debug__:
         parser.error("run without optimization so existing fixture assertions are enabled")
     with fixture_directory("origence-daily-") as directory:
-        exercise(str(options.binary.resolve(strict=True)), directory.resolve(), options.backend)
+        binary = str(options.binary.resolve(strict=True))
+        exercise(binary, directory.resolve(), options.backend)
+        if options.backend == "external":
+            check_parallel_archives(binary, directory.resolve())

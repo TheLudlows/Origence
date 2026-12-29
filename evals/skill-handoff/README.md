@@ -15,7 +15,11 @@ CARGO_NET_OFFLINE=true python3 tools/skill_handoff_smoke.py --binary target/debu
 
 [夹具](../../tools/skill_handoff_smoke.py)仅在临时新库使用合成 Key 和人工编写的知识、步骤与审批样例。它核对来源哈希，检查编辑后旧批准和覆盖已发布版本都被拒绝，再由另一成员通过 MCP 和 [Skill CLI](../../docs/SKILL-CANDIDATE-CLI.zh-CN.md) 发现、在线下载并安装。按[包契约](../../docs/contracts/skills.zh-CN.md)独立核对目标、包摘要和唯一文件的字节。Codex 在新项目显式调用 Skill，回环服务检查原生输入中的路径与完整正文，要求实际调用只读 `context_get`，比对客户端完成事件、工具返回和下一次请求。
 
-服务以原库重启后，分别用两个客户端的 `project refresh` 重验并恢复文件。指定 Claude Code 时，显式调用原生斜杠命令，检查注册列表与实际发出的指令正文，关闭工具。撤回后两个受管刷新均应被拒绝，原项目受管文件消失，Claude Code 原项目的新会话中也应无此 Skill。Codex 在另一新项目和新会话用原提示复查，下载应返回 404，宿主输入不得含此 Skill。独立导出文件保留。回环响应按脚本发出，模型决策、任务收益和正式试点均为 `NOT_RUN`。此项仅覆盖[联调卡](https://github.com/TheLudlows/Origence/blob/940b41ea8d0c45a3c51abc6f9ad5c08e4bf4e662/evals/pilot/RUNBOOK.md#shared-card)中的 Skill 独立对照，不能计入正式分母。
+受管启动按 `origence-skill project <client> refresh && <client>` 的顺序执行。服务离线时，刷新须失败并停用受管文件，客户端不启动。原库重启后，刷新恢复获批字节，Codex 再次读取指定版本。指定 Claude Code 时，显式调用斜杠命令，关闭工具，核对注册列表和实际请求正文。
+
+服务撤回后，先直接打开尚未刷新的原项目，检查两个客户端能否继续加载旧文件。再做受管启动，要求刷新失败、文件移除、客户端未启动。Claude Code 在该项目新会话中应已找不到 Skill。Codex 在另一新项目和新会话中用原提示复查，下载应返回 404，宿主输入不得含此 Skill。独立导出文件仍保留。撤回无法远程清除未刷新的本地文件、导出物或已交付上下文。
+
+回环响应按脚本发出，模型决策、任务收益和正式试点均为 `NOT_RUN`。此项仅覆盖[联调卡](https://github.com/TheLudlows/Origence/blob/940b41ea8d0c45a3c51abc6f9ad5c08e4bf4e662/evals/pilot/RUNBOOK.md#shared-card)中的 Skill 独立对照，不能计入正式分母。
 
 ## 独立未见题任务卡
 

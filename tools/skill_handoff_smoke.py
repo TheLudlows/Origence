@@ -205,14 +205,17 @@ def codex_turn(codex, project, env, host, prompt, lookup):
     return [json.loads(line) for line in output.splitlines()], server.requests
 
 
-def session(codex, home, host, approved, policy, cli, withdrawn=False):
-    start = time.monotonic()
-    project = home / "project"
+def codex_environment(home, host):
     config = home / "codex"
     config.mkdir(parents=True)
+    return dict(child_environment(), HOME=str(home), USERPROFILE=str(home), CODEX_HOME=str(config),
+                GIT_ALLOW_PROTOCOL="file", ORIGENCE_CODEX_FIXTURE_KEY="fixture-local-only", OC_API_KEY=host.token)
+
+
+def session(codex, home, host, approved, policy, cli, withdrawn=False):
+    project = home / "project"
+    env = codex_environment(home, host)
     project.mkdir()
-    env = dict(child_environment(), HOME=str(home), USERPROFILE=str(home), CODEX_HOME=str(config),
-               GIT_ALLOW_PROTOCOL="file", ORIGENCE_CODEX_FIXTURE_KEY="fixture-local-only", OC_API_KEY=host.token)
     execute(["git", "init", "-q"], project, env, host.forbidden)
     path = project / SKILL_PATH
     target = approved["target"]
@@ -234,22 +237,30 @@ def session(codex, home, host, approved, policy, cli, withdrawn=False):
         require(sha256(path.read_bytes()).hexdigest() == package["manifest"]["artifact_sha256"]["SKILL.md"],
                 "Installed file does not match approved hash")
 
+    observed = codex_session(codex, project, env, host, approved, policy, withdrawn=withdrawn)
+    return dict(observed, discovery_count=len(hits), download_http=status)
+
+
+def codex_session(codex, project, env, host, approved, policy, *, withdrawn=False, read_policy=True):
+    start = time.monotonic()
+    path = project / SKILL_PATH
     lookup = {"asset_id": policy["asset_id"], "version": policy["version"]}
     prompt = f"${NAME} Check USD 90 using policy {lookup['asset_id']} version {lookup['version']}."
-    events, raw_requests = codex_turn(codex, project, env, host, prompt, None if withdrawn else lookup)
+    tool_input = lookup if read_policy and not withdrawn else None
+    events, raw_requests = codex_turn(codex, project, env, host, prompt, tool_input)
     session_id, = [e["thread_id"] for e in events if e["type"] == "thread.started"]
     require(any(e["type"] == "turn.completed" for e in events), "Codex turn failed")
     requests = [json.loads(raw)["input"] for raw in raw_requests]
     sanitized(requests, host.forbidden)
-    require(len(requests) == (1 if withdrawn else 2), "Unexpected Responses exchange")
+    require(len(requests) == (2 if tool_input else 1), "Unexpected Responses exchange")
     texts = [part["text"] for item in requests[0] if item.get("role") == "user"
              for part in item["content"] if part["type"] == "input_text"]
     require(prompt in texts, "Wrong task input")
     output, = [e["item"]["text"] for e in events if e["type"] == "item.completed"
                and e["item"]["type"] == "agent_message"]
     calls = [e["item"] for e in events if e["type"] == "item.completed" and e["item"]["type"] == "mcp_tool_call"]
-    record = {"project": home.name, "thread_id": session_id, "download_http": status,
-              "prompt_sha256": digest(prompt), "discovery_count": len(hits), "scripted_output": output,
+    record = {"project": project.parent.name, "thread_id": session_id,
+              "prompt_sha256": digest(prompt), "scripted_output": output,
               "request_sha256": [sha256(r).hexdigest() for r in raw_requests],
               "elapsed_seconds": round(time.monotonic() - start, 3)}
     if withdrawn:
@@ -259,6 +270,9 @@ def session(codex, home, host, approved, policy, cli, withdrawn=False):
     body = approved["package"]["files"]["SKILL.md"]
     require(f"<skill>\n<name>{NAME}</name>\n<path>{path.resolve()}</path>\n{body}\n</skill>" in texts,
             "Missing exact native Skill input")
+    if not read_policy:
+        require(not calls, "Unexpected MCP call in direct launch")
+        return dict(record, native_load="OBSERVED", input_file_sha256=digest(body), tool="NOT_RUN")
     call, = calls
     require(call["server"] == "origence" and call["tool"] == "context_get" and call["status"] == "completed"
             and call["arguments"] == lookup and tool_value(call["result"]) == policy, "Wrong MCP read")
@@ -319,22 +333,43 @@ def main():
                 packet["package"]["digest"], cwd=project, token=peer)
             host.check_stderr()
 
+        clients = {"codex": SKILL_PATH, "claude": Path(".claude", "skills", NAME, "SKILL.md")}
+
+        def launch(client, phase):
+            home = root / f"{client}-{phase}"
+            if client == "claude":
+                return claude_session(args.claude, home, project, forbidden)
+            return codex_session(args.codex, project, codex_environment(home, host), host, packet, policy,
+                                 read_policy=phase != "unrefreshed")
+
+        def managed(phase, expected=None):
+            # Same short circuit as 'origence-skill project <client> refresh && <client>'.
+            results = {}
+            for client, path in clients.items():
+                refreshed = cli("project", client, "refresh", cwd=project, token=peer, expected=expected)
+                if refreshed is None:
+                    require(expected and not (project / path).exists(), "Failed refresh left a managed Skill active")
+                    results[client] = {"refresh_error": expected, "native_load": "NOT_STARTED"}
+                else:
+                    require((project / path).read_bytes() == offline.read_bytes(), "Wrong file after host restart")
+                    results[client] = launch(client, phase)
+            return results
+
+        unavailable = managed("offline", "DEPENDENCY_UNAVAILABLE")
         # Restart the actual authority, using the same database and a new loopback port.
         with Host(binary, env, peer, forbidden, serve_args=serve_args) as host:
-            clients = {"codex": SKILL_PATH, "claude": Path(".claude", "skills", NAME, "SKILL.md")}
-            for client, path in clients.items():
-                cli("project", client, "refresh", cwd=project, token=peer)
-                require((project / path).read_bytes() == offline.read_bytes(), "Wrong file after host restart")
-            claude_before = claude_session(args.claude, root / "claude-active", project, forbidden)
+            active = managed("restarted")
             cli("withdraw", packet["target"]["skill_id"], "1")
-            for client, path in clients.items():
-                cli("project", client, "refresh", cwd=project, token=peer, expected="NOT_FOUND")
-                require(not (project / path).exists(), "Withdrawn managed copy remained active")
+            # Direct clients can still consume the old local files until the next managed refresh.
+            direct = {client: launch(client, "unrefreshed") for client in clients}
+            denied = managed("withdrawn", "NOT_FOUND")
             claude_after = claude_session(args.claude, root / "claude-removed", project, forbidden, withdrawn=True)
             if args.claude:
-                require(claude_before["session_id"] != claude_after["session_id"], "Reused Claude session")
+                require(len({r["session_id"] for r in (active["claude"], direct["claude"], claude_after)}) == 3,
+                        "Reused Claude session")
             after = session(args.codex, root / "withdrawn", host, packet, policy, cli, withdrawn=True)
-            require(before["thread_id"] != after["thread_id"], "Reused the original session")
+            require(len({r["thread_id"] for r in (before, active["codex"], direct["codex"], after)}) == 4,
+                    "Reused Codex session")
             manifest = packet["package"]["manifest"]
             require(sha256(offline.read_bytes()).hexdigest() == manifest["artifact_sha256"]["SKILL.md"],
                     "Offline copy changed")
@@ -344,7 +379,9 @@ def main():
                               "utc": datetime.now(timezone.utc).isoformat(), "reader": "same-workspace peer",
                               "provider": "scripted loopback", "formal_trial": "NOT_RUN",
                               "model_result": "NOT_RUN",
-                              "claude_code": [claude_before, claude_after] if args.claude else "NOT_RUN",
+                              "claude_code": [active["claude"], claude_after] if args.claude else "NOT_RUN",
+                              "managed_offline": unavailable, "managed_codex_restart": active["codex"],
+                              "direct_after_withdrawal_before_refresh": direct, "managed_withdrawn": denied,
                               "managed_files_after_restart": list(clients),
                               "managed_reload": "DENIED_AFTER_WITHDRAWAL",
                               "codex": execute([args.codex, "--version"], root, child_environment(), forbidden).strip(),

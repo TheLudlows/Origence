@@ -673,7 +673,7 @@ async fn automatic_preference_in_mixed_evidence_survives_ownerless_cleanup() {
     use origence::{client::HostClient, session::UsedEvidence};
     let dir = tempfile::tempdir().unwrap();
     let (model, _, _server) = models().await;
-    let s = crate::support::open_archive_service(dir.path(), model).await;
+    let s = crate::support::open_archive_service(dir.path(), model.clone()).await;
     let (owner, token) = provision(&s).await;
     let other = isolated(&s, &owner).await;
     let scope = Scope {
@@ -812,8 +812,16 @@ async fn automatic_preference_in_mixed_evidence_survives_ownerless_cleanup() {
         .rotate_workspace_key(scope, owner.id)
         .await
         .unwrap();
+    drop(_api);
+    s.engine.shutdown().await.unwrap();
+    drop(s);
+    let s = crate::support::open_archive_service(dir.path(), model).await;
     let current = s.auth(&rotated.token).await.unwrap();
     assert!(s.auth(&token).await.is_err());
+    assert_eq!(
+        s.session_turn(&current, session, turn_id).await.unwrap(),
+        read
+    );
     s.engine.relational().cleanup_plan(scope).await.unwrap();
     assert!(s.learning(&current, dependent).await.is_ok());
     assert!(matches!(

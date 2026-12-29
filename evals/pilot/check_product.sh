@@ -23,10 +23,11 @@ python3 -m unittest discover -s evals/pilot
 node --disable-warning=ExperimentalWarning --test tools/daily_evidence.test.mjs tools/plugin-hook.test.mjs
 cargo test --locked -j 2 --all-targets --no-fail-fast
 # Repeat the tests that use a native archive with an isolated standalone peer.
-# Keep the protocol-only fixtures out of the independent backend count.
+# One test database at a time per peer, like --cargo-tests. Individual tests
+# still race writers. daily_check also races two hosts against the same peer.
 for case in "local automatic_preference_in_mixed_evidence" "memory-consolidation preferences::" "skill-workflow cli_pinned_asset"; do
     read -r target filter <<< "$case"
-    python3 tools/anyseek_smoke.py --anyseek-binary "$peer" --run \
+    RUST_TEST_THREADS=1 python3 tools/anyseek_smoke.py --anyseek-binary "$peer" --run \
         cargo test --locked -j 2 --test "$target" "$filter"
 done
 cargo build --locked --release --bin origence -j 3
