@@ -771,6 +771,143 @@ async fn session_concurrent_repeats_and_reopen_keep_one_turn_and_one_feedback() 
 }
 
 #[tokio::test]
+async fn private_citations_reopen_but_withdrawn_support_cannot_be_used_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = crate::support::open_service(dir.path(), Models::disabled())
+        .await
+        .unwrap();
+    let (a, token) = provision(&s).await;
+    let session = id(&s.private_session(&a).await.unwrap(), "session_id");
+    let key = s
+        .engine
+        .relational()
+        .seed_workspace_key(Scope {
+            tenant_id: a.tenant_id,
+            workspace_id: a.workspace_id,
+        })
+        .await
+        .unwrap();
+    let other = s.auth(&key.token).await.unwrap();
+    let other_session = id(&s.private_session(&other).await.unwrap(), "session_id");
+    let asset = publish(&s, &a, "calendar", "Rotation window: Thursday").await;
+    let hit = search(&s, &a, "Thursday").await;
+    let chunk = evidence(&hit["hits"][0]);
+    let memory = s
+        .save_member_memory(
+            &a,
+            "calendar-pref",
+            origence::member_memory::MemberMemoryInput {
+                identity: crate::fixture_keys::fixture_identity("calendar"),
+                content: "我偏好星期四 📆".into(),
+                expected_version: 0,
+            },
+        )
+        .await
+        .unwrap();
+    let fact = json!({"kind":"authored_memory","memory_id":memory["memory_id"],"version":1});
+    let parent = Uuid::new_v4();
+    let original = archive(
+        &s,
+        &a,
+        "original",
+        session,
+        turn(parent, vec![fact.clone()]),
+    )
+    .await
+    .unwrap();
+    let cite = |id: Uuid| json!({"kind":"session_turn","session_id":session,"turn_id":id});
+    let child = Uuid::new_v4();
+    let input = turn(child, vec![chunk.clone(), cite(parent)]);
+    for reference in [chunk, fact.clone(), cite(parent)] {
+        assert!(matches!(
+            archive(
+                &s,
+                &other,
+                "foreign",
+                other_session,
+                turn(Uuid::new_v4(), vec![reference])
+            )
+            .await,
+            Err(AppError::NotFound)
+        ));
+    }
+    for invalid in [child, Uuid::new_v4()] {
+        assert!(matches!(
+            archive(&s, &a, "child", session, turn(child, vec![cite(invalid)])).await,
+            Err(AppError::NotFound)
+        ));
+    }
+    let receipt = archive(&s, &a, "child", session, input.clone())
+        .await
+        .unwrap();
+    let view = s.session_turn(&a, session, child).await.unwrap();
+    assert_eq!(
+        view["used_evidence"][0]["source_event_id"],
+        asset["source_event_id"]
+    );
+    let proof = &view["used_evidence"][1];
+    assert_eq!(proof["reference"], cite(parent));
+    assert_eq!(
+        proof["locator"]["source_event_id"],
+        original["source_event_id"]
+    );
+    assert_eq!(proof["locator"]["request_hash"].as_str().unwrap().len(), 64);
+    let target = feedback(
+        Uuid::new_v4(),
+        json!({"type":"evidence","evidence_ref_id":proof["evidence_ref_id"]}),
+    );
+    record(&s, &a, "private-feedback", session, child, target.clone())
+        .await
+        .unwrap();
+    let saved = s.session_turn(&a, session, child).await.unwrap();
+    s.engine.relational().pool().close().await;
+    drop(s);
+    let s = crate::support::open_service(dir.path(), Models::disabled())
+        .await
+        .unwrap();
+    let a = s.auth(&token).await.unwrap();
+    assert_eq!(s.session_turn(&a, session, child).await.unwrap(), saved);
+    assert_eq!(
+        archive(&s, &a, "child", session, input.clone())
+            .await
+            .unwrap(),
+        receipt
+    );
+    s.withdraw_member_memory(
+        &a,
+        "withdraw-pref",
+        id(&memory, "memory_id"),
+        origence::member_memory::MemberMemoryWithdrawal {
+            expected_version: 1,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(s.session_turn(&a, session, child).await.unwrap(), saved);
+    assert_eq!(
+        archive(&s, &a, "child", session, input).await.unwrap(),
+        receipt
+    );
+    for reference in [fact, cite(parent), cite(child)] {
+        assert!(matches!(
+            archive(
+                &s,
+                &a,
+                "withdrawn-proof",
+                session,
+                turn(Uuid::new_v4(), vec![reference])
+            )
+            .await,
+            Err(AppError::NotFound)
+        ));
+    }
+    assert!(matches!(
+        record(&s, &a, "private-feedback", session, child, target).await,
+        Err(AppError::NotFound)
+    ));
+}
+
+#[tokio::test]
 async fn session_transaction_failure_rolls_back_mid_proof_and_feedback_audit() {
     let dir = tempfile::tempdir().unwrap();
     let s = crate::support::open_service(dir.path(), Models::disabled())

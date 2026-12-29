@@ -1,9 +1,14 @@
 //! Session and evidence authority, including exact archival provenance.
 use super::read_model::{self, AssociationKey};
 use super::*;
+#[cfg(feature = "host")]
+use crate::session::FactLocator;
 #[cfg(test)]
 use crate::session::SessionTurnInput;
-use crate::session::{ArchivedEvidence, EvidenceKind, FeedbackInput, FeedbackTarget, UsedEvidence};
+use crate::session::{ArchivedAsset, AssetReference, EvidenceKind, FeedbackInput, FeedbackTarget};
+use crate::session::{
+    ArchivedEvidence, ArchivedPrivate, PrivateLocator, PrivateReference, UsedEvidence,
+};
 use std::collections::HashSet;
 
 pub(super) const SCHEMA: &str = include_str!("../session-schema.sql");
@@ -51,7 +56,7 @@ struct ArchiveRow {
 
 /// One read-call snapshot; never retained across a write or another transaction.
 struct ArchiveReadBatch {
-    references: Vec<UsedEvidence>,
+    references: Vec<AssetReference>,
     rows: Vec<ArchiveRow>,
     roots_loaded: bool,
     chunks_loaded: bool,
@@ -63,7 +68,7 @@ struct ArchiveReadBatch {
 }
 
 impl SqliteTx {
-    fn archive_metadata(references: &[UsedEvidence]) -> ArchiveReadBatch {
+    fn archive_metadata(references: &[AssetReference]) -> ArchiveReadBatch {
         ArchiveReadBatch {
             references: references.to_vec(),
             rows: references.iter().map(|_| ArchiveRow::default()).collect(),
@@ -314,9 +319,9 @@ impl SqliteTx {
         &mut self,
         batch: &mut ArchiveReadBatch,
         index: usize,
-        reference: &UsedEvidence,
+        reference: &AssetReference,
         evidence_ref_id: Uuid,
-    ) -> StorageResult<ArchivedEvidence> {
+    ) -> StorageResult<ArchivedAsset> {
         reference
             .validate()
             .map_err(StorageError::InvalidArgument)?;
@@ -384,7 +389,7 @@ impl SqliteTx {
                 .try_get::<String>("content")
                 .map_err(sqlite_err)?;
         }
-        Ok(ArchivedEvidence {
+        Ok(ArchivedAsset {
             evidence_ref_id,
             reference: reference.clone(),
             source_event_id,
@@ -397,9 +402,9 @@ impl SqliteTx {
     #[cfg(test)]
     pub(super) async fn archive_evidence_local(
         &mut self,
-        reference: &UsedEvidence,
+        reference: &AssetReference,
         evidence_ref_id: Uuid,
-    ) -> StorageResult<ArchivedEvidence> {
+    ) -> StorageResult<ArchivedAsset> {
         reference
             .validate()
             .map_err(StorageError::InvalidArgument)?;
@@ -439,24 +444,7 @@ impl SqliteTx {
             .fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?
             .ok_or(StorageError::NotFound)?;
         let archived = self.turn_evidence(session, turn).await?;
-        let references: Vec<_> = archived
-            .iter()
-            .map(|evidence| evidence.reference.clone())
-            .collect();
-        let mut batch = Self::archive_metadata(&references);
-        for (index, evidence) in archived.iter().enumerate() {
-            let current = self
-                .archive_from_batch(
-                    &mut batch,
-                    index,
-                    &evidence.reference,
-                    evidence.evidence_ref_id,
-                )
-                .await?;
-            if current != *evidence {
-                return Err(StorageError::NotFound);
-            }
-        }
+        self.check_archive_locators(&archived).await?;
         Ok((source, archived))
     }
 
@@ -499,22 +487,172 @@ impl SqliteTx {
         Ok(())
     }
 
+    async fn private_locator(
+        &mut self,
+        reference: PrivateReference,
+    ) -> StorageResult<PrivateLocator> {
+        match reference {
+            #[cfg(feature = "host")]
+            PrivateReference::AuthoredMemory { memory_id, version } => {
+                let owner = self.private_key_id().await?;
+                let memory = self
+                    .member_memory(memory_id, Some(owner), Some(version))
+                    .await?;
+                Ok(PrivateLocator::AuthoredMemory {
+                    byte_start: 0,
+                    byte_end: memory.content.len(),
+                    content_sha256: hash(memory.content),
+                })
+            }
+            #[cfg(feature = "host")]
+            PrivateReference::LongTermMemory {
+                memory_id,
+                version,
+                as_of_ms,
+            } => {
+                let view = self
+                    .long_term_memory_by_id(memory_id, Some(version), as_of_ms)
+                    .await?
+                    .ok_or(StorageError::NotFound)?;
+                let mut citations = Vec::with_capacity(view.evidence.len());
+                for fact in view.evidence {
+                    let source = self
+                        .event_content_inner(fact.source_event_id, true)
+                        .await?
+                        .ok_or(StorageError::NotFound)?;
+                    let statement = fact.statement;
+                    if source.get(statement.byte_start..statement.byte_end)
+                        != Some(statement.quote.as_str())
+                    {
+                        return Err(StorageError::NotFound);
+                    }
+                    citations.push(FactLocator {
+                        source_event_id: fact.source_event_id,
+                        effective_at_ms: fact.effective_at_ms,
+                        byte_start: statement.byte_start,
+                        byte_end: statement.byte_end,
+                        quote_sha256: hash(statement.quote),
+                    });
+                }
+                Ok(PrivateLocator::LongTermMemory { citations })
+            }
+            #[cfg(not(feature = "host"))]
+            PrivateReference::AuthoredMemory { .. } | PrivateReference::LongTermMemory { .. } => {
+                Err(StorageError::NotFound)
+            }
+            PrivateReference::SessionTurn {
+                session_id,
+                turn_id,
+            } => {
+                self.require_private_session(session_id).await?;
+                let (source_event_id, request_hash) = self
+                    .native_archive_live_proof_digest(session_id, turn_id)
+                    .await?
+                    .ok_or(StorageError::NotFound)?;
+                Ok(PrivateLocator::SessionTurn {
+                    source_event_id,
+                    request_hash,
+                })
+            }
+        }
+    }
+
+    // Resolve in caller order. Only assets enter the existing batched ownership
+    // queries. No private identifier can be interpreted as a chunk or graph ID.
+    async fn resolve_references(
+        &mut self,
+        references: &[(UsedEvidence, Uuid)],
+    ) -> StorageResult<Vec<ArchivedEvidence>> {
+        let assets: Vec<_> = references
+            .iter()
+            .filter_map(|(item, _)| match item {
+                UsedEvidence::Asset(asset) => Some(asset.clone()),
+                UsedEvidence::Private(_) => None,
+            })
+            .collect();
+        let mut batch = Self::archive_metadata(&assets);
+        let mut index = 0;
+        let mut evidence = Vec::with_capacity(references.len());
+        for (reference, id) in references {
+            evidence.push(match reference {
+                UsedEvidence::Asset(asset) => {
+                    let proof = self
+                        .archive_from_batch(&mut batch, index, asset, *id)
+                        .await?;
+                    index += 1;
+                    ArchivedEvidence::Asset(proof)
+                }
+                UsedEvidence::Private(private) => {
+                    reference
+                        .validate()
+                        .map_err(StorageError::InvalidArgument)?;
+                    ArchivedEvidence::Private(ArchivedPrivate {
+                        evidence_ref_id: *id,
+                        reference: *private,
+                        locator: self.private_locator(*private).await?,
+                    })
+                }
+            });
+        }
+        Ok(evidence)
+    }
+
+    async fn check_archive_locators(&mut self, evidence: &[ArchivedEvidence]) -> StorageResult<()> {
+        let references: Vec<_> = evidence
+            .iter()
+            .map(|e| (e.reference(), e.evidence_ref_id()))
+            .collect();
+        if self.resolve_references(&references).await? != evidence {
+            return Err(StorageError::NotFound);
+        }
+        Ok(())
+    }
+
+    #[cfg(any(feature = "host", test))]
+    async fn authorize_archive_evidence(
+        &mut self,
+        evidence: &[ArchivedEvidence],
+    ) -> StorageResult<()> {
+        let assets: Vec<_> = evidence
+            .iter()
+            .filter_map(|e| match e {
+                ArchivedEvidence::Asset(asset) => Some(asset.reference.asset_id),
+                ArchivedEvidence::Private(_) => None,
+            })
+            .collect();
+        if !assets.is_empty() {
+            let readable = self.readable_assets(&assets).await?;
+            if assets.iter().any(|id| !readable.contains(id)) {
+                return Err(StorageError::NotFound);
+            }
+        }
+        self.require_archived_evidence_set_visible(evidence).await
+    }
+
     #[cfg(any(feature = "host", test))]
     pub(crate) async fn prepare_native_archive_evidence(
         &mut self,
         references: &[UsedEvidence],
     ) -> StorageResult<Vec<ArchivedEvidence>> {
-        let mut evidence = Vec::with_capacity(references.len());
-        let mut batch = Self::archive_metadata(references);
-        for (index, reference) in references.iter().enumerate() {
-            evidence.push(
-                self.archive_from_batch(&mut batch, index, reference, Uuid::new_v4())
-                    .await?,
-            );
-        }
-        self.require_archived_evidence_set_visible(&evidence)
-            .await?;
+        let references: Vec<_> = references
+            .iter()
+            .cloned()
+            .map(|r| (r, Uuid::new_v4()))
+            .collect();
+        let evidence = self.resolve_references(&references).await?;
+        self.authorize_archive_evidence(&evidence).await?;
         Ok(evidence)
+    }
+
+    /// Reauthorize pending native writes in the fresh proof transaction.
+    /// Committed history retains its original immutable locators.
+    #[cfg(feature = "host")]
+    pub(crate) async fn recheck_pending_evidence(
+        &mut self,
+        evidence: &[ArchivedEvidence],
+    ) -> StorageResult<()> {
+        self.check_archive_locators(evidence).await?;
+        self.authorize_archive_evidence(evidence).await
     }
 
     #[cfg(test)]
@@ -546,7 +684,7 @@ impl SqliteTx {
         for (ordinal, item) in evidence.iter().enumerate() {
             sqlite_db::query("INSERT INTO oc_session_turn_evidence(tenant_id,workspace_id,session_id,turn_id,evidence_ref_id,ordinal,evidence) VALUES(?,?,?,?,?,?,?)")
                     .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(session).bind(input.turn_id)
-                    .bind(item.evidence_ref_id).bind(ordinal as i32).bind(encode(item)?).execute(&mut *self.tx).await.map_err(sqlite_err)?;
+                    .bind(item.evidence_ref_id()).bind(ordinal as i32).bind(encode(item)?).execute(&mut *self.tx).await.map_err(sqlite_err)?;
         }
         let body_bytes = encode(&input.question)?.len() + encode(&input.answer)?.len() - 4;
         sqlite_db::query("INSERT INTO oc_native_archive_proofs(tenant_id,workspace_id,session_id,turn_id,evidence_reported,body_bytes) VALUES(?,?,?,?,?,?)")

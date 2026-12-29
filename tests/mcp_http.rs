@@ -280,6 +280,41 @@ async fn private_memory_tools_use_only_the_authenticated_member_and_current_vers
         );
     }
 
+    let archive_schema = listing["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "context_turn_archive")
+        .unwrap();
+    // The existing transport returns JSON in text content. Only input is advertised.
+    assert!(archive_schema.get("outputSchema").is_none());
+    let defs = &archive_schema["inputSchema"]["$defs"];
+    let choices = defs["PrivateReference"]["oneOf"].as_array().unwrap();
+    assert_eq!(choices.len(), 3);
+    for (kind, fields) in [
+        ("authored_memory", &["kind", "memory_id", "version"][..]),
+        (
+            "long_term_memory",
+            &["kind", "memory_id", "version", "as_of_ms"][..],
+        ),
+        ("session_turn", &["kind", "session_id", "turn_id"][..]),
+    ] {
+        let schema = choices
+            .iter()
+            .find(|s| s["properties"]["kind"]["const"] == kind)
+            .unwrap();
+        assert_eq!(schema["additionalProperties"], false);
+        assert_eq!(
+            schema["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s.as_str().unwrap())
+                .collect::<BTreeSet<_>>(),
+            fields.iter().copied().collect()
+        );
+    }
+
     let question = json!({
         "query":"When is the Atlas briefing?",
         "routes":[{"route":"memory","limit":1}]
@@ -523,6 +558,45 @@ async fn private_memory_tools_use_only_the_authenticated_member_and_current_vers
             .status(),
         StatusCode::NOT_FOUND,
     );
+    let reference = json!({"kind":"authored_memory","memory_id":receipt["memory_id"],"version":1});
+    let use_memory = |id: Uuid, reference: &Value| json!({"turn":{"turn_id":id, "question":"Earlier schedule?", "answer":"Morning.", "used_evidence":[reference]}});
+    let observed = Uuid::new_v4();
+    let input = use_memory(observed, &reference);
+    let archive = "context_turn_archive";
+    for rejected in [&member, &outsider] {
+        let err = peer
+            .call(&rejected.token, None, archive, input.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(err["message"], "NOT_FOUND: resource not found");
+    }
+    let mut invalid = reference.clone();
+    invalid["version"] = json!(3);
+    assert_eq!(
+        peer.call(token, None, archive, use_memory(observed, &invalid))
+            .await
+            .unwrap_err()["message"],
+        "NOT_FOUND: resource not found"
+    );
+    invalid["source_event_id"] = json!(Uuid::new_v4());
+    assert_eq!(
+        peer.call(token, None, archive, use_memory(observed, &invalid))
+            .await
+            .unwrap_err()["code"],
+        -32602
+    );
+    let archived = peer
+        .call(token, None, archive, input.clone())
+        .await
+        .unwrap();
+    let read = |id| peer.call(token, None, "context_turn_get", json!({"turn_id":id}));
+    let first = read(observed).await.unwrap();
+    assert_eq!(first["used_evidence"][0]["reference"], reference);
+    assert_eq!(
+        first["used_evidence"][0]["locator"]["content_sha256"],
+        origence::storage::hash("Atlas briefing is in the morning.")
+    );
+    assert!(!first.to_string().contains("afternoon"));
     peer.client
         .delete(&memory_url)
         .header("Idempotency-Key", "atlas-withdraw")
@@ -533,6 +607,16 @@ async fn private_memory_tools_use_only_the_authenticated_member_and_current_vers
         .unwrap()
         .error_for_status()
         .unwrap();
+    assert_eq!(read(observed).await.unwrap(), first);
+    assert_eq!(
+        peer.call(token, None, archive, input).await.unwrap(),
+        archived
+    );
+    let err = peer
+        .call(token, None, archive, use_memory(Uuid::new_v4(), &reference))
+        .await
+        .unwrap_err();
+    assert_eq!(err["message"], "NOT_FOUND: resource not found");
     let withdrawn = peer.call(token, None, "recall", exact_daily).await.unwrap();
     assert_eq!(withdrawn["items"], json!([]));
     assert_eq!(

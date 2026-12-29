@@ -1,7 +1,7 @@
 //! Real native-engine archive reads. Expected results are asserted directly;
 //! no multi-relation SQL oracle or public-permission bypass is introduced.
 use super::*;
-use crate::session::{ArchivedEvidence, EvidenceKind, UsedEvidence};
+use crate::session::{ArchivedAsset, ArchivedEvidence, AssetReference, EvidenceKind};
 use crate::storage::sqlite_db as db;
 
 async fn database() -> (tempfile::TempDir, Pool) {
@@ -44,9 +44,9 @@ async fn transaction(pool: &Pool, scope: Scope) -> SqliteTx {
     }
 }
 
-fn reference(index: u128) -> UsedEvidence {
+fn reference(index: u128) -> AssetReference {
     let chunk_id = Uuid::from_u128(20_000 + index);
-    UsedEvidence {
+    AssetReference {
         kind: EvidenceKind::Chunk,
         id: chunk_id,
         asset_id: Uuid::from_u128(10_000 + index),
@@ -67,7 +67,7 @@ async fn event(tx: &mut SqliteTx, scope: Scope, id: Uuid, kind: &str, content: &
         .unwrap();
 }
 
-async fn seed(tx: &mut SqliteTx, scope: Scope, index: u128) -> ArchivedEvidence {
+async fn seed(tx: &mut SqliteTx, scope: Scope, index: u128) -> ArchivedAsset {
     let reference = reference(index);
     let root = Uuid::from_u128(30_000 + index);
     event(tx, scope, root, "ordinary", "root content").await;
@@ -106,7 +106,7 @@ async fn seed(tx: &mut SqliteTx, scope: Scope, index: u128) -> ArchivedEvidence 
         .execute(&mut *tx.tx)
         .await
         .unwrap();
-    ArchivedEvidence {
+    ArchivedAsset {
         evidence_ref_id: Uuid::from_u128(40_000 + index),
         reference,
         source_event_id: root,
@@ -116,7 +116,7 @@ async fn seed(tx: &mut SqliteTx, scope: Scope, index: u128) -> ArchivedEvidence 
     }
 }
 
-async fn store_turn(tx: &mut SqliteTx, evidence: &[ArchivedEvidence]) -> (Uuid, Uuid, Uuid) {
+async fn store_turn(tx: &mut SqliteTx, evidence: &[ArchivedAsset]) -> (Uuid, Uuid, Uuid) {
     let session = Uuid::new_v4();
     let turn = Uuid::new_v4();
     let root = Uuid::new_v4();
@@ -155,7 +155,7 @@ async fn store_turn(tx: &mut SqliteTx, evidence: &[ArchivedEvidence]) -> (Uuid, 
     (session, turn, root)
 }
 
-async fn set_locator(tx: &mut SqliteTx, reference: &UsedEvidence, locator: &str) {
+async fn set_locator(tx: &mut SqliteTx, reference: &AssetReference, locator: &str) {
     db::query("UPDATE oc_chunks SET locator=? WHERE tenant_id=? AND workspace_id=? AND id=?")
         .bind(locator)
         .bind(tx.scope.tenant_id)
@@ -178,7 +178,10 @@ async fn session_history_batches_preserve_64_ordered_historical_references() {
     let (session, turn, root) = store_turn(&mut tx, &evidence).await;
     assert_eq!(
         tx.require_turn_visible_local(session, turn).await.unwrap(),
-        (root, evidence)
+        (
+            root,
+            evidence.into_iter().map(ArchivedEvidence::Asset).collect()
+        )
     );
     // No current-version predicate: current=2 above and NULL here both retain
     // exact version 1. The next read observes this same transaction's changes.
@@ -330,7 +333,7 @@ async fn session_empty_and_invalid_archives_do_not_prepare_evidence_tables() {
         tx.require_turn_visible_local(session, turn).await,
         Err(StorageError::NotFound)
     ));
-    let mut invalid = ArchivedEvidence {
+    let mut invalid = ArchivedAsset {
         evidence_ref_id: Uuid::new_v4(),
         reference: reference(1),
         source_event_id: root,

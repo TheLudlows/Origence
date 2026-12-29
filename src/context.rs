@@ -7,7 +7,7 @@ use crate::{
     evidence::*,
     member_memory::MemberMemory,
     service::Service,
-    storage::{DomainTx, Permission, StorageError, sqlite::now_ms},
+    storage::{DomainTx, StorageError, sqlite::now_ms},
     types::AuthContext,
 };
 
@@ -43,9 +43,6 @@ impl Service {
             rendered_context: String::new(), items: Vec::new(), conflicts: Vec::new(), warnings: query.warnings.clone(),
             budget: input.budget, used_bytes: 0, omitted_conflict_groups: 0, routes: Vec::new(),
         };
-        if permission == Permission::Write {
-            bundle.warnings.push("Session-turn citations cannot be submitted as SessionTurn used_evidence; that archive contract supports only chunk/entity/relation references.".into());
-        }
         let mut assets = Vec::new();
         let mut ranked_native = Vec::new();
         let mut turns = Vec::new();
@@ -373,7 +370,7 @@ fn authored_item(memory: MemberMemory, score: usize) -> EvidenceItem {
         score: score as f64,
         score_kind: "authored_lexical_overlap".into(),
         conflict_id: None,
-        archive_roundtrip: "unsupported_authored_memory_reference".into(),
+        archive_roundtrip: "authored_memory_supported".into(),
         single_valued: false,
     }
 }
@@ -409,7 +406,7 @@ fn session_item(turn: ContextSessionTurn, mode: &str) -> EvidenceItem {
         applicability: "not_applicable".into(),
         score: turn.score,
         conflict_id: None,
-        archive_roundtrip: "unsupported_session_turn_reference".into(),
+        archive_roundtrip: "session_turn_supported".into(),
         single_valued: false,
     }
 }
@@ -477,7 +474,7 @@ fn long_term_item(view: MemoryView, as_of_ms: i64, origin: &str, score: f64) -> 
         score,
         score_kind: origin.into(),
         conflict_id: None,
-        archive_roundtrip: "unsupported_long_term_memory_reference".into(),
+        archive_roundtrip: "long_term_memory_supported".into(),
         single_valued: false,
     }
 }

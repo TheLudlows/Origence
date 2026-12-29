@@ -33,10 +33,9 @@
 
 已发布的 Learning 提供结论、理由和精确适用条件。原始问答和私有支持记录只对所属逻辑 Key 开放。条件同时保留于正文、条目元数据和引用来源。按调用方上下文精确匹配每个字符串条件，`caller_context_exact_match` 只代表调用方提供了这些字符串。否则适用性明确为 `unverified`。模型不解释、扩大或推断适用条件。
 
-当前归档 API 的 `used_evidence` 只接受 chunk/entity/relation。内容引用可映射为精确分块引用，会话轮次引用无法原样写回。响应、保留会话块和 API 文档明确披露此限制。调用方不能伪造分块 ID 或声称归档覆盖完整。
-归纳事实和显式保存记忆分别带 `unsupported_long_term_memory_reference` 和 `unsupported_authored_memory_reference` 标记。
+在原有 `used_evidence` 中，分块、实体、关系仍提交实际支持条目及版本。私有证据的 `kind` 使用对应的来源类型。`authored_memory` 指定记忆 ID 和固定版本，`long_term_memory` 另须保留交付的 `as_of_ms`，`session_turn` 使用本人会话 ID 和原轮次 ID。服务端核验归属与当前可见性并生成定位，字段见[会话归档契约](../API.md#会话归档与幂等反馈)。引用原轮次不会自动登记原轮次使用过的其他引用。
 
-Rust 宿主可用 `UsedEvidence::from_bundle(&bundle, &["chunk:…"])` 按实际使用顺序选出已交付的分块。引用缺失、重复、类型不支持或与来源不符时整组报错。归档时服务端仍核验授权和来源。按原会话和轮次回读 `used_evidence`，核对分块、条目版本、来源版本、根事件及定位。交付记录或答案中的引用字符串不能证明实际使用。无法完整观察时提交 `evidence_use:"unknown"` 和空列表，自动归档沿用此方式。
+Rust 宿主可用 `UsedEvidence::from_bundle(&bundle, &["chunk:…", "turn:…:…"])` 按实际使用顺序选出已交付的证据。直接构造时使用 `UsedEvidence::Asset(AssetReference { … })` 或 `UsedEvidence::Private(PrivateReference::…)`。引用缺失、重复、类型不支持或与来源不符时整组报错。按原轮次回读引用和定位，逐项核对精确来源。交付记录或答案中的引用字符串不能证明实际使用。无法完整观察时提交 `evidence_use:"unknown"` 和空列表，自动归档沿用此方式。
 
 ## 冲突与预算契约
 

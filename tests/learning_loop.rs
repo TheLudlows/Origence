@@ -891,13 +891,13 @@ async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
             "memory",
             "memory_id",
             &fact_source["memory_id"],
-            "unsupported_long_term_memory_reference",
+            "long_term_memory_supported",
         ),
         (
             "session",
             "turn_id",
             &turn["turn_id"],
-            "unsupported_session_turn_reference",
+            "session_turn_supported",
         ),
     ] {
         let item = items
@@ -1030,6 +1030,55 @@ async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
         baseline["source_event_id"]
     );
 
+    let delivered = serde_json::from_value(bundle.clone()).unwrap();
+    let used = origence::session::UsedEvidence::from_bundle(
+        &delivered,
+        &[fact["evidence_id"].as_str().unwrap()],
+    )
+    .unwrap();
+    let dated = |turn_id: Uuid| json!({"turn":{"turn_id":turn_id,"question":"Reviewer count","answer":"Two","used_evidence":used}});
+    let observed = Uuid::new_v4();
+    let archive = "context_turn_archive";
+    let mut wrong = dated(observed);
+    wrong["turn"]["used_evidence"][0]["version"] = json!(3);
+    assert_eq!(
+        peer.call(&token, None, archive, wrong).await.unwrap_err()["message"],
+        "NOT_FOUND: resource not found"
+    );
+    peer.call(&token, None, archive, dated(observed))
+        .await
+        .unwrap();
+    let read = || {
+        peer.call(
+            &token,
+            None,
+            "context_turn_get",
+            json!({"turn_id":observed}),
+        )
+    };
+    let saved = read().await.unwrap();
+    let proof = &saved["used_evidence"][0];
+    assert_eq!(
+        proof["reference"],
+        json!({"kind":"long_term_memory","memory_id":memory_id,"version":2,"as_of_ms":1796083200000_i64})
+    );
+    let citations = proof["locator"]["citations"].as_array().unwrap();
+    assert_eq!(citations.len(), 2);
+    for (actual, expected) in citations
+        .iter()
+        .zip(fact_source["citations"].as_array().unwrap())
+    {
+        assert_eq!(actual["source_event_id"], expected["source_event_id"]);
+        assert_eq!(actual["effective_at_ms"], expected["effective_at_ms"]);
+        assert_eq!(actual["byte_start"], expected["statement"]["byte_start"]);
+        assert_eq!(actual["byte_end"], expected["statement"]["byte_end"]);
+        assert_eq!(
+            actual["quote_sha256"],
+            origence::storage::hash(expected["statement"]["quote"].as_str().unwrap())
+        );
+        assert!(actual.get("quote").is_none());
+    }
+
     // Retraction is observable before the cleanup worker runs.
     s.delete(
         &owner,
@@ -1039,6 +1088,13 @@ async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
     )
     .await
     .unwrap();
+    assert_eq!(read().await.unwrap(), saved);
+    assert_eq!(
+        peer.call(&token, None, archive, dated(Uuid::new_v4()))
+            .await
+            .unwrap_err()["message"],
+        "NOT_FOUND: resource not found"
+    );
     let remaining = recall(&owner).await;
     let items = remaining["items"].as_array().unwrap();
     assert!(items.iter().any(|item| {

@@ -48,7 +48,7 @@ pub enum EvidenceKind {
 /// A caller-supplied exact reference to evidence used to produce the answer.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct UsedEvidence {
+pub struct AssetReference {
     pub kind: EvidenceKind,
     #[schemars(with = "String")]
     pub id: Uuid,
@@ -59,48 +59,7 @@ pub struct UsedEvidence {
     pub chunk_id: Uuid,
 }
 
-impl UsedEvidence {
-    /// Map an ordered, host-observed selection from a delivered bundle. Never
-    /// copy a turn's nested citations or silently drop unsupported evidence.
-    /// If use cannot be observed, submit Unknown with an empty list instead.
-    pub fn from_bundle(
-        bundle: &crate::evidence::EvidenceBundle,
-        used_ids: &[&str],
-    ) -> Result<Vec<Self>, &'static str> {
-        if used_ids.len() > MAX_USED_EVIDENCE {
-            return Err("used_evidence must contain at most 64 references");
-        }
-        let mut selected = Vec::with_capacity(used_ids.len());
-        for &id in used_ids {
-            let item = bundle
-                .items
-                .iter()
-                .find(|item| item.evidence_id == id)
-                .ok_or("evidence was not delivered")?;
-            let crate::evidence::EvidenceProvenance::AssetChunk {
-                chunk_id,
-                asset_id,
-                asset_version,
-                ..
-            } = item.provenance
-            else {
-                return Err("unsupported archive reference");
-            };
-            if id != format!("chunk:{chunk_id}") {
-                return Err("chunk citation does not match provenance");
-            }
-            selected.push(Self {
-                kind: EvidenceKind::Chunk,
-                id: chunk_id,
-                asset_id,
-                asset_version,
-                chunk_id,
-            });
-        }
-        validate_references(&selected)?;
-        Ok(selected)
-    }
-
+impl AssetReference {
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.id.is_nil() || self.asset_id.is_nil() || self.chunk_id.is_nil() {
             return Err("evidence identifiers must not be nil");
@@ -112,6 +71,122 @@ impl UsedEvidence {
             return Err("chunk evidence id must equal chunk_id");
         }
         Ok(())
+    }
+}
+
+/// A private reference names an exact server-owned revision or original turn.
+/// A consolidated revision covers the whole dated evidence set, including conflicts.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PrivateReference {
+    AuthoredMemory {
+        #[schemars(with = "String")]
+        memory_id: Uuid,
+        version: i32,
+    },
+    LongTermMemory {
+        #[schemars(with = "String")]
+        memory_id: Uuid,
+        version: i32,
+        as_of_ms: i64,
+    },
+    SessionTurn {
+        #[schemars(with = "String")]
+        session_id: Uuid,
+        #[schemars(with = "String")]
+        turn_id: Uuid,
+    },
+}
+
+/// Keep asset requests in their existing flat wire format.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum UsedEvidence {
+    Asset(AssetReference),
+    Private(PrivateReference),
+}
+
+impl UsedEvidence {
+    /// Map only the ordered subset the host observed being used. A turn is
+    /// itself a reference, never an implicit claim of use of its dependencies.
+    pub fn from_bundle(
+        bundle: &crate::evidence::EvidenceBundle,
+        used_ids: &[&str],
+    ) -> Result<Vec<Self>, &'static str> {
+        use crate::evidence::EvidenceProvenance as P;
+        if used_ids.len() > MAX_USED_EVIDENCE {
+            return Err("used_evidence must contain at most 64 references");
+        }
+        let mut selected = Vec::with_capacity(used_ids.len());
+        for &id in used_ids {
+            let item = bundle
+                .items
+                .iter()
+                .find(|item| item.evidence_id == id)
+                .ok_or("evidence was not delivered")?;
+            let reference = match item.provenance {
+                P::AssetChunk {
+                    chunk_id,
+                    asset_id,
+                    asset_version,
+                    ..
+                } if id == format!("chunk:{chunk_id}") => Self::Asset(AssetReference {
+                    kind: EvidenceKind::Chunk,
+                    id: chunk_id,
+                    asset_id,
+                    asset_version,
+                    chunk_id,
+                }),
+                P::AuthoredMemory { memory_id, version }
+                    if id == format!("authored_memory:{memory_id}:v{version}") =>
+                {
+                    Self::Private(PrivateReference::AuthoredMemory { memory_id, version })
+                }
+                P::LongTermMemory {
+                    memory_id,
+                    version,
+                    as_of_ms,
+                    ..
+                } if id == format!("long_term_memory:{memory_id}:v{version}") => {
+                    Self::Private(PrivateReference::LongTermMemory {
+                        memory_id,
+                        version,
+                        as_of_ms,
+                    })
+                }
+                P::SessionTurn {
+                    session_id,
+                    turn_id,
+                    ..
+                } if id == format!("turn:{session_id}:{turn_id}") => {
+                    Self::Private(PrivateReference::SessionTurn {
+                        session_id,
+                        turn_id,
+                    })
+                }
+                _ => return Err("unsupported or mismatched archive reference"),
+            };
+            selected.push(reference);
+        }
+        validate_references(&selected)?;
+        Ok(selected)
+    }
+
+    pub fn validate(&self) -> Result<(), &'static str> {
+        match self {
+            Self::Asset(reference) => reference.validate(),
+            Self::Private(
+                PrivateReference::AuthoredMemory { memory_id, version }
+                | PrivateReference::LongTermMemory {
+                    memory_id, version, ..
+                },
+            ) if memory_id.is_nil() || *version <= 0 => Err("invalid private memory reference"),
+            Self::Private(PrivateReference::SessionTurn {
+                session_id,
+                turn_id,
+            }) if session_id.is_nil() || turn_id.is_nil() => Err("invalid private turn reference"),
+            Self::Private(_) => Ok(()),
+        }
     }
 }
 
@@ -249,10 +324,10 @@ fn validate_references(references: &[UsedEvidence]) -> Result<(), &'static str> 
 /// Server-derived provenance captured when a turn is accepted.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct ArchivedEvidence {
+pub struct ArchivedAsset {
     /// Server-issued stable identity for feedback on this archived reference.
     pub evidence_ref_id: Uuid,
-    pub reference: UsedEvidence,
+    pub reference: AssetReference,
     /// Original member's supporting source, which may differ from the root.
     pub source_event_id: Uuid,
     /// Original member's source version, not necessarily the asset version.
@@ -263,7 +338,7 @@ pub struct ArchivedEvidence {
     pub locator: Value,
 }
 
-impl ArchivedEvidence {
+impl ArchivedAsset {
     pub fn validate(&self) -> Result<(), &'static str> {
         self.reference.validate()?;
         if self.evidence_ref_id.is_nil()
@@ -274,6 +349,107 @@ impl ArchivedEvidence {
         }
         if self.source_version <= 0 {
             return Err("source_version must be positive");
+        }
+        Ok(())
+    }
+}
+
+/// Proofs do not duplicate private text in the relational evidence directory.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FactLocator {
+    pub source_event_id: Uuid,
+    pub effective_at_ms: Option<i64>,
+    pub byte_start: usize,
+    pub byte_end: usize,
+    pub quote_sha256: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PrivateLocator {
+    AuthoredMemory {
+        byte_start: usize,
+        byte_end: usize,
+        content_sha256: String,
+    },
+    LongTermMemory {
+        citations: Vec<FactLocator>,
+    },
+    SessionTurn {
+        source_event_id: Uuid,
+        request_hash: String,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ArchivedPrivate {
+    pub evidence_ref_id: Uuid,
+    pub reference: PrivateReference,
+    pub locator: PrivateLocator,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum ArchivedEvidence {
+    Asset(ArchivedAsset),
+    Private(ArchivedPrivate),
+}
+
+impl ArchivedEvidence {
+    pub fn evidence_ref_id(&self) -> Uuid {
+        match self {
+            Self::Asset(asset) => asset.evidence_ref_id,
+            Self::Private(private) => private.evidence_ref_id,
+        }
+    }
+
+    pub fn reference(&self) -> UsedEvidence {
+        match self {
+            Self::Asset(asset) => UsedEvidence::Asset(asset.reference.clone()),
+            Self::Private(private) => UsedEvidence::Private(private.reference),
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let private = match self {
+            Self::Asset(asset) => return asset.validate(),
+            Self::Private(private) => private,
+        };
+        self.reference().validate()?;
+        let digest = |s: &str| s.len() == 64 && s.bytes().all(|ch| ch.is_ascii_hexdigit());
+        let valid = match (&private.reference, &private.locator) {
+            (
+                PrivateReference::AuthoredMemory { .. },
+                PrivateLocator::AuthoredMemory {
+                    byte_start: 0,
+                    byte_end,
+                    content_sha256,
+                },
+            ) => *byte_end > 0 && digest(content_sha256),
+            (
+                PrivateReference::LongTermMemory { .. },
+                PrivateLocator::LongTermMemory { citations },
+            ) => {
+                !citations.is_empty()
+                    && citations.iter().all(|c| {
+                        !c.source_event_id.is_nil()
+                            && c.byte_start < c.byte_end
+                            && digest(&c.quote_sha256)
+                    })
+            }
+            (
+                PrivateReference::SessionTurn { .. },
+                PrivateLocator::SessionTurn {
+                    source_event_id,
+                    request_hash,
+                },
+            ) => !source_event_id.is_nil() && digest(request_hash),
+            _ => false,
+        };
+        if !valid || private.evidence_ref_id.is_nil() {
+            return Err("invalid private evidence locator");
         }
         Ok(())
     }
@@ -358,9 +534,9 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn evidence() -> UsedEvidence {
+    fn evidence() -> AssetReference {
         let chunk_id = Uuid::new_v4();
-        UsedEvidence {
+        AssetReference {
             kind: EvidenceKind::Chunk,
             id: chunk_id,
             asset_id: Uuid::new_v4(),
@@ -428,7 +604,7 @@ mod tests {
             serde_json::from_value::<SessionTurnInput>(wire).unwrap(),
             unknown
         );
-        unknown.used_evidence.push(evidence());
+        unknown.used_evidence.push(UsedEvidence::Asset(evidence()));
         assert!(unknown.validate().is_err());
     }
 
@@ -520,17 +696,22 @@ mod tests {
     #[test]
     fn turn_caps_used_evidence_and_rejects_exact_duplicates() {
         let mut input = turn();
-        input.used_evidence = (0..MAX_USED_EVIDENCE).map(|_| evidence()).collect();
+        input.used_evidence = (0..MAX_USED_EVIDENCE)
+            .map(|_| UsedEvidence::Asset(evidence()))
+            .collect();
         assert_eq!(input.validate(), Ok(()));
-        input.used_evidence.push(evidence());
+        input.used_evidence.push(UsedEvidence::Asset(evidence()));
         assert!(input.validate().is_err());
 
         let original = evidence();
-        input.used_evidence = vec![original.clone(), original.clone()];
+        input.used_evidence = vec![
+            UsedEvidence::Asset(original.clone()),
+            UsedEvidence::Asset(original.clone()),
+        ];
         assert!(input.validate().is_err());
         let mut next_version = original;
         next_version.asset_version += 1;
-        input.used_evidence[1] = next_version;
+        input.used_evidence[1] = UsedEvidence::Asset(next_version);
         assert_eq!(input.validate(), Ok(()));
     }
 
@@ -539,7 +720,7 @@ mod tests {
         let mut input = turn();
         let mut invalid = evidence();
         invalid.asset_version = 0;
-        input.used_evidence.push(invalid);
+        input.used_evidence.push(UsedEvidence::Asset(invalid));
         assert!(input.validate().is_err());
     }
 
@@ -547,7 +728,7 @@ mod tests {
     fn archived_evidence_preserves_original_and_version_root_provenance() {
         let mut reference = evidence();
         reference.asset_version = 3;
-        let archive = ArchivedEvidence {
+        let archive = ArchivedAsset {
             evidence_ref_id: Uuid::new_v4(),
             reference,
             source_event_id: Uuid::new_v4(),
@@ -558,7 +739,7 @@ mod tests {
         assert_ne!(archive.source_event_id, archive.version_source_event_id);
         assert_eq!(archive.validate(), Ok(()));
         assert_eq!(
-            serde_json::from_value::<ArchivedEvidence>(serde_json::to_value(&archive).unwrap())
+            serde_json::from_value::<ArchivedAsset>(serde_json::to_value(&archive).unwrap())
                 .unwrap(),
             archive
         );
@@ -569,7 +750,7 @@ mod tests {
         ] {
             let mut value = serde_json::to_value(&archive).unwrap();
             value[field] = json!(Uuid::nil());
-            let invalid: ArchivedEvidence = serde_json::from_value(value).unwrap();
+            let invalid: ArchivedAsset = serde_json::from_value(value).unwrap();
             assert!(invalid.validate().is_err());
         }
         let mut invalid = archive;

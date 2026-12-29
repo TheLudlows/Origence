@@ -550,16 +550,6 @@ async fn current_knowledge_precedes_private_history_without_rewriting_it() {
         1
     );
     let delivered = serde_json::from_value(daily.clone()).unwrap();
-    assert!(
-        origence::session::UsedEvidence::from_bundle(
-            &delivered,
-            &[
-                formal["evidence_id"].as_str().unwrap(),
-                history["evidence_id"].as_str().unwrap()
-            ]
-        )
-        .is_err()
-    );
     let (base, _api) = serve(origence::api::router(s.clone())).await;
     let http: Value = reqwest::Client::new()
         .post(format!("{base}/v1/context"))
@@ -598,13 +588,73 @@ async fn current_knowledge_precedes_private_history_without_rewriting_it() {
         items(&fact)[0]["provenance"]["memory_id"],
         preference["memory_id"]
     );
-    assert!(
-        origence::session::UsedEvidence::from_bundle(
-            &delivered,
-            &[items(&fact)[0]["evidence_id"].as_str().unwrap()]
+    // Preserve the host-observed order. The original turn's own v1 chunk
+    // was not used for this answer and must not be copied as a fourth item.
+    let chosen = origence::session::UsedEvidence::from_bundle(
+        &delivered,
+        &[
+            history["evidence_id"].as_str().unwrap(),
+            formal["evidence_id"].as_str().unwrap(),
+            items(&fact)[0]["evidence_id"].as_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    let observed = Uuid::new_v4();
+    let input = json!({"turn_id":observed,"question":"Reconcile these sources","answer":"Current and historical scope differ","used_evidence":chosen});
+    let posted: Value = reqwest::Client::new()
+        .post(format!("{base}/v1/sessions/{session}/turns"))
+        .bearer_auth(&token)
+        .header("Idempotency-Key", "combined-selection")
+        .json(&input)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(posted["turn_id"], json!(observed));
+    let retrieved = peer
+        .call(
+            &token,
+            None,
+            "context_turn_get",
+            json!({"turn_id":observed}),
         )
-        .is_err()
+        .await
+        .unwrap();
+    let saved = retrieved["used_evidence"].as_array().unwrap();
+    assert_eq!(saved.len(), 3);
+    for (proof, reference) in saved.iter().zip(chosen) {
+        assert_eq!(proof["reference"], json!(reference));
+        assert!(!id(proof, "evidence_ref_id").is_nil());
+    }
+    assert_eq!(
+        saved[0]["locator"]["source_event_id"],
+        archived["source_event_id"]
     );
+    assert_eq!(
+        saved[0]["reference"],
+        json!({"kind":"session_turn","session_id":session,"turn_id":archived["turn_id"]})
+    );
+    assert_eq!(saved[1]["source_event_id"], second["source_event_id"]);
+    assert_eq!(
+        saved[2]["reference"],
+        json!({"kind":"authored_memory","memory_id":preference["memory_id"],"version":1})
+    );
+    assert_eq!(
+        saved[2]["locator"]["byte_end"],
+        "Allowance independent preference".len()
+    );
+    assert_eq!(
+        saved[2]["locator"]["content_sha256"],
+        origence::storage::hash("Allowance independent preference")
+    );
+    for index in [0, 2] {
+        assert!(saved[index]["reference"].get("chunk_id").is_none());
+        assert!(saved[index].get("version_source_event_id").is_none());
+    }
     let mut pinned = mixed.clone();
     pinned["session_id"] = json!(session);
     pinned["budget"] = accounting(&daily, "session")["used_bytes"].clone();
@@ -1298,10 +1348,7 @@ async fn evidence_session_citations_use_the_full_session_and_turn_identity() {
         );
         for item in items(&result) {
             assert_eq!(item["provenance"]["turn_id"], json!(turn));
-            assert_eq!(
-                item["archive_roundtrip"],
-                "unsupported_session_turn_reference"
-            );
+            assert_eq!(item["archive_roundtrip"], "session_turn_supported");
             assert_eq!(
                 item["evidence_id"],
                 json!(format!(

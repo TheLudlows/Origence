@@ -241,7 +241,7 @@ impl ContextMcp {
     }
 
     #[tool(
-        description = "Explicitly archive one turn to your private Origence session, only when requested. Requires writer access. Report only actually used references. For asset_chunk use kind=chunk, id=chunk_id, chunk_id, asset_id and asset_version from provenance. If actual use is unknown or includes unsupported references, use evidence_use=unknown with an empty used_evidence list. Reuse the same turn UUID and content on retry; never include credentials."
+        description = "Explicitly archive one turn to your private Origence session, only when requested. Requires writer access. Report only actually used references. For asset_chunk use kind=chunk, id=chunk_id, chunk_id, asset_id and asset_version from provenance. For authored_memory use kind, memory_id and version. For long_term_memory include as_of_ms too. For session_turn use kind, session_id and turn_id. Never copy nested references or invent a chunk. If actual use is unknown or includes unsupported references, use evidence_use=unknown with an empty used_evidence list. Reuse the same turn UUID and content on retry; never include credentials."
     )]
     async fn context_turn_archive(
         &self,

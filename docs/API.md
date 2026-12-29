@@ -532,10 +532,20 @@ SessionTurn 由调用方显式提交。`state:"archived"` 和 `state:"recorded"`
 - question、answer 均须非空白，各不超过 65,536 UTF-8 字节。`used_evidence` 必填，最多 64 条且不接受重复引用。只提交实际用于回答的子集。`evidence_use` 省略或为 `reported` 时，显式 `[]` 表示未使用证据。
 - 无法观察实际使用时，可提交 `evidence_use:"unknown"` 和 `used_evidence:[]`。轮次 GET 与私有 EvidenceBundle 引用保留 `unknown`，归档正文仍按逻辑 key 隔离。这样的轮次可以记录私有反馈，Improve 将其标记为 `evidence_use_unknown` 并跳过。
 - 可选的 `client_thread:{client,thread_id}` 标明客户端报告的分组，`client` 接受 `codex` 或 `claude_code`，`thread_id` 使用同一原生线程稳定派生的非 nil UUID。该字段随归档一起保存，重试时使用原值。
-- 引用 kind 为 chunk/entity/relation。chunk 的 id 必须等于 chunk_id；图引用的 id 是实体/关系 ID，chunk_id 由调用方选择为该次实际使用的支持片段。asset_version 是正整数的精确历史内容条目版本，不是当前版本别名。
+- 内容条目引用的 kind 为 chunk/entity/relation。chunk 的 id 必须等于 chunk_id；图引用的 id 是实体/关系 ID，chunk_id 由调用方选择为该次实际使用的支持片段。asset_version 是正整数的精确历史内容条目版本，不是当前版本别名。
 - 服务端核验片段、内容条目版本、根来源、所有记忆语义快照支持来源与所属 scope。图引用还需匹配 kind/id/根来源/版本的 owner 和 committed graph ledger。当前图所有权是来源/版本级；所选片段必须属于同一支持来源/版本，本接口不声称已有逐片段图抽取对齐证明。
 - 支持仍有效的旧版本在更新到新版本后仍可归档，不要求等于 current_version。归档保存完整原 locator（含 parser、字节范围、extraction 与记忆语义support_sources），不重新解释历史偏移。
-- GET 的 used_evidence 元素为 `{evidence_ref_id,reference,source_event_id,source_version,version_source_event_id,locator}`。reference 为上述调用方引用，evidence_ref_id 由服务端首次归档分配并持久化。source_event_id/source_version 是记忆语义成员的原始来源；version_source_event_id 是该内容条目快照根来源，reference.asset_version 是实际使用的内容条目版本，三者不能互相替代。
+- GET 的 used_evidence 中，内容条目引用为 `{evidence_ref_id,reference,source_event_id,source_version,version_source_event_id,locator}`。reference 为上述调用方引用，evidence_ref_id 由服务端首次归档分配并持久化。source_event_id/source_version 是记忆语义成员的原始来源；version_source_event_id 是该内容条目快照根来源，reference.asset_version 是实际使用的内容条目版本，三者不能互相替代。
+
+同一有序列表也接受下列私有引用。服务端检查当前授权工作区及逻辑 Key。版本为正整数，ID 为非 nil UUID，表中字段均必填。私有引用不接受调用方提交分块 ID、定位符或来源字段。
+
+| `used_evidence` 输入 | 回读时服务端核定的 `locator` |
+| --- | --- |
+| `{kind:"authored_memory",memory_id,version}` | 原文 UTF-8 字节区间 `[byte_start,byte_end)` 和 `content_sha256`。用 `GET /v1/memories/private/{id}?version=N` 查原文。 |
+| `{kind:"long_term_memory",memory_id,version,as_of_ms}` | 固定版本的完整 `citations`。各项包括 `source_event_id`、`effective_at_ms`、UTF-8 字节区间 `[byte_start,byte_end)` 和 `quote_sha256`。用 `GET /v1/memories/long-term/{id}?version=N&as_of_ms=T` 回读。引用按整个时点结论登记，冲突备选一并保留。 |
+| `{kind:"session_turn",session_id,turn_id}` | 原轮次提交时的 `source_event_id` 与 `request_hash`。用已授权轮次 GET 回查用户和助手原话。引用该轮不代表使用了它的嵌套引用。 |
+
+轮次 GET 和 MCP `context_turn_get` 中每项私有引用为 `{evidence_ref_id,reference,locator}`，其中 `locator.type` 与 `reference.kind` 相同。MCP 沿用文本内容中的 JSON 返回结果。定位符不复制私有原文。任一依据缺失、越权或已撤回时整组拒绝新回写。已归档的历史和相同重试保留原标识和定位。新下游使用会重新核验支持链，每次遍历最多检查 64 个不同的被引轮次。
 
 归档成功返回 HTTP 200 和 `{session_id,turn_id,source_event_id,state:"archived"}`。同一授权逻辑 key 下，重试相同轮次、正文及有序证据返回原标识，改变请求内容返回 409。AnySeek 原子提交正文和投影。回执丢失时，携原请求重试。
 
@@ -640,11 +650,9 @@ version_root_source_event_id。`session_turn` 保留真实会话、轮次、归�
 所有标题、引用、条件、来源、冲突警告和分隔符都计入实际 UTF-8 上下文预算；
 归纳主题连同时间线和引文整块保留。记忆、知识和 Learning 三条原生检索路由共享一次 embedding，
 各自独立候选过滤/预算，原生检索使用原文 chunk。
-稳定轮询与各路由上限是中性工程默认，不代表已验证的最佳质量权重。
+每轮优先指定的会话 ID，其次为指定身份或业务时点的记忆，其余查询先尝试现行知识。同一知识版本召回的分块整组处理。使用规则前检查 `current_knowledge_missing:` 和 `current_knowledge_budget:` 警告。
 
-**归档限制**。基于 chunk 的记忆、知识和 Learning 条目可转换为原有 chunk used_evidence。
-`SessionTurn.used_evidence` 接受 chunk/entity/relation。不支持的引用带 `unsupported_session_turn_reference`、
-`unsupported_long_term_memory_reference` 或 `unsupported_authored_memory_reference` 标记。Learning 只对归档所属逻辑 Key 提供私有支持标识和范围。要核验该轮原文，可使用已有的授权轮次回读。
+`archive_roundtrip` 的 `chunk_supported`、`authored_memory_supported`、`long_term_memory_supported` 和 `session_turn_supported` 标明可回写的精确引用类型。仅把实际观察到的使用子集放入 `used_evidence`。Learning 只对归档所属逻辑 Key 提供私有支持标识和范围。要核验该轮原文，可使用已有的授权轮次回读。
 
 详见 [EvidenceBundle 契约](contracts/evidence-bundle.zh-CN.md)。真实 Agent
 对照需独立执行；fixture 仅验证工具/模型交互框架，不是任务收益结果。

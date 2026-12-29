@@ -64,7 +64,6 @@ claim of linearizability with a withdrawal committed after the read snapshot.
 
 Explicitly saved private memories use `authored_memory` provenance with `memory_id` and `version`.
 Use `GET /v1/memories/private/{id}?version=N` to verify that fixed version when authorized.
-The archive contract reports `unsupported_authored_memory_reference` for this reference type.
 
 Content item citations include chunk, content item, and version, original source and source version,
 version-root source event, and immutable locator. These three version/source
@@ -94,21 +93,23 @@ provenance. Caller context uses exact string membership for every condition;
 Otherwise applicability is explicitly `unverified`. No model interprets,
 broadens or infers applicability.
 
-The current archive API accepts only chunk/entity/relation `used_evidence`.
-Content citations in a bundle can be mapped to exact chunk references. Session-turn
-citations cannot round-trip into that contract. The response, retained session
-block and API documentation explicitly disclose this unsupported case; callers
-must not invent chunk IDs or claim complete archive coverage.
-Consolidated fact citations are marked `unsupported_long_term_memory_reference`
-for that same archive contract.
+In the existing `used_evidence` list, submit a chunk, entity or relation with its
+exact supporting asset fields. For `authored_memory` use the exact memory ID and
+version. For `long_term_memory` also preserve the delivered `as_of_ms`. For
+`session_turn` use the owning session and original turn IDs. Set `kind` to the
+corresponding private provenance type. The [archive contract](../API.en.md#session-archiving-and-idempotent-feedback)
+specifies the returned byte ranges, hashes and source events. The server verifies
+ownership and current visibility and derives the locators. Referencing a turn
+does not copy the turn's own claims of use.
 
-Rust hosts can call `UsedEvidence::from_bundle(&bundle, &["chunk:…"])` with the
-ordered subset they observed being used. Missing, duplicate, unsupported or
-mismatched references fail the whole selection. The archive still validates
-authority and sources. Read back the original turn and compare chunk, asset
-version, source version, root event and locator. Delivery and citation strings
-alone cannot establish use. When coverage is uncertain, submit
-`evidence_use:"unknown"` with an empty list, as the automatic hooks do.
+Rust hosts can call `UsedEvidence::from_bundle(&bundle, &["chunk:…", "turn:…:…"])`
+with the ordered subset observed being used. Missing, duplicate, unsupported or
+mismatched IDs fail the whole selection. Direct constructors use
+`UsedEvidence::Asset(AssetReference { … })` or `UsedEvidence::Private(PrivateReference::…)`.
+Compare the archived reference and locator against the exact source on read.
+A delivery or an answer's citation string does not establish use. When coverage
+is uncertain submit `evidence_use:"unknown"` with an empty list, as the automatic
+hooks do.
 
 ## Conflict and budgeting contract
 
