@@ -369,6 +369,7 @@ struct Version {
 #[serde(deny_unknown_fields)]
 struct AssetPage {
     kind: String,
+    asset_ids: Option<String>,
     memory_filter: Option<String>,
     knowledge_base_id: Option<Uuid>,
     after: Option<Uuid>,
@@ -380,6 +381,26 @@ async fn assets(
     h: HeaderMap,
     Query(page): Query<AssetPage>,
 ) -> Result<Json<Value>> {
+    if let Some(ids) = page.asset_ids {
+        let invalid = || AppError::Invalid("invalid knowledge asset selection".into());
+        let library = page.knowledge_base_id.ok_or_else(invalid)?;
+        if page.kind != "knowledge"
+            || page.memory_filter.is_some()
+            || page.limit.is_some()
+            || page.after.is_some()
+        {
+            return Err(invalid());
+        }
+        let ids = ids
+            .split(',')
+            .take(101)
+            .map(|id| Uuid::parse_str(id).map_err(|_| invalid()))
+            .collect::<Result<Vec<_>>>()?;
+        return Ok(Json(
+            s.knowledge_publications(&auth(&s, &h).await?, library, &ids)
+                .await?,
+        ));
+    }
     if let Some(filter) = page.memory_filter {
         if page.kind != "memory" || filter.len() > 16384 || page.knowledge_base_id.is_some() {
             return Err(AppError::Invalid("invalid memory filter".into()));

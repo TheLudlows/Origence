@@ -30,7 +30,7 @@ impl SqliteTx {
             None => return Err(StorageError::NotFound),
         };
         let version = self
-            .update_member_memory(&topic, expected_version, Some(content), Some(terms))
+            .update_member_memory(owner, &topic, expected_version, Some(content), Some(terms))
             .await?;
         Ok((topic.id, version))
     }
@@ -42,12 +42,13 @@ impl SqliteTx {
         expected_version: i32,
     ) -> StorageResult<i32> {
         let (topic, _) = self.member_topic(id, Some(owner)).await?;
-        self.update_member_memory(&topic, expected_version, None, None)
+        self.update_member_memory(owner, &topic, expected_version, None, None)
             .await
     }
 
     async fn update_member_memory(
         &mut self,
+        owner: Uuid,
         topic: &TopicSlot,
         expected_version: i32,
         content: Option<&str>,
@@ -62,10 +63,23 @@ impl SqliteTx {
             .append_long_term_revision(topic.id, expected_version, content)
             .await?;
         sqlite_db::query(
-            "UPDATE oc_long_term_memories SET member_terms=?
+            "DELETE FROM oc_memory_terms WHERE tenant_id=? AND workspace_id=? AND memory_id=?",
+        )
+        .bind(self.scope.tenant_id)
+        .bind(self.scope.workspace_id)
+        .bind(topic.id)
+        .execute(&mut *self.tx)
+        .await
+        .map_err(sqlite_err)?;
+        if let Some(terms) = terms {
+            self.index_memory_terms(owner, topic.id, version, None, 0, terms)
+                .await?;
+        }
+        sqlite_db::query(
+            "UPDATE oc_long_term_memories SET member_active=?
              WHERE tenant_id=? AND workspace_id=? AND id=?",
         )
-        .bind(terms)
+        .bind(content.is_some())
         .bind(self.scope.tenant_id)
         .bind(self.scope.workspace_id)
         .bind(topic.id)
@@ -84,7 +98,7 @@ impl SqliteTx {
             "SELECT identity_key,current_version,identity_json,owner_logical_key_id
              FROM oc_long_term_memories
              WHERE tenant_id=? AND workspace_id=? AND id=?
-               AND member_terms IS NOT NULL AND (? IS NULL OR owner_logical_key_id=?)",
+               AND member_active=1 AND (? IS NULL OR owner_logical_key_id=?)",
         )
         .bind(self.scope.tenant_id)
         .bind(self.scope.workspace_id)
@@ -137,33 +151,6 @@ impl SqliteTx {
         })
     }
 
-    pub(crate) async fn member_memory_terms(
-        &mut self,
-        owner: Uuid,
-        limit: usize,
-        identity: Option<&MemoryIdentity>,
-    ) -> StorageResult<Vec<(Uuid, String)>> {
-        if let Some(identity) = identity {
-            let key = identity
-                .key(self.scope)
-                .map_err(|_| StorageError::InvalidArgument("invalid memory identity"))?;
-            return sqlite_db::query_as("SELECT id,member_terms FROM oc_long_term_memories WHERE tenant_id=? AND workspace_id=? AND owner_logical_key_id=? AND identity_key=? AND member_terms IS NOT NULL")
-                .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(owner).bind(format!("authored:{key}")).fetch_all(&mut *self.tx).await.map_err(sqlite_err);
-        }
-        sqlite_db::query_as(
-            "SELECT id,member_terms FROM oc_long_term_memories
-             WHERE tenant_id=? AND workspace_id=? AND owner_logical_key_id=?
-               AND member_terms IS NOT NULL ORDER BY id LIMIT ?",
-        )
-        .bind(self.scope.tenant_id)
-        .bind(self.scope.workspace_id)
-        .bind(owner)
-        .bind(limit as i64)
-        .fetch_all(&mut *self.tx)
-        .await
-        .map_err(sqlite_err)
-    }
-
     pub(crate) async fn member_memory_ids(
         &mut self,
         after: Uuid,
@@ -171,7 +158,7 @@ impl SqliteTx {
     ) -> StorageResult<Vec<Uuid>> {
         sqlite_db::query_scalar(
             "SELECT id FROM oc_long_term_memories
-             WHERE tenant_id=? AND workspace_id=? AND id>? AND member_terms IS NOT NULL
+             WHERE tenant_id=? AND workspace_id=? AND id>? AND member_active=1
              ORDER BY id LIMIT ?",
         )
         .bind(self.scope.tenant_id)

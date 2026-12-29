@@ -2,6 +2,51 @@
 
 更新于 2026-12-29。按主题保留最近一次有记录的验证。每项结果仅对应所列环境和基线。当前能力与验收缺口见 [STATUS](STATUS.md)，旧记录见[清理前的固定版本](https://github.com/TheLudlows/Origence/blob/f41e27a41c5bf57d39510e67f7a2ab98a1339c78/docs/VALIDATION.md)。
 
+## 目录增量核对与知识演进
+
+2026-12-29，Linux x86-64，Rust 1.98.0，Node.js 24.22.1，Chromium 156.0.8078.79，Playwright 1.62.1。以 #283 `b33a1c02cca679f3c9a1bf71963b4a0c68161c0c` 为基线，产品改动 `20b7926`，AnySeek 3.4.1 固定 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。隔离新库，未使用生产资料。按[手动目录同步](API.md#手动同步目录)实际读写 20 份文件，共 101,504 字节。样本含中文值班规程、同服务英文审计要求、归档说明、PDF 附件和 16 个不同子目录的同名中英交接手册。
+
+修复前已做到原样复跑零写入，但会逐件回读远端正文。下表来自回环代理对一次未变目录复跑的计数，含身份与评审策略请求。字节只计 GET 响应体。两次调试构建有并行工作负载，耗时仅为单次观察。
+
+| 后端 | 请求数 | 正文回读次数 | 响应体字节 | 耗时（秒） |
+| --- | --- | --- | --- | --- |
+| 嵌入式，基线 → 修复 | 22 → 3 | 20 → 0 | 110,744 → 3,884 | 1.306 → 0.632 |
+| 独立服务，基线 → 修复 | 22 → 3 | 20 → 0 | 110,744 → 3,884 | 1.738 → 0.299 |
+
+两种后端均检查了以下行为。复跑仍逐文件计算本地摘要，核对发布状态不代表已经巡检原文存储。修复后新导入首次读取发布回执共 32.742 / 34.119 秒，观测到的 Origence 进程峰值驻留集为 177,100 / 129,192 KiB（独立模式不含 AnySeek 服务端）。
+
+- 首次 20 份原件各发布一次，40 个 Wiki 与图谱分片均为 ready。原样复跑无写入、提取调用或分片代次变化。只改 `LedgerBridge` 中文值班规程，从华东运行组 30 分钟改为结算支持组 12 分钟。两个进程争用同一状态文件，第二个被拒绝。丢弃第一次成功受理的 HTTP 回执后重放，沿用同一资产、原来源绑定和已受理事件，仅产生 v2。仅该文档 2 个分片代次变化，新增摘要 1 次、实体提取 1 次和 Wiki 编译 2 次。
+- 损坏 PDF 更新失败，现行 v1 保留。重复提交相同坏文件仍报告原失败作业。纠正为 180 天保留期后同 ID 发布 v2，并核对下载原件字节。
+- 通过 HTTP 校验 Wiki 与一跳关系的现行版本、来源事件和原文件 UTF-8 字节区间。构建后的控制台通过真实 Chromium 登录、核验两类高亮、打开 v2 并另行上传一份归档说明的新版本。撤回值班规程 v2 后仅剩同服务独立的英文审计要求和对应一跳关系。MCP `recall` 不交付失效规程，`context_get` 仍能读取明确指定的 v1。重启后结果保持。目录复跑将撤回和控制台另行改版的两项报告为错误，余下 18 项未变，无自动重发。
+- 另用嵌入式导入 101 份不同网点文本，原样复跑仅两次目录核对，分别检查 100 和 1 项。向首批注入 HTTP 503，100 项报错，末批 1 项仍确认未变。用原状态重试后 101 项全为未变，两次均无写入，状态文件字节保持一致。
+
+Rust 格式、全目标 Clippy（拒绝警告）、UI 构建通过。以下定向 Rust 回归通过 1 + 7 项，目录脚本两种后端均通过。20 份文件与 101 份文件的实测是上述工具之外的本地扩展检查。Wiki、摘要与提取只接入本地固定响应，图谱使用原文显式声明。外部模型调用费用为零。真实模型质量、Windows、长稳和生产容量未验证。
+
+```sh
+cargo test --locked --offline --test local catalog::catalog_pages_preserve_visibility_ownership_and_rotation
+cargo test --locked --offline --test local -- knowledge_review::derived_lifecycle:: knowledge_review::wiki_derived:: knowledge_review::graph_257:: --test-threads=2
+python3 tools/directory_sync_smoke.py --binary "$PWD/target/debug/origence"
+python3 tools/anyseek_smoke.py --anyseek-binary "$PEER_TARGET/debug/anyseek_server" --run python3 tools/directory_sync_smoke.py --binary "$PWD/target/debug/origence"
+```
+
+## 日常客户端的完整证据交付
+
+2026-12-29，Linux x86-64，基于 #283 `b33a1c02cca679f3c9a1bf71963b4a0c68161c0c`。复用该头 Release 宿主（SHA-256 `090c2be27f87b74d2a5aaa204b208b2bb3587fa82938f0efb61c7e2d5b6785b2`）和固定的 AnySeek 3.4.1 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。仅修改插件交付，使用新库和合成业务资料。先冻结场景、范围和预算，再用相同输入比较两种后端。
+
+- 冷链交接的默认 HTTP Context 先给现行第 2 版和已更正的个人偏好，MCP Recall 另附历史原话。并发区分现行和原话，跨 Key 私有查询、失效凭据、跨空间、错误环境、缺证和撤回均未泄露原文。服务不可达时停止现行查询，恢复后重试成功。
+- 单个业务词命中一份已审核规程。HTTP 和 MCP 中第 1 版一段需 3,162 字节，第 2 版主条款和例外两段需 4,058 字节。各少一字节均整组省略，候选上限为一时第 2 版提示候选受限。原插件固定 2,400 字节，缩短查询无效。
+- 两个版本、两种客户端事件、两种后端共 8 次现行查询。设置 `OC_DAILY_EVIDENCE_BYTES=6400` 后，原插件完整交付 0/8，新插件 8/8。逐条核对原文、固定版本、来源事件、标签和字节位置。新插件耗时中位数 104 ms，最大 212 ms，含 Node 启动。另 8 次 `sources` 仅显示摘录及定位。默认预算仍全部拦截这些超限样本。
+- 在隔离目录实际安装插件，Codex 0.172.0-alpha.2 和 Claude Code 2.1.358 各连接两种后端。仅标注环境的双段第 2 版在 4 次回环请求中均逐字包含完整证据 JSON（3,513 字节）。固定响应只验证客户端发送内容。无授权模型，向量、混合检索及答案、模型引用、拒答、真实 token 和推理费用均未测。未验证 Windows 或生产负载。
+
+6 项既有 SDK、HTTP、MCP 定向测试在两种运行配置中均通过，覆盖指定时点的个人事实、Learning 适用条件、权限与分组交付。其中使用 `open_service` 的用例连接内部夹具，只有 `open_archive_service` 随配置切换真实后端。日常入口回归两端通过，Node 9 项、试点 Python 58 项、Rust 格式和全目标 Clippy 拒绝警告通过。以下命令复跑插件的字节边界及双后端日常入口回归，`peer` 指向固定版本的独立服务。
+
+```sh
+node --disable-warning=ExperimentalWarning --test tools/*.test.mjs
+python3 -m unittest discover -s evals/pilot
+python3 evals/pilot/daily_check.py --binary target/release/origence --backend embedded
+python3 tools/anyseek_smoke.py --anyseek-binary "$peer" --run python3 evals/pilot/daily_check.py --binary target/release/origence --backend external
+```
+
 ## 四线集成的中文问句复查
 
 2026-12-29，Linux x86-64。#277 的 `1ff119d7` 依次集成 #278 `c1cc2ac`、#279 `2033f19`、#281 `bed2b74` 和 #280 `4f98fe7`。四线合并点 `6befb69`，AnySeek 固定 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。仅在新工作区发布 S1 v1 前三份合成文档，关闭模型。原始 `corpus.jsonl` 在 #277 和当前检出的 SHA-256 均为 `5a5787d8a97fa4cf6e10fbfda2e80334e9a9a219a872329a43c5ac006faa65aa`，与 v1 历史清单不一致。已核对前三条与 v2 逐字段相同。脚本固定 #277 文件摘要，不改原题、清单及标注。
@@ -15,6 +60,37 @@ cargo test --locked --test local keyword_questions
 python3 evals/retrieval/knowledge_smoke.py --binary target/release/origence
 python3 tools/anyseek_smoke.py --anyseek-binary "$peer" --run python3 evals/retrieval/knowledge_smoke.py --binary target/release/origence
 ```
+
+<a id="worker-pressure"></a>
+
+## 单宿主多工作区与模型故障
+
+2026-12-29，冻结 #283 `b33a1c02cca679f3c9a1bf71963b4a0c68161c0c`，复核代码和工具 `67c36bac1f85ee358b8cf863acf1c4fd2f30746d`。Linux x86-64 云测试机共享 4 核 CPU 配额、16 GiB 内存，进程文件描述符软限额 16384，Rust 1.98.0、Python 3.12。Origence 用 `cargo build --locked --offline --bin origence` 构建调试版，复编译 SHA-256 均为 `66f5440cb767ec55e87b45bd4f82181e9854a3fc6d535e320fc0adef01461e06`。AnySeek 3.4.1 固定 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`，独立进程复用下文 SHA-256 为 `8bd055be…1131aa` 的本机构建。每端独立新库、单 Worker，HTTP 管理入口创建三个工作区，样本取 `evals/retrieval/corpus.jsonl` 的生产发布、回滚、备份三条合成规则，回环模型按控制信号延迟并返回固定内容。无外部模型请求。
+
+- 暂停首个摘要，在 HTTP 请求取消作业或撤回来源得到确认后放行。两个后端原先每种操作均再发 8 次该文档的模型请求，修复后均为 0 次。作业已取消、资产读取 404、另一空间入库成功。该检查覆盖失效已可见时的后续请求，不保证复核与发包之间不存在竞争。
+- 暂停 A 的第一项归档，排入 A 的另 8 项，再提交 B 入库、C 归档。放行前 1 项执行中、10 项待处理，A 每次模型调用延迟 350 毫秒。原先 A 的 8 项全在 B 和 C 之前，放行至 B/C 首次模型请求分别为嵌入 3.405/3.512 秒、独立 3.419/3.574 秒。修复后 B、C 都在 A 的下一项之前获处理，分别为 0.395/0.518、0.412/0.367 秒。
+- 两端各注入一次模型 HTTP 503 和一次实际等满 45 秒的请求超时。任务均为 `failed / DEPENDENCY_UNAVAILABLE`，日志可分辨 HTTP 状态和超时，不含测试正文标记、地址和错误响应。故障时 ready 仍通过，已发布内容可检索，其他工作区不命中。排队作业在超时后完成，故障恢复后显式重试成功。在 1 项执行中、2 项待处理时强退 Origence，原库重启后 3 项都完成，重放两份归档回执不变，MCP 原文回读一致，其他工作区查作业 404。
+
+两种模式在同机并行。每端 4 个客户端线程，24 批，每批每空间提交 1 轮归档、检索 1 次已发布规则，每 4 批每空间再入库 1 篇。无客户端重试。各端完成 72 次归档、72 次检索、18 次入库，初始三篇另计。逐批查询作业状态，最后检查三个空间最新知识和越界隔离。P95 按接口统计，单位毫秒，积压为轮询可见的未完成数，排空从全部请求返回后起算。
+
+| 模式 | 归档 / 检索 / 入库 P95 | 提交窗口秒 | 最大积压 | 排空秒 | 结束时 RSS MiB / 打开文件数 |
+| --- | --- | --- | --- | --- | --- |
+| 嵌入 | 235 / 192 / 127 | 8.63 | 16 | 0.87 | 305 / 637 |
+| 独立 | 269 / 169 / 118 | 8.26 | 14 | 0.79 | 宿主 129 / 26，AnySeek 165 / 629 |
+
+另以同样方式跑 120 批，每端 360 次归档、360 次检索和 90 次入库，无意外失败。嵌入、独立提交分别用时 50.95、51.94 秒，最大观察积压 14、13 项。排空后嵌入进程的 RSS 393 MiB、文件描述符 2803 个，独立宿主 131 MiB、27 个，独立 AnySeek 267 MiB、2796 个。空闲 15 秒后三者句柄数未下降。仅重启 Origence，复查每端 450 项均为已完成，最新文档可查且范围隔离。嵌入进程句柄数降至 127，独立 AnySeek 仍有 2792 个。应监控持有索引的进程并预留句柄余量，本次短测无法判定长期变化。
+
+轮转利用原有活动任务索引，数据库结构未变。领取时须检查当前优先级的活动行。单独用 Python SQLite 3.53.1 内存库、3 空间均分、每项 1 KiB 负载比较 11 次选取的中位数，在 1000、10000、30000 项就绪时分别约 0.22、2.72、25.73 毫秒，原全局 FIFO 约 0.003 毫秒。仅测选择语句，不能推算端到端处理能力。积压大时应先降低提交速率。
+
+新增的取消和轮转测试在冻结版先失败，修复后以下 23 项通过。格式、全目标 Clippy（警告视为错误）及仅启用 SQLite 的库检查通过。手工复核两条单表选择和同事务领取更新，未新增跨表查询或外部 IO。
+
+```sh
+cargo test --locked --offline --test local -- sqlite_store:: sqlite_ledger:: storage_recovery:: \
+  invalidated_ingest_stops local_host_http_mcp_models_and_recovery pre_derivation_instance_starts \
+  http_policy_and_worker_prioritize malformed_durable_jobs archive_reservation_binds --test-threads=2
+```
+
+[归档耐久脚本](OPERATIONS.md#linux-私有归档耐久验证)用每批 4 轮、间隔 2 秒做短预检。请求 6 秒，嵌入和独立分别实测 7.971、7.749 秒。原目录 `--resume --seconds 2` 重新计时，分别 2.545、2.775 秒。四段均有强退恢复、排空及正常退出记录，均未达 2 小时。正式验收仍需最终集成精确版本双端各连续 7200 秒。旧版本时长不累计。未验证真实模型、生产容量、原生 Windows 或正式发布。
 
 <a id="archive-operations"></a>
 ## Linux 归档预留、队列与恢复
@@ -212,6 +288,52 @@ cargo test --locked --offline --test local -j 3 -- evidence_bundle:: session_fee
 ```
 
 Chromium 156.0.8078.79 和 Playwright 1.62.1 通过真实 Origence 与嵌入式 AnySeek，在 1440 和 390 像素宽度验证限定知识库和正式环境、混合检索降级、精确引文、Wiki 主题回读，以及回执丢失后只记录一次反馈。同工作区其他 Key 看不到该归档。部署管理员可回读反馈。Wiki 与记忆时点测试使用回环合成模型，另通过原文核验、撤回后重读、登录与导航、明暗主题和窄屏版本页浏览器回归。外部模型质量、生产数据和 Windows 控制台未在本轮验证。
+
+## 长期记忆在 512 条后的词项召回
+
+2026-12-29，Linux x86-64，Rust 1.98.0。核对 #283 `b33a1c02cca679f3c9a1bf71963b4a0c68161c0c`，嵌入和独立 AnySeek 均固定 3.4.1 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。使用隔离新库和自构业务数据，实际启动 Origence 调 HTTP 和 MCP。所有模型响应均为本机固定值或注入的 503。无外部调用费用，本机计算未计价。未验证真实模型、Windows、长稳或正式试点。
+
+- 预先固定东仓交接清单。两个逻辑 Key 各自保存 540 个承运商的月台，分别用手工保存和 27 份 Retain 原文，每份 20 条。每次按返回的记忆 ID 升序，取第 1、128、256、511、512、513、514、530、540 位，用小写承运商代码查 memory 路由。两种后端上，`POST /v1/context` 与 MCP `recall` 一致。基线两类各命中 5/9，后四个探针均漏召。修复后各 9/9。附加完整身份始终各 9/9。第 540 位手工更正幂等重放仍是 v2，修复后普通查询能读到 42 号月台，v1 保留，撤回后当前值消失。其他工作区查不到。以上是边界探针，不能外推总体准确率。
+- [库接口回归](../tests/memory_consolidation.rs)各写 513 条，检查唯一词、唯一词加公共词、更正、撤回和整份来源失效。唯一词计 1 条。公共词命中超过上限时计 512 条并提示截断。512 限制每类进入后续筛选的匹配记录数。宽泛查询可能访问更多索引项，另有写入与空间开销。复核展开后的单表查询、触发器及绑定参数。Python SQLite 3.53.1 对 1–32 个查询词的归纳、手工和手工限定身份三种形式共 96 个计划都使用 `oc_memory_term_lookup`。新宿主拒绝 #283 创建的嵌入测试库，退出码 1，两份 SQLite 文件摘要未变。未迁移。
+- 两种后端重放[七轮月报和六条接驳费样本](../tools/lifecycle_smoke.py)。同键并发两次更正得到同一回执，停用授权后仍为 Excel v2。按四个时点读到 65、75、75、75 元。普通交接事实遇 503 后原问答可读，重启后重试原作业，显式选中候选后才召回。重放确认、再次重启换 MCP 客户端、同工作区其他 Key 隔离、撤回后原问答仍可读。以手册固定版本和摘要提交夜班经验，夜班标记精确匹配，白班标记 `unverified`，撤回后不再返回。每个后端该流程 17 次固定成功响应和 1 次 503。另测关闭模型，后台提取报 `DEPENDENCY_UNAVAILABLE`，手工记忆仍可保存、重启后召回及撤回。
+- [偏好容量](../tests/memory_consolidation/preferences.rs)达到 256 条活动支持时，继续追加异值断言为 `superseded`，明确更正得到 v257，v256 仍能回读全部 256 条。保持既有授权、容量与冲突语义。
+
+嵌入式 [context_memory](../evals/agent/context_memory.py) 的 41 次召回检查和 6 次版本证据核对通过。256 条同值支持在默认预算下使用 1288 字节，当前 1 条引用，固定版本 256 条引用。该次普通 MCP 召回耗时约 955 毫秒，调试构建与其他回归并行，不能代表生产延迟。异值冲突、少一字节整组省略和撤回后重算通过。
+
+格式和全目标 Clippy（拒绝警告）通过。记忆归纳 26 项、初始化及证据和经验相关 21 项通过，独立服务另跑偏好子集 18 项通过。未重跑全套。下列命令使用上述版本的独立服务可执行文件 `$ANYSEEK_SERVER`。
+
+```sh
+cargo test --locked --offline -j 2 --test memory-consolidation
+cargo test --locked --offline -j 2 --test local -- initialization:: evidence_bundle:: automatic_preference_in_mixed_evidence direct_experience_uses_workspace_basis
+RUST_TEST_THREADS=1 python3 tools/anyseek_smoke.py --anyseek-binary "$ANYSEEK_SERVER" --run cargo test --locked --offline -j 2 --test memory-consolidation preferences::
+python3 evals/agent/context_memory.py --binary target/debug/origence
+```
+
+<details>
+<summary>获准提取模型的隔离复测入口</summary>
+
+先用 `cargo build --locked --bin origence` 构建。仅在明确获准后配置环境变量 `OC_EXTRACTION_BASE_URL`、`OC_EXTRACTION_MODEL` 和端点需要的 `OC_EXTRACTION_API_KEY`。端点须支持 [JSON 输出](OPERATIONS.md)。以下命令在嵌入模式向该端点提交前述 7 轮问答与 6 份原文，可能产生费用。每项作业沿用夹具 20 秒等待上限，超时需与语义错误分开记录。本轮仅以回环固定响应跑通命令。
+
+```sh
+PYTHONPATH=tools python3 - <<'PY'
+import os
+from pathlib import Path
+from lifecycle_smoke import Host, ReviewFixture, check_dates, fixture_directory, isolated_env, private_history
+
+with fixture_directory("memory-check-") as root:
+    env = isolated_env(str(root))
+    env.update(OC_ENABLE_MODELS="true", OC_EXTRACTION_BASE_URL=os.environ["OC_EXTRACTION_BASE_URL"],
+               OC_EXTRACTION_MODEL=os.environ["OC_EXTRACTION_MODEL"],
+               OC_EXTRACTION_API_KEY=os.environ.get("OC_EXTRACTION_API_KEY", ""))
+    with Host(Path("target/debug/origence").resolve(), env, "", [], ("--local",)) as host:
+        f = ReviewFixture(host, (root / "deployment-admin.key").read_text().strip())
+        private_history(f)
+        check_dates(f)
+        host.check_stderr()
+PY
+```
+
+</details>
 
 ## 起止日期和混合问答的回归
 

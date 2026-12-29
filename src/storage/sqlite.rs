@@ -102,6 +102,8 @@ use locking::LockGuard;
 pub struct SqliteStore {
     pool: Pool,
     has_derived_schema: bool,
+    // Scheduling hint only. Restarting does not affect durable job ownership.
+    last_claimed_scope: tokio::sync::Mutex<(Uuid, Uuid)>,
     #[cfg(feature = "host")]
     pub(crate) archive_dependencies: tokio::sync::Mutex<()>,
     path: PathBuf,

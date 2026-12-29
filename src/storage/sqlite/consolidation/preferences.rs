@@ -109,7 +109,8 @@ impl SqliteTx {
     /// close the old evidence interval; a different assertion stays a conflict.
     pub(crate) async fn consolidate_preference(
         &mut self,
-        claim: &PreferenceClaim,
+        claim: PreferenceClaim,
+        terms: String,
         expected: i32,
         archive: &ArchiveCitation,
     ) -> StorageResult<Option<(Uuid, MemoryRevision)>> {
@@ -142,7 +143,7 @@ impl SqliteTx {
             .create_event(RETAIN_SOURCE_KIND, &claim.fact.statement.quote, None)
             .await?;
         let revision = self
-            .consolidate_memory_facts(source, std::slice::from_ref(&claim.fact), Some(archive))
+            .consolidate_memory_facts(source, &[(claim.fact, terms)], Some(archive))
             .await?
             .pop()
             .ok_or(StorageError::NotFound)?;

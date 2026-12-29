@@ -23,70 +23,52 @@ impl JobQueue for SqliteStore {
         .execute(&mut *tx)
         .await
         .map_err(sqlite_err)?;
+        // Walk ready scopes in a ring within each priority class. The cursor
+        // changes only on a committed claim. Keep large payloads out of sorting.
+        let mut cursor = self.last_claimed_scope.lock().await;
         let claim_sql = if self.has_derived_schema {
-            "SELECT id, tenant_id, workspace_id, operation, payload, generation, run_token, \
-                    created_by, asset_id, source_event_id \
-             FROM oc_jobs INDEXED BY oc_jobs_derived_priority \
+            "SELECT tenant_id, workspace_id, id FROM oc_jobs INDEXED BY oc_jobs_derived_priority \
              WHERE state IN ('pending', 'retry_wait') AND NOT cancel_requested \
                AND (next_retry_at IS NULL OR next_retry_at <= ?) \
-             ORDER BY (operation IN ('build_derived','replan_derived')), created_at LIMIT 1"
+             ORDER BY (operation IN ('build_derived','replan_derived')), \
+                      (tenant_id, workspace_id) <= (?, ?), tenant_id, workspace_id, created_at, rowid LIMIT 1"
         } else {
-            "SELECT id, tenant_id, workspace_id, operation, payload, generation, run_token, \
-                    created_by, asset_id, source_event_id \
-             FROM oc_jobs \
+            "SELECT tenant_id, workspace_id, id FROM oc_jobs \
              WHERE state IN ('pending', 'retry_wait') AND NOT cancel_requested \
                AND (next_retry_at IS NULL OR next_retry_at <= ?) \
-             ORDER BY created_at LIMIT 1"
+             ORDER BY (tenant_id, workspace_id) <= (?, ?), tenant_id, workspace_id, created_at, rowid LIMIT 1"
         };
-        let row: Option<(
-            Uuid,
-            Uuid,
-            Uuid,
-            String,
-            String,
-            i64,
-            i64,
-            Uuid,
-            Option<Uuid>,
-            Option<Uuid>,
-        )> = sqlite_db::query_as(claim_sql)
+        let row: Option<(Uuid, Uuid, Uuid)> = sqlite_db::query_as(claim_sql)
             .bind(now)
+            .bind(cursor.0)
+            .bind(cursor.1)
             .fetch_optional(&mut *tx)
             .await
             .map_err(sqlite_err)?;
-        let Some((
-            job_id,
-            tenant_id,
-            workspace_id,
-            kind,
-            payload,
-            generation,
-            run_token,
-            created_by,
-            asset,
-            source,
-        )) = row
-        else {
+        let Some((tenant_id, workspace_id, job_id)) = row else {
             tx.commit().await.map_err(sqlite_err)?;
             return Ok(None);
         };
-        // The state guard makes the claim atomic even if two workers race.
-        let claimed = sqlite_db::query(
+        let claimed: Option<(String, String, i64, i64, Uuid, Option<Uuid>, Option<Uuid>)> = sqlite_db::query_as(
             "UPDATE oc_jobs SET state = 'processing', run_token = run_token + 1, \
              attempt = attempt + 1, updated_at = ? \
-             WHERE tenant_id = ? AND workspace_id = ? AND id = ? AND state IN ('pending', 'retry_wait')",
+             WHERE tenant_id = ? AND workspace_id = ? AND id = ? AND state IN ('pending', 'retry_wait') \
+             RETURNING operation, payload, generation, run_token, created_by, asset_id, source_event_id",
         )
         .bind(now)
         .bind(tenant_id)
         .bind(workspace_id)
         .bind(job_id)
-        .execute(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(sqlite_err)?;
         tx.commit().await.map_err(sqlite_err)?;
-        if claimed.rows_affected() == 0 {
+        let Some((kind, payload, generation, run_token, created_by, asset, source)) = claimed
+        else {
             return Ok(None);
-        }
+        };
+        *cursor = (tenant_id, workspace_id);
+        drop(cursor);
         // Recovery payloads may include a complete publication plan. Decode
         // outside both the storage transaction and the async executor thread;
         // malformed JSON still reaches the Worker's ordinary failure path.
@@ -104,7 +86,7 @@ impl JobQueue for SqliteStore {
             kind,
             payload,
             generation,
-            run_token: run_token + 1,
+            run_token,
             created_by,
             asset,
             source,
