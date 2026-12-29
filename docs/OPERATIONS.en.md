@@ -307,6 +307,8 @@ For cold archive diagnostics, set `RUST_LOG=warn,origence::archive_timing=debug,
 
 For a 503, check `AnySeek temporarily unavailable` for operation, upstream status, allowlisted error code and validated request ID. A `create` with 429 `busy` points to shared provisioning pressure. Stagger first writes across hosts. Keep the same turn and idempotency key, and let the existing uploader drain. For transport errors, inspect connectivity, trust roots and readiness. For an acknowledged archive, check the extraction job at `GET /v1/jobs/{memory_job_id}` before retrying any work.
 
+On Linux check `/proc/$pid/limits` (Max open files) and `ls -U /proc/$pid/fd | wc -l` on the **index owner**. That is Origence in embedded mode and AnySeek in standalone mode. Segment rotation can transiently open more files than a sample shows. When the service reports EMFILE, pause new submissions, retain pending uploads, and check disk space and process limits. Set a measured `LimitNOFILE` for that unit, or `ulimits.nofile` in its container, restart it, check readiness, then replay the original input. In a test shell whose hard limit permits it, repeat the same load with `ulimit -Sn 4096`. Size for concurrent active collections and leave headroom. See the [measured case](VALIDATION.md#archive-operations).
+
 1. Stop Origence and AnySeek, record both versions, and back up the complete Origence data directory.
    A standalone AnySeek uses a separate data directory. Embedded AnySeek lives inside the Origence
    directory. Retain the original backup.

@@ -355,6 +355,8 @@ HTTP 错误提供安全的 x-anyseek-error-code。该日志只说明响应已准
 
 遇到归档 503，查 `AnySeek temporarily unavailable` 的操作、上游状态、白名单错误码和校验后的请求 ID。若 `create` 返回 429 `busy`，错开共享服务的首次建集合请求。保留原轮次和幂等键，让现有上传进程排空。传输异常先查连通性、证书链与就绪探针。归档已确认而提取滞后时查 `GET /v1/jobs/{memory_job_id}`，按作业状态处理。
 
+Linux 要检查**实际持有索引的进程**。嵌入模式看 Origence，独立模式看 AnySeek。用 `/proc/$pid/limits` 的 Max open files 与 `ls -U /proc/$pid/fd | wc -l` 对照，索引换段时的短时峰值可能高于采样值。确认 EMFILE 后暂停新提交，保留待投递队列，核查磁盘与进程限额。按实测为对应服务设置 `LimitNOFILE`，容器设 `ulimits.nofile`，重启并确认就绪后重放原请求。测试机硬限额允许时可在独立 shell 中用 `ulimit -Sn 4096` 复核同一负载。按同时活跃的集合数量留余量，见[实测边界](VALIDATION.md#archive-operations)。
+
 1. 停止 Origence 和配套 AnySeek，记录版本并备份完整 Origence 数据目录。独立模式另备份 AnySeek
    数据目录，嵌入模式的 AnySeek 在 Origence 目录内。保留原始备份。
 2. 用同版本在隔离环境恢复成对目录和绑定文件，再通过 API 验证按序分页、关键词、向量召回及跨 Key 隔离。
