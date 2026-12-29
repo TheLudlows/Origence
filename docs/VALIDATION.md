@@ -25,6 +25,25 @@ cargo test --locked --offline --test local -j 3 -- evidence_bundle:: session_fee
 
 Chromium 156.0.8078.79 和 Playwright 1.62.1 通过真实 Origence 与嵌入式 AnySeek，在 1440 和 390 像素宽度验证限定知识库和正式环境、混合检索降级、精确引文、Wiki 主题回读，以及回执丢失后只记录一次反馈。同工作区其他 Key 看不到该归档。部署管理员可回读反馈。Wiki 与记忆时点测试使用回环合成模型，另通过原文核验、撤回后重读、登录与导航、明暗主题和窄屏版本页浏览器回归。外部模型质量、生产数据和 Windows 控制台未在本轮验证。
 
+## 知识评审、历史版本和派生来源
+
+2026-12-29，Linux x86-64，基于 main `884e078` 的 PR #274。Rust 1.98.0、Node.js 24.22.1、Chromium 156.0.8078.79、Playwright 1.62.1，嵌入式 AnySeek `8b535a7`。以下检查通过，包括 8 项库测试、10 项集成测试、32 项 UI 测试和 2 项客户端上传测试。浏览器使用已构建的控制台和真实 HTTP 服务，模拟策略回执丢失、策略读取失败与知识库列表加载失败后重试。目录同步在新库复验冲突、重放、回滚和重启。
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --offline --all-targets -j 2 -- -D warnings
+cargo test --locked --offline --lib --test local -- knowledge_review:: wiki_compile:: graph::
+cargo build --locked --offline --bin origence
+npm --prefix ui run check
+npm --prefix ui test
+node --disable-warning=ExperimentalWarning --test tools/knowledge-upload.test.mjs
+python3 tools/knowledge_review_smoke.py --binary "$PWD/target/debug/origence"
+CHROMIUM=/usr/bin/chromium python3 tools/knowledge_review_smoke.py --binary "$PWD/target/debug/origence" --browser
+python3 tools/directory_sync_smoke.py --binary "$PWD/target/debug/origence"
+```
+
+合成新库覆盖已拒绝、准备失败和已批准后被替换的旧修订，固定历史版及原件，强制评审下恢复 Markdown，重复或竞争发布，作业恢复和来源撤回。暂停 Worker 后立即核对 Wiki 和一跳关系，失去依据的结论停止交付，独立支持的其他结论保留。Wiki 和向量排序使用回环确定性响应，图使用显式声明。未评价真实模型语义质量或业务收益，未在 Windows 本地复验。独立 AnySeek 部署及本次构建记录见 [PR #274](https://github.com/TheLudlows/Origence/pull/274)。
+
 ## 控制台 Wiki 和图谱
 
 2026-12-10，以 main `b209f577c3fdf74330a858c219ee477339e21d9e` 为基线。Linux x86-64 使用 Node.js 24.22.3、Rust 1.98.0、嵌入式 AnySeek 和新建测试库。32 项 UI 测试及 8 项定向 Rust 集成测试通过。覆盖工作空间隔离、成员与部署管理员代理鉴权、Wiki 主题前缀、环境筛选、原文固定版本和来源撤回后立即停止返回相关结果。新 SQLite 查询只读当前库和策略修订的查找表，复用两次权威快照之间的 AnySeek 原文验证。
