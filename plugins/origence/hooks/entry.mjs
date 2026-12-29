@@ -61,7 +61,7 @@ export async function run(client, upload = false) {
       output = block("Origence：无法使用当前查询配置。请检查服务地址和工作空间设置。");
       return;
     }
-    const context = { client, token, workspace, data, base, project };
+    const context = { client, token, workspace, data, base, project, evidenceBytes: env.OC_DAILY_EVIDENCE_BYTES };
     if (upload) {
       if (!data) throw new Error("plugin has no storage");
       return await uploadArchive(context, archive);
