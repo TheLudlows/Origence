@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 pub use crate::memory_timeline::{ConclusionState, Evidence, MemoryPeriod};
-pub(crate) mod indent;
+pub mod preferences;
 
 use crate::{
     error::{AppError, Result},

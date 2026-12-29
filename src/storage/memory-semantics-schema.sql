@@ -5,6 +5,15 @@ CREATE TABLE oc_memory_properties (
     FOREIGN KEY (tenant_id, workspace_id) REFERENCES oc_workspaces(tenant_id, id)
 );
 
+-- Empty preferences disable admission but retain a monotonic revocation
+-- boundary. A key rotation preserves this row, a newly issued key does not.
+CREATE TABLE oc_private_memory_preferences (
+    tenant_id BLOB NOT NULL, workspace_id BLOB NOT NULL, owner_logical_key_id BLOB NOT NULL,
+    version INTEGER NOT NULL CHECK (version > 0), preferences TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, workspace_id, owner_logical_key_id),
+    FOREIGN KEY (tenant_id, workspace_id) REFERENCES oc_workspaces(tenant_id, id)
+);
+
 -- Every topic belongs to a stable logical key. Authored topics use an authored:
 -- identity-key namespace; derived topics retain their evidence revisions.
 CREATE TABLE oc_long_term_memories (

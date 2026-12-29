@@ -1,6 +1,6 @@
 //! Private archives use AnySeek for committed turns and SQLite for live authority.
 use crate::{
-    consolidation::indent::{IndentClaim, IndentPlan, POLICY},
+    consolidation::preferences::ArchivePlan,
     context_retrieval::{ContextQuery, ContextSessionTurn},
     error::{AppError, Result},
     jobs::JobPayload,
@@ -114,30 +114,29 @@ impl Service {
         verify_native_lookup(&mut tx, session, turn, existing.as_ref()).await?;
         // Freeze consent and the target version with the first sequence
         // reservation, before native IO. Replays cannot opt old turns in.
-        let (sequence, indent) = match tx.archive_turn_binding(session, turn).await? {
+        let (sequence, preference) = match tx.archive_turn_binding(session, turn).await? {
             Some((sequence, plan)) => (
                 sequence,
-                plan.map(|value| serde_json::from_str::<IndentPlan>(&value))
+                plan.map(|value| serde_json::from_str::<ArchivePlan>(&value))
                     .transpose()
                     .map_err(|_| AppError::Invalid("invalid archive admission".into()))?,
             ),
             None if let Some(record) = &existing => (record.sequence, None),
             None => {
                 let sequence = tx.allocate_native_archive_sequence(session).await?;
-                let plan = if self.models.private_rust_indent_key == Some(domain.owner)
-                    && let Some(extraction_profile) = self.models.consolidation_extraction_profile()
+                let plan = if let Some(extraction_profile) =
+                    self.models.semantic_extraction_profile()
+                    && let policy = tx.private_preferences().await?
+                    && let Some((target, preference)) = policy.matching(&input.question)
                 {
-                    let expected_version = match IndentClaim::parse(&input.question) {
-                        Some(claim) => tx.indent_version(&claim.fact.identity).await?,
-                        None => None,
-                    };
-                    Some(IndentPlan {
+                    Some(ArchivePlan {
                         owner: domain.owner,
                         request_hash: digest.clone(),
-                        policy: POLICY.into(),
+                        policy_version: policy.version,
+                        target,
+                        expected_version: tx.preference_version(&preference.identity).await?,
                         extraction_profile,
-                        expected_version,
-                        approved: false,
+                        accepted_value: None,
                     })
                 } else {
                     None
@@ -169,8 +168,8 @@ impl Service {
         if cached.is_none() {
             let mut binding =
                 json!({"session_id":session,"turn_id":turn,"sequence":record.sequence});
-            if let Some(plan) = &indent {
-                binding["indent"] = json!(plan);
+            if let Some(plan) = &preference {
+                binding["preference"] = json!(plan);
             }
             tx.finish_command(binding).await?;
         }
@@ -211,7 +210,7 @@ impl Service {
                     Some(record.source),
                 )
                 .await?;
-                if let Some(plan) = indent {
+                if let Some(plan) = preference {
                     tx.save_consolidation_plan(job, &json!(plan)).await?;
                 }
                 (job, false)

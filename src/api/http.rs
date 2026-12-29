@@ -46,6 +46,10 @@ pub fn router_with_mcp(service: Service, config: super::McpHttpConfig) -> Router
         .route("/v1/memories/retain", post(retain_memory))
         .route("/v1/memories/private", post(save_member_memory))
         .route(
+            "/v1/memories/private/preferences",
+            get(private_preferences).post(set_private_preferences),
+        )
+        .route(
             "/v1/memories/private/{id}",
             get(member_memory).delete(withdraw_member_memory),
         )
@@ -162,6 +166,21 @@ async fn ready(State(s): State<Service>) -> impl IntoResponse {
             Json(json!({"status":"unavailable"})),
         )
     }
+}
+async fn private_preferences(State(s): State<Service>, h: HeaderMap) -> Result<impl IntoResponse> {
+    Ok(uncached_json(
+        s.private_preferences(&auth(&s, &h).await?).await?,
+    ))
+}
+async fn set_private_preferences(
+    State(s): State<Service>,
+    h: HeaderMap,
+    Json(input): Json<crate::consolidation::preferences::SetPreferences>,
+) -> Result<impl IntoResponse> {
+    Ok(uncached_json(
+        s.set_private_preferences(&auth(&s, &h).await?, key(&h)?, input)
+            .await?,
+    ))
 }
 async fn register_memory_property(
     State(s): State<Service>,

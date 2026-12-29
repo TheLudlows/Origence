@@ -3,10 +3,7 @@ use super::{
     AppError, ClaimedJob, DomainTx, JobPayload, Result, Service, SqliteTx, auth, decode, guard,
 };
 use crate::{
-    consolidation::{
-        GroundedFact,
-        indent::{IndentClaim, IndentPlan, POLICY, property},
-    },
+    consolidation::{GroundedFact, preferences::ArchivePlan},
     memory_timeline::ArchiveCitation,
     storage::{Permission, anyseek::private_archive::NativeArchiveTurn},
 };
@@ -85,60 +82,85 @@ pub(super) async fn process(
     Ok(())
 }
 
-pub(super) async fn process_indent(
+pub(super) async fn process_preference(
     service: &Service,
     claim: &ClaimedJob,
     payload: &JobPayload,
     record: &NativeArchiveTurn,
-    mut plan: IndentPlan,
+    mut plan: ArchivePlan,
 ) -> Result<()> {
     let auth = auth(claim);
     let mut tx = service.write(&auth, Permission::Write).await?;
     guard(&mut tx, claim, payload).await?;
     tx.require_member_owner(record.created_by).await?;
+    let policy = tx.private_preferences().await?;
     if plan.owner != tx.private_key_id().await?
         || plan.request_hash != record.request_hash
-        || plan.policy != POLICY
-        || service.models.private_rust_indent_key != Some(plan.owner)
-        || service.models.consolidation_extraction_profile().as_ref()
-            != Some(&plan.extraction_profile)
+        || plan.policy_version != policy.version
+        || service.models.semantic_extraction_profile().as_ref() != Some(&plan.extraction_profile)
     {
         return Err(AppError::Conflict(
             "private archive admission changed".into(),
         ));
     }
     let question = &record.body.question;
-    let (Some(preference), Some(expected)) = (IndentClaim::parse(question), plan.expected_version)
-    else {
-        tx.settle_completed(claim.job_id, "skipped", &json!({"reason":"not_eligible"}))
-            .await?;
+    let (target, preference) = policy
+        .matching(question)
+        .filter(|(target, _)| *target == plan.target)
+        .ok_or_else(|| AppError::Conflict("private preference target changed".into()))?;
+    let Some(expected) = plan.expected_version else {
+        tx.settle_completed(
+            claim.job_id,
+            "skipped",
+            &json!({"reason":"protected_identity"}),
+        )
+        .await?;
         tx.commit().await?;
         return Ok(());
     };
-    if !plan.approved {
+    if plan.accepted_value.is_none() {
         tx.commit().await?;
-        let facts = service
+        let extraction = service
             .models
-            .extract_consolidation_facts(question, &[property()])
+            .extract_semantic(&preference.request(question), &[preference.property()])
             .await?;
         tx = service.write(&auth, Permission::Write).await?;
         guard(&mut tx, claim, payload).await?;
-        if !preference.confirmed_by(&facts) {
-            tx.settle_completed(claim.job_id, "skipped", &json!({"reason":"unconfirmed"}))
-                .await?;
+        tx.require_member_owner(record.created_by).await?;
+        if tx.private_preferences().await?.version != policy.version {
+            return Err(AppError::Conflict(
+                "private preference approval changed".into(),
+            ));
+        }
+        plan.accepted_value = preference.decision(question, &extraction);
+        if plan.accepted_value.is_none() {
+            tx.settle_completed(
+                claim.job_id,
+                "needs_confirmation",
+                &json!({"reason":"unverified_statement"}),
+            )
+            .await?;
             tx.commit().await?;
             return Ok(());
         }
-        // A saved affirmative decision is bound to this immutable turn and
-        // policy. Rebuild the exact statement on retry without another call.
-        plan.approved = true;
         tx.save_consolidation_plan(claim.job_id, &json!(plan))
             .await?;
         tx.commit().await?;
         tx = service.write(&auth, Permission::Write).await?;
         guard(&mut tx, claim, payload).await?;
+        tx.require_member_owner(record.created_by).await?;
     }
-    tx.require_member_owner(record.created_by).await?;
+    if tx.private_preferences().await?.version != policy.version
+        || tx.memory_property(&preference.identity.predicate).await? != Some(preference.property())
+    {
+        return Err(AppError::Conflict(
+            "private preference approval changed".into(),
+        ));
+    }
+    let preference = plan
+        .accepted_value
+        .and_then(|value| preference.claim(question, value))
+        .ok_or_else(|| AppError::Conflict("private preference evidence changed".into()))?;
     tx.attach_native_archive_proof(record).await?;
     let archive = ArchiveCitation {
         session_id: record.session,
@@ -147,11 +169,11 @@ pub(super) async fn process_indent(
         sequence: record.sequence,
         request_hash: record.request_hash.clone(),
         field: "question".into(),
-        policy: POLICY.into(),
-        corrects_version: preference.previous.map(|_| expected),
+        policy: format!("private-preferences:v1:{}:{target}", policy.version),
+        corrects_version: preference.previous.as_ref().map(|_| expected),
     };
     if let Some((source, revision)) = tx
-        .consolidate_indent(&preference, expected, &archive)
+        .consolidate_preference(&preference, expected, &archive)
         .await?
     {
         tx.audit(

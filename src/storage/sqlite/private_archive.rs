@@ -287,7 +287,7 @@ mod host {
             turn: Uuid,
         ) -> StorageResult<Option<(i64, Option<String>)>> {
             sqlite_db::query_as(
-                "SELECT json_extract(response,'$.sequence'),json_extract(response,'$.indent')
+                "SELECT json_extract(response,'$.sequence'),json_extract(response,'$.preference')
                  FROM oc_commands WHERE tenant_id=? AND workspace_id=? AND operation='session.turn.archive'
                  AND json_extract(response,'$.session_id')=? AND json_extract(response,'$.turn_id')=?
                  ORDER BY json_extract(response,'$.sequence'),created_at LIMIT 1"

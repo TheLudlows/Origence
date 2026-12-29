@@ -42,8 +42,6 @@ fn validate_endpoint(base_url: &str) -> anyhow::Result<()> {
 
 #[derive(Clone)]
 pub struct Models {
-    #[cfg(feature = "host")]
-    pub(crate) private_rust_indent_key: Option<uuid::Uuid>,
     client: reqwest::Client,
     embedding: Option<ModelEndpoint>,
     extraction: Option<ModelEndpoint>,
@@ -102,8 +100,6 @@ impl Models {
     }
     pub fn disabled() -> Self {
         Self {
-            #[cfg(feature = "host")]
-            private_rust_indent_key: None,
             client: reqwest::Client::new(),
             embedding: None,
             extraction: None,
@@ -166,26 +162,7 @@ impl Models {
                 .context("OC_MODEL_BASE_URL is unset")
                 .and_then(validate_endpoint)?;
         }
-        let models = Self::configured_endpoints(embedding, extraction, dimension)?;
-        #[cfg(feature = "host")]
-        if let Some(key) = non_blank("OC_PRIVATE_RUST_INDENT_KEY") {
-            return models.with_private_rust_indent(
-                key.parse().context("invalid OC_PRIVATE_RUST_INDENT_KEY")?,
-            );
-        }
-        Ok(models)
-    }
-
-    /// Opt one approved logical key into the narrow archive extraction policy.
-    /// New hosts and all other keys keep the ordinary confirmation-only workflow.
-    #[cfg(feature = "host")]
-    pub fn with_private_rust_indent(mut self, logical_key: uuid::Uuid) -> anyhow::Result<Self> {
-        anyhow::ensure!(
-            !logical_key.is_nil() && self.extraction_enabled(),
-            "private Rust indentation requires a logical key and an extraction model"
-        );
-        self.private_rust_indent_key = Some(logical_key);
-        Ok(self)
+        Self::configured_endpoints(embedding, extraction, dimension)
     }
 
     /// Configures both models on a shared endpoint for library hosts.
@@ -236,8 +213,6 @@ impl Models {
                 .truncate(endpoint.base_url.trim_end_matches('/').len());
         }
         Ok(Self {
-            #[cfg(feature = "host")]
-            private_rust_indent_key: None,
             client: reqwest::Client::builder()
                 .timeout(Duration::from_secs(45))
                 .redirect(reqwest::redirect::Policy::none())

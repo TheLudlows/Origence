@@ -1,6 +1,6 @@
 use crate::fixture_keys::FixtureKeys;
-#[path = "memory_consolidation/indent.rs"]
-mod indent;
+#[path = "memory_consolidation/preferences.rs"]
+mod preferences;
 mod support;
 
 use std::sync::{
@@ -86,7 +86,7 @@ async fn stub_model() -> (Arc<Stub>, Server, Models) {
     let endpoint = stub.clone();
     let (base, server) = serve(Router::new().route(
         "/chat/completions",
-        post(move || {
+        post(move |Json(request): Json<Value>| {
             let endpoint = endpoint.clone();
             async move {
                 endpoint.calls.fetch_add(1, Ordering::SeqCst);
@@ -97,7 +97,12 @@ async fn stub_model() -> (Arc<Stub>, Server, Models) {
                 if endpoint.unavailable.load(Ordering::SeqCst) {
                     return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({})));
                 }
-                let content = endpoint.output.lock().unwrap().to_string();
+                let output = endpoint.output.lock().unwrap();
+                let content = if output.is_null() {
+                    preferences::fixture_assertion(&request).to_string()
+                } else {
+                    output.to_string()
+                };
                 (
                     StatusCode::OK,
                     Json(json!({"choices":[{"message":{"content":content}}]})),

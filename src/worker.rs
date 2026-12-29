@@ -1,4 +1,5 @@
 use crate::{
+    consolidation::preferences::sensitive,
     error::{AppError, Result},
     graph,
     jobs::{JobKind, JobPayload},
@@ -200,8 +201,16 @@ async fn extract_archive_memories(
     if claim.source != Some(record.source) {
         return Err(AppError::Conflict("archive source changed".into()));
     }
+    if sensitive(&record.body.question) || sensitive(&record.body.answer) {
+        let mut tx = service.write(&auth, Permission::Write).await?;
+        guard(&mut tx, claim, payload).await?;
+        tx.settle_completed(claim.job_id, "skipped", &json!({"reason":"sensitive"}))
+            .await?;
+        tx.commit().await?;
+        return Ok(());
+    }
     if let Some(plan) = claim.payload.get("consolidation_plan") {
-        return consolidation::process_indent(
+        return consolidation::process_preference(
             service,
             claim,
             payload,
@@ -215,6 +224,7 @@ async fn extract_archive_memories(
     let mut seen = std::collections::HashSet::new();
     let candidates: Vec<_> = memories
         .iter()
+        .filter(|content| !sensitive(content))
         .filter(|content| first_extracted_fact(&mut seen, content, claim.job_id))
         .enumerate()
         .map(

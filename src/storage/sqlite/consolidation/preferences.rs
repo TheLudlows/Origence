@@ -1,20 +1,61 @@
-//! The archive pilot shares fact revisions and withdrawal with explicit Retain.
+//! Private preference admission shares fact revisions and withdrawal with explicit Retain.
 use super::*;
 use crate::consolidation::{
     ConclusionState,
-    indent::{IndentClaim, property},
+    preferences::{PreferenceClaim, PrivatePreferences},
 };
 
 impl SqliteTx {
+    pub(crate) async fn private_preferences(&mut self) -> StorageResult<PrivatePreferences> {
+        let owner = self.private_key_id().await?;
+        let row: Option<(i32, String)> = sqlite_db::query_as(
+            "SELECT version, preferences FROM oc_private_memory_preferences
+             WHERE tenant_id=? AND workspace_id=? AND owner_logical_key_id=?",
+        )
+        .bind(self.scope.tenant_id)
+        .bind(self.scope.workspace_id)
+        .bind(owner)
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(sqlite_err)?;
+        let Some((version, preferences)) = row else {
+            return Ok(PrivatePreferences::default());
+        };
+        Ok(PrivatePreferences {
+            version,
+            preferences: serde_json::from_str(&preferences)
+                .map_err(|_| StorageError::Unavailable("invalid private preferences".into()))?,
+        })
+    }
+
+    /// Compare-and-set is performed by the service in this IMMEDIATE transaction.
+    pub(crate) async fn save_private_preferences(
+        &mut self,
+        policy: &PrivatePreferences,
+    ) -> StorageResult<()> {
+        let owner = self.private_key_id().await?;
+        sqlite_db::query(
+            "INSERT INTO oc_private_memory_preferences(tenant_id,workspace_id,owner_logical_key_id,version,preferences)
+             VALUES(?,?,?,?,?) ON CONFLICT(tenant_id,workspace_id,owner_logical_key_id)
+             DO UPDATE SET version=excluded.version,preferences=excluded.preferences"
+        )
+        .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(owner)
+        .bind(policy.version).bind(encode(&policy.preferences)?)
+        .execute(&mut *self.tx).await.map_err(sqlite_err)?;
+        self.audit(
+            "memory.private_preferences_changed",
+            owner,
+            json!({"version":policy.version,"count":policy.preferences.len()}),
+        )
+        .await
+    }
+
     /// A user-authored slot (even withdrawn) or a registered semantic asset
     /// reserves this identity. Do not treat absence of a live value as consent.
-    pub(crate) async fn indent_version(
+    pub(super) async fn unreserved_preference(
         &mut self,
         identity: &MemoryIdentity,
-    ) -> StorageResult<Option<i32>> {
-        if self.memory_property(&identity.predicate).await? != Some(property()) {
-            return Ok(None);
-        }
+    ) -> StorageResult<Option<(Uuid, String)>> {
         let owner = self.private_key_id().await?;
         let key = identity
             .key(self.scope)
@@ -37,9 +78,16 @@ impl SqliteTx {
         .fetch_one(&mut *self.tx)
         .await
         .map_err(sqlite_err)?;
-        if reserved {
+        Ok((!reserved).then_some((owner, key)))
+    }
+
+    pub(crate) async fn preference_version(
+        &mut self,
+        identity: &MemoryIdentity,
+    ) -> StorageResult<Option<i32>> {
+        let Some((owner, key)) = self.unreserved_preference(identity).await? else {
             return Ok(None);
-        }
+        };
         let Some(topic) = self.long_term_slot(&key, owner).await? else {
             return Ok(Some(0));
         };
@@ -59,14 +107,14 @@ impl SqliteTx {
 
     /// Called inside the worker's guarded IMMEDIATE transaction. Corrections
     /// close the old evidence interval; a different assertion stays a conflict.
-    pub(crate) async fn consolidate_indent(
+    pub(crate) async fn consolidate_preference(
         &mut self,
-        claim: &IndentClaim,
+        claim: &PreferenceClaim,
         expected: i32,
         archive: &ArchiveCitation,
     ) -> StorageResult<Option<(Uuid, MemoryRevision)>> {
         let identity = &claim.fact.identity;
-        if self.indent_version(identity).await? != Some(expected) {
+        if self.preference_version(identity).await? != Some(expected) {
             return Ok(None);
         }
         if expected == 0 {
@@ -84,8 +132,8 @@ impl SqliteTx {
             }) {
                 return Ok(None);
             }
-            if let Some(previous) = claim.previous
-                && !matches!(current.state, ConclusionState::Current {value} if value == previous)
+            if let Some(previous) = &claim.previous
+                && !matches!(current.state, ConclusionState::Current {value} if &value == previous)
             {
                 return Ok(None);
             }

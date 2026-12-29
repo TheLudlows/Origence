@@ -1,7 +1,7 @@
 //! Scoped source facts and durable evidence revisions for derived memories.
 use super::*;
-mod indent;
 mod member_memory;
+mod preferences;
 use crate::{
     consolidation::{Evidence, GroundedFact, MemoryRevision, MemoryView, RETAIN_SOURCE_KIND},
     long_term_memory::FactSearchRow,
@@ -309,6 +309,7 @@ impl SqliteTx {
     ) -> StorageResult<Option<MemoryView>> {
         let memory_id = topic.id;
         let current = topic.current_version;
+        let exact_version = version.is_some();
         let version = version.unwrap_or(current);
         if !(1..=current).contains(&version) {
             return Ok(None);
@@ -347,6 +348,15 @@ impl SqliteTx {
             return Err(StorageError::Unavailable(
                 "invalid long-term memory evidence count".into(),
             ));
+        }
+        // An explicit save made after an automatic assertion takes priority
+        // in current recall, even after withdrawal. Exact history is separate.
+        if !exact_version
+            && !rows.is_empty()
+            && rows.iter().all(|row| row.3.is_some())
+            && self.unreserved_preference(&topic.identity).await?.is_none()
+        {
+            return Ok(None);
         }
         let sources: BTreeSet<_> = rows.iter().map(|row| row.0).collect();
         if sources.is_empty() || !self.active_retain_sources(&sources).await? {
