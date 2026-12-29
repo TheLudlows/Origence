@@ -444,7 +444,8 @@ impl SqliteTx {
             .fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?
             .ok_or(StorageError::NotFound)?;
         let archived = self.turn_evidence(session, turn).await?;
-        self.check_archive_locators(&archived).await?;
+        self.check_archive_locators(&archived, Some(session))
+            .await?;
         Ok((source, archived))
     }
 
@@ -490,11 +491,11 @@ impl SqliteTx {
     async fn private_locator(
         &mut self,
         reference: PrivateReference,
+        owner: Uuid,
     ) -> StorageResult<PrivateLocator> {
         match reference {
             #[cfg(feature = "host")]
             PrivateReference::AuthoredMemory { memory_id, version } => {
-                let owner = self.private_key_id().await?;
                 let memory = self
                     .member_memory(memory_id, Some(owner), Some(version))
                     .await?;
@@ -511,7 +512,7 @@ impl SqliteTx {
                 as_of_ms,
             } => {
                 let view = self
-                    .long_term_memory_by_id(memory_id, Some(version), as_of_ms)
+                    .long_term_memory_for_owner(owner, memory_id, Some(version), as_of_ms)
                     .await?
                     .ok_or(StorageError::NotFound)?;
                 let mut citations = Vec::with_capacity(view.evidence.len());
@@ -544,7 +545,9 @@ impl SqliteTx {
                 session_id,
                 turn_id,
             } => {
-                self.require_private_session(session_id).await?;
+                if self.private_session_for(owner).await? != Some(session_id) {
+                    return Err(StorageError::NotFound);
+                }
                 let (source_event_id, request_hash) = self
                     .native_archive_live_proof_digest(session_id, turn_id)
                     .await?
@@ -562,6 +565,7 @@ impl SqliteTx {
     async fn resolve_references(
         &mut self,
         references: &[(UsedEvidence, Uuid)],
+        stored_session: Option<Uuid>,
     ) -> StorageResult<Vec<ArchivedEvidence>> {
         let assets: Vec<_> = references
             .iter()
@@ -572,6 +576,7 @@ impl SqliteTx {
             .collect();
         let mut batch = Self::archive_metadata(&assets);
         let mut index = 0;
+        let mut private_owner = None;
         let mut evidence = Vec::with_capacity(references.len());
         for (reference, id) in references {
             evidence.push(match reference {
@@ -586,10 +591,27 @@ impl SqliteTx {
                     reference
                         .validate()
                         .map_err(StorageError::InvalidArgument)?;
+                    // For new and pending writes only the caller's logical key
+                    // is authoritative. Internal dependency checks (including
+                    // cleanup without a caller) follow the stored turn's owner.
+                    let owner = match private_owner {
+                        Some(owner) => owner,
+                        None => {
+                            let owner = match stored_session {
+                                #[cfg(feature = "host")]
+                                Some(session) => {
+                                    self.inspection_archive_domain(session).await?.owner
+                                }
+                                _ => self.private_key_id().await?,
+                            };
+                            private_owner = Some(owner);
+                            owner
+                        }
+                    };
                     ArchivedEvidence::Private(ArchivedPrivate {
                         evidence_ref_id: *id,
                         reference: *private,
-                        locator: self.private_locator(*private).await?,
+                        locator: self.private_locator(*private, owner).await?,
                     })
                 }
             });
@@ -597,12 +619,16 @@ impl SqliteTx {
         Ok(evidence)
     }
 
-    async fn check_archive_locators(&mut self, evidence: &[ArchivedEvidence]) -> StorageResult<()> {
+    async fn check_archive_locators(
+        &mut self,
+        evidence: &[ArchivedEvidence],
+        stored_session: Option<Uuid>,
+    ) -> StorageResult<()> {
         let references: Vec<_> = evidence
             .iter()
             .map(|e| (e.reference(), e.evidence_ref_id()))
             .collect();
-        if self.resolve_references(&references).await? != evidence {
+        if self.resolve_references(&references, stored_session).await? != evidence {
             return Err(StorageError::NotFound);
         }
         Ok(())
@@ -639,7 +665,7 @@ impl SqliteTx {
             .cloned()
             .map(|r| (r, Uuid::new_v4()))
             .collect();
-        let evidence = self.resolve_references(&references).await?;
+        let evidence = self.resolve_references(&references, None).await?;
         self.authorize_archive_evidence(&evidence).await?;
         Ok(evidence)
     }
@@ -651,7 +677,7 @@ impl SqliteTx {
         &mut self,
         evidence: &[ArchivedEvidence],
     ) -> StorageResult<()> {
-        self.check_archive_locators(evidence).await?;
+        self.check_archive_locators(evidence, None).await?;
         self.authorize_archive_evidence(evidence).await
     }
 

@@ -1045,9 +1045,11 @@ async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
         peer.call(&token, None, archive, wrong).await.unwrap_err()["message"],
         "NOT_FOUND: resource not found"
     );
-    peer.call(&token, None, archive, dated(observed))
+    let dated_turn = peer
+        .call(&token, None, archive, dated(observed))
         .await
         .unwrap();
+    settle_archive_extraction(&s, &owner, &dated_turn).await;
     let read = || {
         peer.call(
             &token,
@@ -1079,6 +1081,45 @@ async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
         assert!(actual.get("quote").is_none());
     }
 
+    // Cleanup has no caller key. It must validate the stored session owner,
+    // including a cited turn's dated sources, without exposing them to peers.
+    let note = s
+        .save_member_memory(
+            &owner,
+            "parser-note",
+            origence::member_memory::MemberMemoryInput {
+                identity: crate::fixture_keys::fixture_identity("parser-note"),
+                content: "Prefer Rust for Atlas parsers".into(),
+                expected_version: 0,
+            },
+        )
+        .await
+        .unwrap();
+    let supported = self::archive(
+        &s,
+        &owner,
+        session,
+        vec![
+            json!({"kind":"authored_memory","memory_id":note["memory_id"],"version":1}),
+            json!({"kind":"session_turn","session_id":session,"turn_id":observed}),
+        ],
+    )
+    .await;
+    feedback(&s, &owner, &supported, Uuid::new_v4()).await;
+    fixture.set_mode("second_statement");
+    let dependent = learn(&s, &owner, session).await;
+    let scope = Scope {
+        tenant_id: owner.tenant_id,
+        workspace_id: owner.workspace_id,
+    };
+    s.engine.relational().cleanup_plan(scope).await.unwrap();
+    let dependent_id = id(&dependent, "learning_id");
+    assert!(s.learning(&owner, dependent_id).await.is_ok());
+    assert!(matches!(
+        s.learning(&other_writer, dependent_id).await,
+        Err(AppError::NotFound)
+    ));
+
     // Retraction is observable before the cleanup worker runs.
     s.delete(
         &owner,
@@ -1089,6 +1130,15 @@ async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
     .await
     .unwrap();
     assert_eq!(read().await.unwrap(), saved);
+    assert!(matches!(
+        s.learning(&owner, dependent_id).await,
+        Err(AppError::NotFound)
+    ));
+    drain(&s).await;
+    assert!(matches!(
+        s.learning(&owner, dependent_id).await,
+        Err(AppError::NotFound)
+    ));
     assert_eq!(
         peer.call(&token, None, archive, dated(Uuid::new_v4()))
             .await
