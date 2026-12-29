@@ -93,6 +93,7 @@ pub(crate) struct ContextCandidate {
 
 pub(crate) struct ContextCandidateResult {
     pub candidates: Vec<ContextCandidate>,
+    pub knowledge_limited: bool,
     pub ranked_native: Vec<NativeRankedCandidate>,
 }
 
@@ -386,7 +387,32 @@ impl Service {
             crate::retrieval::rank::prepare_branch(&mut vectors, CONTEXT_CANDIDATE_LIMIT);
             branches.push(("vector", vectors));
         }
-        let fused = fuse_context_branches(branches, query.effective_mode == "hybrid");
+        let full_branch = branches
+            .iter()
+            .any(|(_, hits)| hits.len() == CONTEXT_CANDIDATE_LIMIT);
+        let mut fused = fuse_context_branches(branches, query.effective_mode == "hybrid");
+        let knowledge_limited =
+            route == ContextRoute::Knowledge && (full_branch || fused.len() > limit);
+        if route == ContextRoute::Knowledge && fused.len() > limit {
+            // Reserve the entire recalled revision on its first hit, in rank order.
+            // A skipped revision leaves its slots available for independent sources.
+            let mut sizes = HashMap::new();
+            for (hit, _) in &fused {
+                *sizes.entry((hit.asset_id, hit.version)).or_insert(0) += 1;
+            }
+            let mut remaining = limit;
+            let mut selected = HashMap::new();
+            fused.retain(|(hit, _)| {
+                let revision = (hit.asset_id, hit.version);
+                *selected.entry(revision).or_insert_with(|| {
+                    let Some(rest) = remaining.checked_sub(sizes[&revision]) else {
+                        return false;
+                    };
+                    remaining = rest;
+                    true
+                })
+            });
+        }
         let mut candidates = Vec::new();
         // Keep all native rank proofs for the caller. Only selected chunks need content reads.
         for (hit, origins) in fused {
@@ -421,6 +447,7 @@ impl Service {
         }
         Ok(ContextCandidateResult {
             candidates,
+            knowledge_limited,
             ranked_native,
         })
     }

@@ -366,7 +366,17 @@ async fn evidence_routes_filter_before_keyword_vector_and_hybrid_top_k() {
                 }
                 let result = bundle(&s, &a, input).await;
                 assert_eq!(result["effective_mode"], mode);
-                assert_eq!(result["warnings"], json!([]));
+                if other == "knowledge" && enabled.contains(&other) {
+                    assert_eq!(result["warnings"].as_array().unwrap().len(), 1);
+                    assert!(
+                        result["warnings"][0]
+                            .as_str()
+                            .unwrap()
+                            .starts_with("current_knowledge_limit:")
+                    );
+                } else {
+                    assert_eq!(result["warnings"], json!([]));
+                }
                 assert!(has_asset(&result, id(&target, "asset_id")), "{result}");
                 assert_eq!(items(&result).len(), enabled.len());
                 assert_eq!(accounting(&result, target_route)["candidates"], 1);
@@ -960,10 +970,27 @@ async fn recalled_clauses_are_budgeted_by_revision_and_independent_sources_survi
     let mut input = request("Rulepack", &["knowledge"]);
     let all = bundle(&s, &a, input.clone()).await;
     assert_eq!(items(&all).len(), 2);
+    let mut capped = input.clone();
+    capped["routes"][0]["limit"] = json!(1);
+    let partial = bundle(&s, &a, capped.clone()).await;
+    assert!(items(&partial).is_empty());
+    assert_eq!(accounting(&partial, "knowledge")["omitted_for_budget"], 0);
+    assert_eq!(partial["warnings"].as_array().unwrap().len(), 1);
+    assert!(
+        partial["warnings"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("current_knowledge_limit:")
+    );
+    assert_accounted(&partial);
     input["budget"] = all["used_bytes"].clone();
     assert_eq!(items(&bundle(&s, &a, input.clone()).await), items(&all));
     input["budget"] = json!(all["used_bytes"].as_u64().unwrap() - 1);
     let independent = knowledge(&s, &a, "Rulepack independent").await;
+    let allowed = bundle(&s, &a, capped).await;
+    assert!(has_asset(&allowed, id(&independent, "asset_id")));
+    assert_eq!(items(&allowed).len(), 1);
+    assert_accounted(&allowed);
     let short = bundle(&s, &a, input.clone()).await;
     assert_eq!(items(&short).len(), 1);
     assert!(has_asset(&short, id(&independent, "asset_id")));

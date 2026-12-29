@@ -14,7 +14,7 @@ use crate::{
     types::ApplicabilityLabels,
 };
 
-pub const CONTEXT_POLICY: &str = "evidence-bundle:utf8-whole-blocks:scoped-priority:v2";
+pub const CONTEXT_POLICY: &str = "evidence-bundle:utf8-whole-blocks:scoped-priority:v3";
 
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
@@ -551,17 +551,6 @@ pub(crate) fn render(bundle: &mut EvidenceBundle, candidates: Vec<EvidenceItem>)
         }
     }
     bundle.used_bytes = bundle.rendered_context.len();
-    if let Some(knowledge) = bundle
-        .routes
-        .iter()
-        .find(|r| r.route == EvidenceRoute::Knowledge)
-    {
-        if knowledge.candidates == 0 {
-            bundle.warnings.push("current_knowledge_missing: No current knowledge matched this scope. Do not infer a current rule from private history or memory.".into());
-        } else if knowledge.omitted_for_budget > 0 {
-            bundle.warnings.push("current_knowledge_budget: Current knowledge omitted for budget. Verify the complete source before applying a rule.".into());
-        }
-    }
     if bundle.omitted_conflict_groups > 0 {
         bundle.warnings.push(
             "Conflict groups omitted whole due to byte ceilings; no side was rendered alone."

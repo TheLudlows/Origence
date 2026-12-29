@@ -43,6 +43,7 @@ impl Service {
             rendered_context: String::new(), items: Vec::new(), conflicts: Vec::new(), warnings: query.warnings.clone(),
             budget: input.budget, used_bytes: 0, omitted_conflict_groups: 0, routes: Vec::new(),
         };
+        let mut knowledge_limited = false;
         let mut assets = Vec::new();
         let mut ranked_native = Vec::new();
         let mut turns = Vec::new();
@@ -75,6 +76,7 @@ impl Service {
                         ),
                     )
                     .await?;
+                    knowledge_limited |= found.knowledge_limited;
                     accounting.candidates = found.candidates.len();
                     assets.extend(found.candidates);
                     ranked_native.extend(found.ranked_native);
@@ -258,6 +260,21 @@ impl Service {
             items.splice(0..0, graph);
         }
         render(&mut bundle, items);
+        if let Some(knowledge) = bundle
+            .routes
+            .iter()
+            .find(|r| r.route == EvidenceRoute::Knowledge)
+        {
+            if knowledge_limited {
+                bundle.warnings.push("current_knowledge_limit: Current knowledge reached a candidate limit. Narrow the scope or verify complete sources before applying a rule.".into());
+            } else if knowledge.candidates == 0 {
+                bundle.warnings.push("current_knowledge_missing: No current knowledge matched this scope. Do not infer a current rule from private history or memory.".into());
+            }
+            if knowledge.omitted_for_budget > 0 {
+                bundle.warnings.push("current_knowledge_budget: Current knowledge omitted for budget. Verify the complete source before applying a rule.".into());
+            }
+        }
+
         // Accounting follows the public route order regardless of delivery priority.
         bundle.routes.sort_by_key(|r| r.route);
         Ok(bundle)
