@@ -657,6 +657,20 @@ async fn process_message_batch(
     publish_prepared(service, claim, payload, publication).await
 }
 
+// An earlier model call can outlive cancellation, revocation or withdrawal.
+// Recheck the same publication guards before sending more source material.
+// Never hold a database transaction across a model request.
+async fn guard_model_call(
+    service: &Service,
+    claim: &ClaimedJob,
+    payload: &JobPayload,
+) -> Result<()> {
+    let mut tx = service.read(&auth(claim), Permission::Write).await?;
+    guard(&mut tx, claim, payload).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 async fn prepare(
     service: &Service,
     claim: &ClaimedJob,
@@ -690,6 +704,7 @@ async fn prepare(
                     .insert("learning".into(), metadata.clone());
             }
             let embedding = if profile.is_some() {
+                guard_model_call(service, claim, payload).await?;
                 Some(service.models.embed(&chunk.content).await?)
             } else {
                 None
@@ -698,6 +713,7 @@ async fn prepare(
                 && !has_learning
                 && service.models.extraction_enabled()
             {
+                guard_model_call(service, claim, payload).await?;
                 service.models.summarize(&chunk.content).await?
             } else {
                 String::new()
@@ -732,6 +748,7 @@ async fn prepare(
         && !has_learning
         && service.models.extraction_enabled()
     {
+        guard_model_call(service, claim, payload).await?;
         Some(service.models.extract_graph(&text).await?)
     } else {
         None
