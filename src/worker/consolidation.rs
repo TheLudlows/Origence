@@ -122,7 +122,7 @@ pub(super) async fn process_preference(
         tx.commit().await?;
         let extraction = service
             .models
-            .extract_semantic(&preference.request(question), &[preference.property()])
+            .extract_preference(preference, question)
             .await?;
         tx = service.write(&auth, Permission::Write).await?;
         guard(&mut tx, claim, payload).await?;

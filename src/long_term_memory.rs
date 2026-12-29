@@ -92,7 +92,8 @@ impl SqliteTx {
                         .iter()
                         .any(|evidence| evidence.source_event_id == *source)
                 })
-            }))
+            })
+            .map(|view| view.select_support(None)))
     }
 }
 

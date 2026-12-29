@@ -141,6 +141,19 @@ pub struct RecallVersion {
 }
 
 impl MemoryView {
+    /// Current recall needs one checked quote per automatic value. Keep all
+    /// supporting events active for retraction and expose them on exact reads.
+    pub(crate) fn select_support(mut self, version: Option<i32>) -> Self {
+        if version.is_none() && self.evidence.len() > 1 {
+            let mut seen = BTreeSet::new();
+            self.evidence.reverse();
+            self.evidence
+                .retain(|e| e.archive.is_none() || seen.insert(e.statement.value.clone()));
+            self.evidence.reverse();
+        }
+        self
+    }
+
     pub(crate) fn from_evidence(
         revision: MemoryRevision,
         identity: MemoryIdentity,
@@ -430,7 +443,8 @@ impl Service {
         let result = tx
             .long_term_memory_by_id(id, query.version, query.as_of_ms.unwrap_or_else(now_ms))
             .await?
-            .ok_or(AppError::NotFound)?;
+            .ok_or(AppError::NotFound)?
+            .select_support(query.version);
         tx.commit().await?;
         Ok(result)
     }
