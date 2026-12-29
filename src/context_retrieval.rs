@@ -194,15 +194,49 @@ impl Service {
         auth: &AuthContext,
         query: &ContextQuery,
         route: ContextRoute,
-        identity: Option<&MemoryIdentity>,
-        knowledge_base_id: Option<Uuid>,
+        input: &EvidenceInput,
         limit: usize,
     ) -> Result<ContextCandidateResult> {
+        let search = async |terms: &str| {
+            self.rank_context_candidates(auth, query, route, input, limit, terms)
+                .await
+        };
+        let first = search(&query.terms).await?;
+        // No retry on errors, partial delivery, or an exhausted candidate budget.
+        if route == ContextRoute::Knowledge
+            && query.requested_mode == "keyword"
+            && first.ranked_native.is_empty()
+            && let Some(terms) = question_terms(&input.query)
+        {
+            let mut second = search(&terms).await?;
+            for item in &mut second.candidates {
+                item.retrieval_routes = vec!["keyword_question".into()];
+            }
+            return Ok(second);
+        }
+        Ok(first)
+    }
+
+    async fn rank_context_candidates(
+        &self,
+        auth: &AuthContext,
+        query: &ContextQuery,
+        route: ContextRoute,
+        input: &EvidenceInput,
+        limit: usize,
+        terms: &str,
+    ) -> Result<ContextCandidateResult> {
+        let knowledge_base_id = input
+            .knowledge_base_id
+            .filter(|_| route == ContextRoute::Knowledge);
         if !(1..=CONTEXT_CANDIDATE_LIMIT).contains(&limit) {
             return Err(AppError::Invalid("context candidate limit invalid".into()));
         }
         // A requested exact identity narrows only the Memory route.
-        let identity = identity.filter(|_| route == ContextRoute::Memory);
+        let identity = input
+            .memory_identity
+            .as_ref()
+            .filter(|_| route == ContextRoute::Memory);
         if let Some(identity) = identity {
             identity
                 .validate()
@@ -231,7 +265,7 @@ impl Service {
             }
         }
         let mut full_text_eligible = Vec::new();
-        if query.effective_mode != "vector" && !query.terms.is_empty() {
+        if query.effective_mode != "vector" && !terms.is_empty() {
             for generation in tx.full_text_generations().await? {
                 let mut ids = tx
                     .context_full_text_candidates(generation, route, identity, knowledge_base_id)
@@ -256,7 +290,7 @@ impl Service {
                         scope: scope(auth),
                         artifact_ids: Some(ids),
                         generation,
-                        search_terms: query.terms.clone(),
+                        search_terms: terms.to_owned(),
                         limit: CONTEXT_CANDIDATE_LIMIT,
                     },
                     &sources,
@@ -451,6 +485,23 @@ impl Service {
             ranked_native,
         })
     }
+}
+
+/// Only strip an anchored question frame. Keep every qualifier in the body,
+/// including dates, environments and negative terms. Never infer a route.
+fn question_terms(raw: &str) -> Option<String> {
+    let question = raw
+        .trim()
+        .strip_suffix(['?', '？'])?
+        .trim()
+        .to_ascii_lowercase();
+    let body = question
+        .strip_prefix("what is ")
+        .or_else(|| question.strip_prefix("what are "))
+        .or_else(|| question.strip_suffix("是什么"))
+        .or_else(|| question.strip_suffix("是多少"))?;
+    let terms = parsing::lexical(body);
+    (!terms.is_empty()).then_some(terms)
 }
 
 fn hit_order(a: &SearchHit, b: &SearchHit) -> std::cmp::Ordering {

@@ -489,6 +489,46 @@ async fn evidence_preserves_current_chunks_and_historical_archived_references() 
 }
 
 #[tokio::test]
+async fn keyword_questions_keep_qualifiers_and_only_retry_empty_knowledge() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = crate::support::open_service(dir.path(), Models::disabled())
+        .await
+        .unwrap();
+    let (a, _) = provision(&s, None).await;
+    let formal = knowledge(&s, &a, "The April rail fare is 32. 四月票价为 32 元。").await;
+    memory(
+        &s,
+        &a,
+        "fare",
+        "The April rail fare is 101. 四月票价为 101 元。",
+    )
+    .await;
+    for query in ["What is the April rail fare?", "四月票价是多少？"] {
+        let result = bundle(&s, &a, json!({"query":query})).await;
+        assert!(has_asset(&result, id(&formal, "asset_id")), "{result}");
+        assert_eq!(items(&result).len(), 1);
+        assert_eq!(
+            items(&result)[0]["retrieval_routes"],
+            json!(["keyword_question"])
+        );
+    }
+    for query in [
+        "What is the May rail fare?",
+        "四月夜班票价是多少？",
+        "What is not the April rail fare?",
+        "四月票价是多少",
+    ] {
+        let result = bundle(&s, &a, request(query, &["knowledge"])).await;
+        assert!(items(&result).is_empty(), "{result}");
+    }
+    let faq = knowledge(&s, &a, "What is the April rail fare? 32.").await;
+    let exact = bundle(&s, &a, json!({"query":"What is the April rail fare?"})).await;
+    assert_eq!(items(&exact).len(), 1);
+    assert!(has_asset(&exact, id(&faq, "asset_id")));
+    assert_eq!(items(&exact)[0]["retrieval_routes"], json!(["keyword"]));
+}
+
+#[tokio::test]
 async fn current_knowledge_precedes_private_history_without_rewriting_it() {
     let dir = tempfile::tempdir().unwrap();
     let s = crate::support::open_service(dir.path(), Models::disabled())

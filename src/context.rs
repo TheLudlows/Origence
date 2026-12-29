@@ -64,16 +64,7 @@ impl Service {
                 Some(kind) => {
                     let found = crate::retrieval_diagnostics::in_route(
                         route.route,
-                        self.context_candidates(
-                            auth,
-                            &query,
-                            kind,
-                            input.memory_identity.as_ref(),
-                            input
-                                .knowledge_base_id
-                                .filter(|_| kind == ContextRoute::Knowledge),
-                            route.limit,
-                        ),
+                        self.context_candidates(auth, &query, kind, &input, route.limit),
                     )
                     .await?;
                     knowledge_limited |= found.knowledge_limited;
