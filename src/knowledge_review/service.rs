@@ -223,6 +223,8 @@ impl Service {
         Ok(page)
     }
 
+    /// Earlier revisions retain their own decision and evidence, but cannot
+    /// inherit the current revision's actions or publication receipt.
     pub async fn read_knowledge_review(
         &self,
         auth: &AuthContext,
@@ -233,8 +235,9 @@ impl Service {
         let mut tx = self.read(auth, Permission::Read).await?;
         let draft = tx.knowledge_review(id).await?;
         require_reader(&mut tx, &draft).await?;
-        let can_edit = tx.review_author().await? == draft.author;
         let requested = revision.unwrap_or(draft.revision);
+        let current = requested == draft.revision;
+        let can_edit = current && tx.review_author().await? == draft.author;
         let entry = tx.review_revision(id, requested).await?;
         let (parts, next, count, evidence, evidence_stale, parser, content_sha256) =
             if let Some(prepared) = &entry.prepared {
@@ -255,15 +258,20 @@ impl Service {
                 (json!([]), None, 0, None, false, None, None)
             };
         tx.commit().await?;
-        let published = draft.state == "published";
+        let state = if current {
+            draft.state.as_str()
+        } else {
+            "superseded"
+        };
+        let published = state == "published";
         Ok(
             json!({"draft_id":draft.id,"knowledge_base_id":draft.knowledge_base_id,"author_logical_key":draft.author,
             "asset_id":draft.asset_id,"base_version":draft.base_version,"base_hash":draft.base_hash,
-            "revision":requested,"current_revision":draft.revision,"state":draft.state,"can_edit":can_edit,
+            "revision":requested,"current_revision":draft.revision,"state":state,"can_edit":can_edit,
             "document":{"title":entry.document.title,"format":entry.document.format,"has_attachment":entry.document.attachment_id.is_some(),"applicability_labels":entry.document.applicability_labels},
             "parser":parser,"original_sha256":entry.input_digest,"content_sha256":content_sha256,
             "approval_digest":entry.digest,"decision":entry.decision,"reason":entry.reason,
-            "prepare_job_id":entry.prepare_job,"publish_job_id":draft.publish_job,
+            "prepare_job_id":entry.prepare_job,"publish_job_id":current.then_some(draft.publish_job).flatten(),
             "published_asset_id":published.then_some(draft.publish_asset).flatten(),
             "published_source_event_id":published.then_some(draft.publish_source).flatten(),
             "published_file_id":published.then_some(draft.publish_file).flatten(),

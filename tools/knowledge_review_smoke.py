@@ -162,13 +162,13 @@ def exercise(host, admin, temp):
         file_id=f.read(id)['published_file_id']
         if format!='text': assert f.request(f.reader,f"/v1/files/{file_id}",raw=True)==raw
         f.member(f"/v1/assets/{asset}/restore",{"target_version":1,"expected_version":1,"reason":"fixture"},status=409)
-        current, _=f.document(format,80,marker)
-        update=f.draft(current,asset,1)['draft_id']
+        current, current_raw = f.document(format, 80, marker)
+        proposed = f.document(format, 99, marker)[0] if format == "text" else current
+        update=f.draft(proposed,asset,1)['draft_id']
         f.job(f.submit(update))
         waiting=f.read(update)
         assert waiting['evidence']['diff']['baseline']['version']==1
         assert any('100' in x['quote'] for x in waiting['evidence']['diff']['removed'])
-        assert any('80' in x['quote'] for x in waiting['evidence']['diff']['added'])
         if format=='text':
             assert f.decide(waiting,approve=False)['state']=='rejected'
             f.publish(update,status=409)
@@ -176,18 +176,43 @@ def exercise(host, admin, temp):
             f.decide(waiting,status=409)
             f.job(f.submit(update,2))
             waiting=f.read(update)
+        assert any('80' in x['quote'] for x in waiting['evidence']['diff']['added'])
         assert f.decide(waiting)['state']=='approved'
         assert reader.tool("context_search",query)['hits'][0]['version']==1
         result=f.publish(update,waiting['revision'])
         assert f.job(result)['result']['version']==2
-        assert [x['version'] for x in reader.tool("context_search",query)['hits']]==[2]
+        assert result['asset_id'] == asset
+        publication = f.read(update)
+        assert publication["published_asset_id"] == asset and publication["publish_job_id"] == result["job_id"]
+        if format == "text":
+            prior_path = f"/v1/knowledge-reviews/{update}?revision=1"
+            f.request(f.reader, prior_path, status=404)
+            prior = f.member(prior_path)
+            assert prior["state"] == "superseded" and not prior["can_edit"]
+            assert prior["decision"] == "rejected" and prior["parts"][0]["content"] == proposed["content"]
+            for field in ("publish_job_id", "published_asset_id", "published_source_event_id", "published_file_id"):
+                assert prior[field] is None, field
+        hit, = reader.tool("context_search",query)['hits']
+        assert hit['version'] == 2 and hit['source_event_id'] == publication['published_source_event_id']
         bundle=reader.tool("recall",{**query,"routes":[{"route":"knowledge"}]})
         assert '80 units' in bundle['rendered_context'] and '100 units' not in bundle['rendered_context']
+        item, = bundle["items"]
+        proof = item["provenance"]
+        assert proof["asset_id"] == asset and proof["asset_version"] == 2
+        for field in ("source_event_id", "chunk_id", "locator"):
+            assert proof[field] == hit[field], field
+        part, = publication["parts"]
+        assert proof["locator"] == part["locator"] and item["content"] == part["content"]
+        event = f.member("/v1/events/" + proof["source_event_id"])
+        original = event["content"].encode() if format == "text" else f.member("/v1/files/" + event["file_id"], raw=True)
+        assert original == current_raw
         old=reader.tool("context_get",{"asset_id":asset,"version":1})
-        assert '100 units' in old['content']
+        assert '100 units' in old['content'] and old['source_event_id'] == hits[0]['source_event_id']
+        assert old['source_event_id'] != proof['source_event_id']
         now=time.monotonic()
-        f.member('/v1/events/'+f.read(update)['published_source_event_id'],{},method="DELETE")
+        f.member('/v1/events/'+proof['source_event_id'],{},method="DELETE")
         assert reader.tool("context_search",query)['hits']==[]
+        assert reader.tool("recall",{**query,"routes":[{"route":"knowledge"}]})['items']==[]
         print(f"review {format}: withdrawal→first observed absent {(time.monotonic()-now)*1000:.0f} ms",flush=True)
         assert '100 units' in reader.tool("context_get",{"asset_id":asset,"version":1})['content']
 

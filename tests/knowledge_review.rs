@@ -377,32 +377,41 @@ async fn reviewed_publication_rechecks_policy_and_recovers_same_job() {
             "recoveryhandbook limits deliveries to 80 units",
         )
         .await;
-    let winning = room.publish(&service, changed, "winning").await;
-    let losing = room.publish(&service, stale, "losing").await;
+    let (proposal, competitor) = tokio::join!(
+        room.publish(&service, changed, "proposal"),
+        room.publish(&service, stale, "competitor")
+    );
     assert!(worker::process_next(&service).await.unwrap());
     assert!(worker::process_next(&service).await.unwrap());
-    let first_job = service
-        .job(&room.auth, id(&winning, "job_id"))
-        .await
-        .unwrap();
-    let second_job = service
-        .job(&room.auth, id(&losing, "job_id"))
-        .await
-        .unwrap();
-    assert_eq!(
-        usize::from(first_job["state"] == "completed")
-            + usize::from(second_job["state"] == "completed"),
-        1
-    );
-    assert_eq!(
-        usize::from(first_job["state"] == "superseded")
-            + usize::from(second_job["state"] == "superseded"),
-        1
-    );
-    assert_eq!(
-        service.get(&room.auth, asset, None).await.unwrap()["version"],
-        2
-    );
+    let current = service.get(&room.auth, asset, None).await.unwrap();
+    assert_eq!(current["version"], 2);
+    let mut publications = 0;
+    for (draft, receipt) in [(changed, proposal), (stale, competitor)] {
+        let job = id(&receipt, "job_id");
+        let result = service.job(&room.auth, job).await.unwrap();
+        let review = service
+            .read_knowledge_review(&room.auth, draft, None, 0)
+            .await
+            .unwrap();
+        if result["state"] == "completed" {
+            publications += 1;
+            assert_eq!(current["content"], review["parts"][0]["content"]);
+            assert_eq!(
+                current["source_event_id"],
+                review["published_source_event_id"]
+            );
+        } else {
+            assert_eq!(result["state"], "superseded");
+            assert!(review["published_source_event_id"].is_null());
+            assert!(matches!(
+                service
+                    .job_action(&room.auth, "retry-loser", job, "retry")
+                    .await,
+                Err(AppError::Conflict(_))
+            ));
+        }
+    }
+    assert_eq!(publications, 1);
     assert!(service.get(&room.auth, asset, Some(3)).await.is_err());
 
     let cancelled = room
@@ -439,10 +448,7 @@ async fn reviewed_publication_rechecks_policy_and_recovers_same_job() {
         )
         .await;
     let withdrawal = room.publish(&service, withdrawn, "withdraw-baseline").await;
-    let source = id(
-        &service.get(&room.auth, asset, None).await.unwrap(),
-        "source_event_id",
-    );
+    let source = id(&current, "source_event_id");
     service
         .delete(&room.auth, "withdraw-source", source, "event")
         .await
@@ -456,6 +462,15 @@ async fn reviewed_publication_rechecks_policy_and_recovers_same_job() {
         settled["state"].as_str(),
         Some("failed" | "superseded")
     ));
+    service.engine.shutdown().await.unwrap();
+    drop(service);
+    service = open(dir.path()).await;
+    room.auth = service.auth(&room.token).await.unwrap();
+    assert_eq!(
+        room.publish(&service, withdrawn, "withdraw-baseline").await,
+        withdrawal
+    );
+    assert!(!worker::process_next(&service).await.unwrap());
     assert!(service.get(&room.auth, asset, None).await.is_err());
     assert_eq!(
         service.get(&room.auth, asset, Some(1)).await.unwrap()["version"],
