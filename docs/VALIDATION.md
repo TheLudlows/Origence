@@ -38,7 +38,7 @@ python3 tools/anyseek_smoke.py --anyseek-binary "$PEER_TARGET/debug/anyseek_serv
 - 两个版本、两种客户端事件、两种后端共 8 次现行查询。设置 `OC_DAILY_EVIDENCE_BYTES=6400` 后，原插件完整交付 0/8，新插件 8/8。逐条核对原文、固定版本、来源事件、标签和字节位置。新插件耗时中位数 104 ms，最大 212 ms，含 Node 启动。另 8 次 `sources` 仅显示摘录及定位。默认预算仍全部拦截这些超限样本。
 - 在隔离目录实际安装插件，Codex 0.172.0-alpha.2 和 Claude Code 2.1.358 各连接两种后端。仅标注环境的双段第 2 版在 4 次回环请求中均逐字包含完整证据 JSON（3,513 字节）。固定响应只验证客户端发送内容。无授权模型，向量、混合检索及答案、模型引用、拒答、真实 token 和推理费用均未测。未验证 Windows 或生产负载。
 
-双后端各通过 6 项既有 SDK、HTTP、MCP 定向测试，覆盖指定时点的个人事实、Learning 适用条件、权限与分组交付。日常入口回归两端通过，Node 9 项、试点 Python 58 项、Rust 格式和全目标 Clippy 拒绝警告通过。以下命令复跑插件的字节边界及双后端日常入口回归，`peer` 指向固定版本的独立服务。
+6 项既有 SDK、HTTP、MCP 定向测试在两种运行配置中均通过，覆盖指定时点的个人事实、Learning 适用条件、权限与分组交付。其中使用 `open_service` 的用例连接内部夹具，只有 `open_archive_service` 随配置切换真实后端。日常入口回归两端通过，Node 9 项、试点 Python 58 项、Rust 格式和全目标 Clippy 拒绝警告通过。以下命令复跑插件的字节边界及双后端日常入口回归，`peer` 指向固定版本的独立服务。
 
 ```sh
 node --disable-warning=ExperimentalWarning --test tools/*.test.mjs
@@ -60,6 +60,37 @@ cargo test --locked --test local keyword_questions
 python3 evals/retrieval/knowledge_smoke.py --binary target/release/origence
 python3 tools/anyseek_smoke.py --anyseek-binary "$peer" --run python3 evals/retrieval/knowledge_smoke.py --binary target/release/origence
 ```
+
+<a id="worker-pressure"></a>
+
+## 单宿主多工作区与模型故障
+
+2026-12-29，冻结 #283 `b33a1c02cca679f3c9a1bf71963b4a0c68161c0c`，复核代码和工具 `67c36bac1f85ee358b8cf863acf1c4fd2f30746d`。Linux x86-64 云测试机共享 4 核 CPU 配额、16 GiB 内存，进程文件描述符软限额 16384，Rust 1.98.0、Python 3.12。Origence 用 `cargo build --locked --offline --bin origence` 构建调试版，复编译 SHA-256 均为 `66f5440cb767ec55e87b45bd4f82181e9854a3fc6d535e320fc0adef01461e06`。AnySeek 3.4.1 固定 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`，独立进程复用下文 SHA-256 为 `8bd055be…1131aa` 的本机构建。每端独立新库、单 Worker，HTTP 管理入口创建三个工作区，样本取 `evals/retrieval/corpus.jsonl` 的生产发布、回滚、备份三条合成规则，回环模型按控制信号延迟并返回固定内容。无外部模型请求。
+
+- 暂停首个摘要，在 HTTP 请求取消作业或撤回来源得到确认后放行。两个后端原先每种操作均再发 8 次该文档的模型请求，修复后均为 0 次。作业已取消、资产读取 404、另一空间入库成功。该检查覆盖失效已可见时的后续请求，不保证复核与发包之间不存在竞争。
+- 暂停 A 的第一项归档，排入 A 的另 8 项，再提交 B 入库、C 归档。放行前 1 项执行中、10 项待处理，A 每次模型调用延迟 350 毫秒。原先 A 的 8 项全在 B 和 C 之前，放行至 B/C 首次模型请求分别为嵌入 3.405/3.512 秒、独立 3.419/3.574 秒。修复后 B、C 都在 A 的下一项之前获处理，分别为 0.395/0.518、0.412/0.367 秒。
+- 两端各注入一次模型 HTTP 503 和一次实际等满 45 秒的请求超时。任务均为 `failed / DEPENDENCY_UNAVAILABLE`，日志可分辨 HTTP 状态和超时，不含测试正文标记、地址和错误响应。故障时 ready 仍通过，已发布内容可检索，其他工作区不命中。排队作业在超时后完成，故障恢复后显式重试成功。在 1 项执行中、2 项待处理时强退 Origence，原库重启后 3 项都完成，重放两份归档回执不变，MCP 原文回读一致，其他工作区查作业 404。
+
+两种模式在同机并行。每端 4 个客户端线程，24 批，每批每空间提交 1 轮归档、检索 1 次已发布规则，每 4 批每空间再入库 1 篇。无客户端重试。各端完成 72 次归档、72 次检索、18 次入库，初始三篇另计。逐批查询作业状态，最后检查三个空间最新知识和越界隔离。P95 按接口统计，单位毫秒，积压为轮询可见的未完成数，排空从全部请求返回后起算。
+
+| 模式 | 归档 / 检索 / 入库 P95 | 提交窗口秒 | 最大积压 | 排空秒 | 结束时 RSS MiB / 打开文件数 |
+| --- | --- | --- | --- | --- | --- |
+| 嵌入 | 235 / 192 / 127 | 8.63 | 16 | 0.87 | 305 / 637 |
+| 独立 | 269 / 169 / 118 | 8.26 | 14 | 0.79 | 宿主 129 / 26，AnySeek 165 / 629 |
+
+另以同样方式跑 120 批，每端 360 次归档、360 次检索和 90 次入库，无意外失败。嵌入、独立提交分别用时 50.95、51.94 秒，最大观察积压 14、13 项。排空后嵌入进程的 RSS 393 MiB、文件描述符 2803 个，独立宿主 131 MiB、27 个，独立 AnySeek 267 MiB、2796 个。空闲 15 秒后三者句柄数未下降。仅重启 Origence，复查每端 450 项均为已完成，最新文档可查且范围隔离。嵌入进程句柄数降至 127，独立 AnySeek 仍有 2792 个。应监控持有索引的进程并预留句柄余量，本次短测无法判定长期变化。
+
+轮转利用原有活动任务索引，数据库结构未变。领取时须检查当前优先级的活动行。单独用 Python SQLite 3.53.1 内存库、3 空间均分、每项 1 KiB 负载比较 11 次选取的中位数，在 1000、10000、30000 项就绪时分别约 0.22、2.72、25.73 毫秒，原全局 FIFO 约 0.003 毫秒。仅测选择语句，不能推算端到端处理能力。积压大时应先降低提交速率。
+
+新增的取消和轮转测试在冻结版先失败，修复后以下 23 项通过。格式、全目标 Clippy（警告视为错误）及仅启用 SQLite 的库检查通过。手工复核两条单表选择和同事务领取更新，未新增跨表查询或外部 IO。
+
+```sh
+cargo test --locked --offline --test local -- sqlite_store:: sqlite_ledger:: storage_recovery:: \
+  invalidated_ingest_stops local_host_http_mcp_models_and_recovery pre_derivation_instance_starts \
+  http_policy_and_worker_prioritize malformed_durable_jobs archive_reservation_binds --test-threads=2
+```
+
+[归档耐久脚本](OPERATIONS.md#linux-私有归档耐久验证)用每批 4 轮、间隔 2 秒做短预检。请求 6 秒，嵌入和独立分别实测 7.971、7.749 秒。原目录 `--resume --seconds 2` 重新计时，分别 2.545、2.775 秒。四段均有强退恢复、排空及正常退出记录，均未达 2 小时。正式验收仍需最终集成精确版本双端各连续 7200 秒。旧版本时长不累计。未验证真实模型、生产容量、原生 Windows 或正式发布。
 
 <a id="archive-operations"></a>
 ## Linux 归档预留、队列与恢复

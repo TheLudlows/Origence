@@ -352,6 +352,62 @@ async fn cross_tenant_idempotency_is_isolated() {
 }
 
 #[tokio::test]
+async fn ready_workspaces_rotate_without_reordering_local_jobs_or_promoting_derived_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SqliteStore::open(dir.path().join("oc.db")).await.unwrap();
+    let mut expected = std::collections::HashMap::new();
+    let mut deferred = None;
+    for name in ["hot", "cold", "other"] {
+        let p = provision(&store, name).await;
+        let mut tx = store.begin(p.auth).await.unwrap();
+        tx.check_permission(Permission::Write).await.unwrap();
+        tx.begin_command("capture", "k", "h").await.unwrap();
+        let mut jobs = std::collections::VecDeque::new();
+        for kind in ["build_derived", "publish", "publish"] {
+            let job_id = Uuid::new_v4();
+            if kind == "build_derived" {
+                if deferred.is_some() {
+                    continue;
+                }
+                deferred = Some(job_id);
+            } else {
+                jobs.push_back(job_id);
+            }
+            tx.enqueue(WorkItem {
+                job_id,
+                kind: kind.into(),
+                payload: json!(null),
+                asset: None,
+                source: None,
+            })
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+        expected.insert(p.scope, jobs);
+    }
+    for _ in 0..2 {
+        let mut observed = std::collections::HashSet::new();
+        for _ in 0..expected.len() {
+            let claim = store.claim_next().await.unwrap().unwrap();
+            assert!(
+                observed.insert(claim.scope),
+                "one workspace monopolized the queue"
+            );
+            assert_eq!(
+                expected.get_mut(&claim.scope).unwrap().pop_front(),
+                Some(claim.job_id)
+            );
+            store.settle(claim, JobFinish::Completed).await.unwrap();
+        }
+    }
+    let last = store.claim_next().await.unwrap().unwrap();
+    assert_eq!(Some(last.job_id), deferred);
+    store.settle(last, JobFinish::Completed).await.unwrap();
+    assert!(store.claim_next().await.unwrap().is_none());
+}
+
+#[tokio::test]
 async fn retry_wait_defers_claim_until_due() {
     let dir = tempfile::tempdir().unwrap();
     let store = SqliteStore::open(dir.path().join("oc.db")).await.unwrap();

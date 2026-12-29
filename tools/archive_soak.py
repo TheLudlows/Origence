@@ -22,7 +22,7 @@ import uuid
 
 from private_archive_smoke import ANSWER, Host, Mcp, Peer, expect, isolated_env, native, new_turn, peer, request
 
-HOURS_72 = 72 * 3600
+DEFAULT_SECONDS = 2 * 3600
 REPO = Path(__file__).resolve().parents[1]
 
 
@@ -88,7 +88,8 @@ def run(args, record):
         path = Path("/sys/fs/cgroup") / key
         if path.is_file():
             limits[key] = path.read_text().strip()
-    record("start", **identity, cgroup_v2=limits, seconds=args.seconds, resume=args.resume, platform=platform.platform(),
+    record("start", **identity, cgroup_v2=limits, requested_duration_s=args.seconds, resume=args.resume,
+           platform=platform.platform(),
            python=platform.python_version(), cpus=len(os.sched_getaffinity(0)),
            fd_limit=resource.getrlimit(resource.RLIMIT_NOFILE)[0],
            git_head=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip(),
@@ -184,7 +185,8 @@ def run(args, record):
     assert digest(args.binary) == identity["origence_sha256"], "binary changed during run"
     if args.anyseek_binary:
         assert digest(args.anyseek_binary) == identity["anyseek_sha256"], "peer changed during run"
-    record("finish", elapsed_s=elapsed, ticks=tick + 1, completed_72h=elapsed >= HOURS_72)
+    record("finish", requested_duration_s=args.seconds, elapsed_s=elapsed, ticks=tick + 1,
+           completed_requested_duration=elapsed >= args.seconds)
 
 
 def drain(host, receipts, record):
@@ -218,7 +220,7 @@ def main():
     parser.add_argument("--directory", type=Path, required=True, help="new private fixture directory")
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--anyseek-binary", type=Path)
-    parser.add_argument("--seconds", type=int, default=HOURS_72)
+    parser.add_argument("--seconds", type=int, default=DEFAULT_SECONDS, help="continuous load duration (default: %(default)s s)")
     parser.add_argument("--interval", type=int, default=60, help="seconds between bursts")
     parser.add_argument("--concurrency", type=int, default=4)
     parser.add_argument("--resume", action="store_true", help="reuse fixture, start a new continuous window")

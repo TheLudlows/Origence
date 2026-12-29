@@ -44,6 +44,7 @@ impl SqliteStore {
         let store = Self {
             pool,
             has_derived_schema,
+            last_claimed_scope: Default::default(),
             path,
             _lock: lock,
             #[cfg(feature = "host")]

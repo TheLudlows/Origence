@@ -41,7 +41,7 @@ CREATE TABLE oc_derived_dependencies (
 );
 CREATE INDEX oc_derived_dependencies_owner ON oc_derived_dependencies(tenant_id,workspace_id,library,kind,owner);
 
--- Only queued work incurs the priority index. Existing original jobs keep their
--- created_at order; planners and compilers are considered after ordinary work.
+-- Only queued work incurs the priority index. Ordinary work precedes planners
+-- and compilers. Within each priority class, created_at orders each workspace.
 CREATE INDEX oc_jobs_derived_priority ON oc_jobs((operation IN ('build_derived','replan_derived')), created_at)
 WHERE state IN ('pending','retry_wait') AND NOT cancel_requested;

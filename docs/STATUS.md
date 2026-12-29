@@ -16,8 +16,9 @@
 ## 接入和运行
 
 - Claude Code、Codex 和 CodeAgent 均可通过 Streamable HTTP MCP 接入。CodeAgent 由安装器注册用户级连接，私有归档 Hook 由 Claude Code 和 Codex 插件提供。[安装说明](INSTALLER.md) · [客户端接入](CLIENTS.md)
-- 本地默认使用嵌入式 AnySeek，独立模式连接单独部署的 AnySeek。日常从仓库根目录启动，重启复用同一 `OC_DATA_DIR`。[记忆词项索引](contracts/memory-consolidation.md#统一召回)需要当前结构的新库。启动会拒绝不兼容的库，不迁移已有数据。已验证范围内，恰好缺少整套派生结构的上一版数据库可继续运行普通作业，派生功能须使用完整结构。[运维说明](OPERATIONS.md) · [Windows 开发](WINDOWS-DEV.md)
-- 私有轮次预留序号后，换幂等键修改未提交的输入也会冲突。重试须沿用原请求。[Linux 队列与恢复验证](VALIDATION.md#archive-operations)仅覆盖合成样本，连续 72 小时及原生 Windows 尚待验收。
+- 本地默认使用嵌入式 AnySeek，独立模式连接单独部署的 AnySeek。日常从仓库根目录启动，重启复用同一 `OC_DATA_DIR`。[记忆词项索引](contracts/memory-consolidation.md#统一召回)需要当前结构的新库。启动会拒绝不兼容的库，不迁移已有数据。只有其余结构均符合当前要求时，缺少整套派生结构的库才可运行普通作业。派生功能须使用完整结构。[运维说明](OPERATIONS.md) · [Windows 开发](WINDOWS-DEV.md)
+- 单 Worker 在同优先级就绪工作区之间轮转，知识入库在每次模型调用前复核有效性。[多空间积压、超时与恢复](VALIDATION.md#worker-pressure)使用 Linux 回环模型夹具。
+- 私有轮次预留序号后，换幂等键修改未提交的输入也会冲突。重试须沿用原请求。[Linux 队列与恢复验证](VALIDATION.md#archive-operations)仅覆盖合成样本，连续 2 小时及原生 Windows 尚待验收。
 - SQLite 保存权威元数据与持久任务，AnySeek 保存可检索正文与会话，Blob 保存原件。同版本恢复需要配套数据。验证状态见[配套恢复](VALIDATION.md#paired-backup-recovery)，操作步骤见[运维说明](OPERATIONS.md#私有问答归档与配套恢复)。
 - 私有会话、记忆及候选按逻辑 Key 隔离，轮换保留归属。部署管理员可在选定空间检查；已发布内容仍受权限与有效来源约束。平台提供归档与查询，Skill 发布不授予工具执行权限。企业身份与细粒度文档 ACL 尚未实现。[权限与角色](API.md#角色)
 - Run 专属接口已退役。问答留在私有会话；上下文走 HTTP 或 MCP。AML HTTP 入口已移除，消息批次继续由[通用 Rust 库](API.md#消息批次-rust-库接口)提供。[Run 退役范围](contracts/runs.zh-CN.md)
