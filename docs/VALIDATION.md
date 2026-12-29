@@ -43,6 +43,38 @@ python3 tools/anyseek_smoke.py --anyseek-binary "$peer" --run cargo test --locke
 test "$(git rev-parse HEAD)" = "$rev"
 ```
 
+## 私有纠偏、获批方法与受管安装
+
+2026-12-29，Linux x86-64，Rust 1.98.0。基线 `1ff119d7a3160c5c589c0707ebe82e58db6b5fe8`，AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`，全程隔离新库和合成输入。修复前复现了以下问题。
+
+- 原作者能下载私有 Learning 派生的获批包，同工作区其他成员得到 `NOT_FOUND`。无会话 Learning 详情还缺少所属逻辑 Key 检查。修复后验证新成员能取获批方法、不能读原经验或用它另存候选。作者轮换 Key 后保持原权限，撤回依据会阻断双方下载。
+- 65 个不同 Learning 和轮次节点的支持链仍可完成发布。回归覆盖 64 个节点、不同路径共享同一轮次、65 个节点拒绝发布及读取、用存储夹具使共享轮次来源失效后隐藏原经验。
+- 在 Linux 用 `prlimit` 限制独立 `origence-skill` 进程的文件大小，升级中断后固定记录仍指向 v1，旧文件却消失。分别在包文件和固定记录写入时触发 SIGXFSZ，检查旧版字节、离线停用、重新授权、升级与撤回。此检查未模拟断电。
+
+`ce05a5d` 使用 Codex CLI 0.172.0-alpha.2 和 Claude Code 2.1.358。按[宿主交接](../evals/skill-handoff/README.md)运行，嵌入式和独立服务均通过。脚本记录两端实际输出，用 MCP 归档后提交反馈与保留请求。提议、核验和对话只使用回环固定响应，审批使用隔离的测试管理员。排障从 Claude Code 交给 Codex，报销从 Codex 交给 Claude Code。每个场景两臂的新任务题面摘要相等，无包时原生请求未携带指令，有包时观察到对应版本。Codex 完成只读 `context_get` 并将真实工具结果送入下一次请求，Claude Code 禁用工具。单独省略 Claude Code 的嵌入式复跑也通过，数据库交接明确为 `NOT_RUN`。
+
+两端均通过原库重启、v2 → v1 → v2 新会话指令核对。离线刷新得到 `DEPENDENCY_UNAVAILABLE`。撤回 v2 后直接启动仍交付旧指令，受管刷新得到 `NOT_FOUND`，两种失败均未启动客户端。刷新后新会话不再加载该方法。v1 仍可发现但不会自动回退，撤回 Learning 事件后 v1 也拒绝下载。独立副本未变。两次回环 JSON 的 SHA-256 分别为 `524fc7a952cd7bca65ad90da4e40927fbf320c2b73c4743be4c080a3a23474fc` 和 `1cf68e93c2a60b38503559885e2d8054567cc363a181ca4fef00d0213c6fd8da`，重跑会生成新的会话与时间戳。
+
+两项独立服务回归各通过 1 项，使用相同固定提交单独编译的 AnySeek 服务端（Rust 1.99.1）。`cargo fmt --all -- --check`、`cargo clippy --locked --offline --all-targets -- -D warnings`、`cargo check --locked --offline --no-default-features --features sqlite --lib` 均通过。
+
+`RUST_TEST_THREADS=2 cargo test --locked --offline --all-targets -j 2` 通过 482 项，失败 0 项，默认忽略 11 项。另用该次输出中 `tests/anyseek.rs` 对应的默认特性测试程序（下方 `ANYSEEK_TEST`）串行补跑 8 项独立服务检查，全部通过。其余 3 项手工布局诊断、Windows、长稳和正式试点未运行。
+
+```sh
+python3 tools/anyseek_smoke.py --anyseek-binary "$PEER_TARGET/debug/anyseek_server" --run "$ANYSEEK_TEST" --ignored --test-threads=1
+python3 tools/anyseek_smoke.py --anyseek-binary "$PEER_TARGET/debug/anyseek_server" --run cargo test --locked --offline --test local learning_counts_shared_and_nested_turns
+python3 tools/anyseek_smoke.py --anyseek-binary "$PEER_TARGET/debug/anyseek_server" --run cargo test --locked --offline --test skill-workflow cli_pinned_asset_edit_review_publish_and_withdraw
+```
+
+[两臂对照](../evals/skill-handoff/README.md)复用试点的合成留出生成器，排除准备批次。本地预登记数据库排障和报销复核各 8 对，按题面批次摘要平衡顺序，预设每臂 32,768 上下文 token（含包）、1,024 输出 token、90 秒、最多两次模型请求和一次只读 `context_get`。没有独立保管人或获准的固定模型修订，授权外部模型预算为零。下列摘要仅标识本地工程预登记，正式试点须独立重新封存。
+
+| SHA-256 对象 | 摘要 |
+| --- | --- |
+| 题面 | `d0b665b05a069dcc15def8f3794e9cfb2dfdced3bba2172185f07d537757eeab` |
+| 答案承诺 | `d14b86b26bd6ca6e93512ccfc74df80ba9867e921c16c940383ca11876da189d` |
+| 预登记记录（`BLOCKED`） | `52987d349d050e8c244c34504ace876a333b9eb6c0a84151a43a07e0d39133e6` |
+
+`python3 -m unittest discover -s evals/skill-handoff` 通过 2 项，`python3 -m unittest discover -s evals/pilot` 通过 58 项。离线核对返回 `PLANNING_ONLY`，两类各 8 对均为 `NOT_RUN`。无真实模型调用或外部模型费用。实际业务成功率、重复纠正、退化、模型调用成本、人工耗时与独立签认均无结果。
+
 ## 集成候选的私有引用与宿主交接
 
 2026-12-29，Linux x86-64，Rust 1.98.0，使用隔离新库和 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。在 `da6c9fd` 的回归中，本人授权自动归纳偏好，随后归档正式知识、私有事实和原轮次的混合引用。轮换 Key 后，无调用者清理在嵌入式及独立服务上均返回 `Forbidden`。修复后按同一已验证的逻辑所有者核对会话、原事件及请求摘要。首次修复复跑发现测试在写入反馈前就取得了历史快照。改为记录反馈后检查其 ID，再比较整轮历史。
