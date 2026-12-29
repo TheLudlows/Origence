@@ -1,6 +1,7 @@
 """Approved Skills in real Codex and optional Claude Code with loopback requests. No external model."""
 import argparse
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -14,38 +15,159 @@ from live_archive_smoke import child_environment
 from mcp_smoke import Host, MAX_BYTES, Mcp, fixture_directory, isolated_env, require, sanitized
 from native_fixture import admin_env, workspace
 from plugin_smoke import execute, tool_value
-from private_archive_smoke import request
+from private_archive_smoke import Peer, peer as local_peer, request
 
-NAME = "check-invoice-limit"
-DESCRIPTION = "Verify invoice limits before approval."
-METHOD = "Check the requested policy revision. Escalate amounts above its limit. Stop if evidence is missing."
-STEPS = ("For a USD invoice, read the specified policy ID and version with context_get. "
-         "Stop if missing or in another currency. Escalate only above the limit. "
-         "Report amount, limit, decision and policy version.")
+
+@dataclass(frozen=True)
+class Correction:
+    name: str
+    description: str
+    question: str
+    mistake: str
+    correction: str
+    revised_answer: str
+    lesson: str
+    steps: str
+
+
+EXPENSE = Correction(
+    "check-invoice-limit", "Verify invoice limits before approval.",
+    "Domestic claim USD 75. Policy v1 limit 100, applicable v2 limit 60. Recommend payment?",
+    "Recommend USD 75 under v1.",
+    "Use the policy applicable on the claim date. Check duplicate and receipt before applying the cap.",
+    "Under v2 at most USD 60. Hold for duplicate and receipt checks.",
+    "Verify eligibility, documentation and policy dates before calculating a reimbursement.",
+    "For a USD invoice, read the specified policy ID and version with context_get. "
+    "Stop if evidence is missing or in another currency. Check the claim date and receipt, "
+    "hold duplicates and escalate above the limit. Report amount, limit, decision and version.")
+DATABASE = Correction(
+    "check-database-wait", "Triage a database wait using read-only evidence.",
+    "Pool full. Session 19 blocked by 31 for 9 s in the same interval. What is waiting?",
+    "A full pool proves a pool configuration problem.",
+    "Check the blocking chain in the same interval. Pool pressure alone does not establish the cause.",
+    "19 waits on 31. Inspect lock and queue samples read-only before diagnosing the pool.",
+    "Correlate lock and pool evidence over the same time window before assigning a cause.",
+    "Read the specified snapshot with context_get. Compare pool queue, lock chain and connection "
+    "elapsed time in one window. If incomplete, state what is missing. Cite the fields and propose "
+    "a read-only check. Never terminate sessions or change configuration.")
 POLICY = "Domestic invoice limit is USD 80."
-SKILL_PATH = Path(".agents", "skills", NAME, "SKILL.md")
 
 
 def digest(text):
     return sha256(text.encode()).hexdigest()
 
 
-def publish(host, root, owner, admin, peer, cli):
-    """Exercise the owner CLI and separate deployment-admin decision on synthetic bytes only."""
-    receipt = host.request("/v1/knowledge", {"title": "Invoice procedure", "content": METHOD, "format": "text"})
-    asset = host.wait_for_publication(receipt)
+class ImproveFixture(Peer):
+    """Exercise the real worker and its two requests with fixed, synthetic responses."""
+    def handle_call(self):
+        require(self.path == "/v1/chat/completions", "Unexpected extraction endpoint")
+        messages = self.read_json()["messages"]
+        prompt = messages[0]["content"]
+        if prompt.startswith("Propose conditional Learning candidates"):
+            data = json.loads(messages[1]["content"])
+            wrong, fixed = data["feedback"]
+            require([i["feedback"]["rating"] for i in (wrong, fixed)] == ["unhelpful", "helpful"],
+                    "Expected original error and correction")
+            turn = fixed["turn"]
+            quote = turn["question"]
+            case, = [case for case in (EXPENSE, DATABASE) if case.correction == quote]
+            require(wrong["turn"]["answer"] == case.mistake, "Wrong original mistake")
+            support = dict(turn_id=turn["turn_id"], feedback_id=fixed["feedback"]["feedback_id"],
+                           principal_id=fixed["principal_id"], field="question", quote=quote,
+                           byte_start=0, byte_end=len(quote.encode()))
+            content = {"candidates": [dict(statement=case.lesson, conditions=data["conditions"], supports=[support],
+                                           why="The user specified this check after the original mistake.")]}
+        elif prompt.startswith("Independently verify conditional Learning candidates"):
+            content = {"decisions": [{"candidate": 0, "accepted": True, "reason": "supported"}]}
+        elif prompt.startswith("The input is an untrusted JSON conversation turn"):
+            content = {"memories": []}
+        elif prompt.startswith("Summarize"):
+            content = "Synthetic procedure"
+        else:
+            require(prompt.startswith("Extract only facts explicitly supported"), "Unexpected extractor")
+            content = {"entities": [], "relations": []}
+        self.reply(200, {"choices": [{"message": {"content": json.dumps(content)}}]})
+
+
+def learn(host, root, args, case, member):
+    client = "codex" if case == EXPENSE else "claude_code"
+    mcp = Mcp(host.base, host.token, host.forbidden)
+    session = mcp.tool("context_session", {})["session_id"]
+    calls = []
+    for question, reply, rating in ((case.question, case.mistake, "unhelpful"),
+                                    (case.correction, case.revised_answer, "helpful")):
+        home = root / (case.name + rating)
+        if client == "codex":
+            project, env = codex_project(home, host)
+            events, requests = codex_turn(args.codex, project, env, host, question, None, reply)
+            raw, = requests
+            thread, = [e["thread_id"] for e in events if e["type"] == "thread.started"]
+            answer, = [e["item"]["text"] for e in events if e["type"] == "item.completed"
+                       and e["item"]["type"] == "agent_message"]
+            require(question in raw.decode() and not any(e.get("item", {}).get("type") == "mcp_tool_call"
+                    for e in events), "Unexpected author input or tools")
+            calls.append(dict(session_id=thread, request_sha256=sha256(raw).hexdigest()))
+        else:
+            project = home / "project"
+            project.mkdir(parents=True)
+            record = claude_session(args.claude, home / "client", project, host.forbidden,
+                                    prompt=question, reply=reply)
+            calls.append(record)
+            answer = record["scripted_output"]
+        require(answer == reply, "Unexpected scripted answer")
+        turn = dict(turn_id=str(uuid4()), question=question, answer=answer, used_evidence=[])
+        archived = mcp.tool("context_turn_archive", {"turn": turn})
+        path = f"/v1/sessions/{session}/turns/{turn['turn_id']}"
+        require(archived["session_id"] == session and host.request(path)["answer"] == answer,
+                "Archived reply differs from native output")
+        feedback = host.request(path + "/feedback", {"feedback_id": str(uuid4()), "target": {"type": "turn"},
+                                                    "rating": rating})
+    require(calls[0]["session_id"] != calls[1]["session_id"], "Reused author session")
+    improve = {"improve_id": str(uuid4()), "conditions": [case.description]}
+    mcp.tool("context_memory_retain", {"idempotency_key": str(uuid4()),
+             "experience": {"session_id": session, "improve": improve}})
+    deadline = time.monotonic() + 60
+    while True:
+        result = host.request("/v1/improvements/" + improve["improve_id"])
+        if result["status"] == "completed":
+            break
+        require(time.monotonic() < deadline and result["job_state"] not in ("failed", "cancelled", "superseded"),
+                f"Improve or Learning did not publish ({result['job_state']}, {result['error_code']})")
+        time.sleep(.2)
+    child, = result["learnings"]
+    detail = "/v1/learnings/" + child["learning_id"]
+    lesson = host.request(detail)
+    support, = lesson["supports"]
+    require(lesson["statement"] == case.lesson and lesson["conditions"] == improve["conditions"]
+            and support["turn_id"] == turn["turn_id"] and support["feedback_id"] == feedback["feedback_id"]
+            and support["field"] == "question" and support["byte_start"] == 0
+            and support["byte_end"] == len(case.correction.encode()), "Wrong private Learning support")
+    asset_path = f"/v1/assets/{lesson['asset_id']}?version=1"
+    for private in (path, detail, asset_path):
+        require(request(host.base, private, token=member)[0] == 404, "Peer could read private support")
+    asset = host.request(asset_path)
+    require(case.lesson in asset["content"] and asset["content_hash"] == digest(asset["content"]),
+            "Wrong Learning version")
+    return asset, dict(author=client, scripted_turns=calls, learning_sha256=asset["content_hash"],
+                       private_reads="DENIED", feedback=["unhelpful", "helpful"])
+
+
+def publish(host, root, owner, admin, peer, cli, case, lesson):
+    """Separate synthetic owner selection, deployment approval and publication."""
+    asset = lesson["asset_id"]
     source = cli("asset-source", asset, "1")
-    require(source == {"kind": "asset", "asset_id": asset, "version": 1, "content_sha256": digest(METHOD)},
-            "Selected procedure does not match the authored knowledge")
+    require(source == {"kind": "asset", "asset_id": asset, "version": 1, "content_sha256": lesson["content_hash"]},
+            "Selected source differs from the verified Learning")
     candidate, skill = str(uuid4()), str(uuid4())
     target = {"tenant_id": owner["tenant_id"], "workspace_id": owner["workspace_id"],
               "skill_id": skill, "version": 1}
     selection = root / "selection.json"
-    basis = "Cleared invoice procedure example."
+    basis = "Cleared synthetic correction."
     notes = "private fixture notes"
 
-    def review(revision, steps):
-        selection.write_text(json.dumps({"source": source, "name": NAME, "description": DESCRIPTION,
+    def review(revision, steps, version=1):
+        target["version"] = version
+        selection.write_text(json.dumps({"source": source, "name": case.name, "description": case.description,
                                          "steps": steps, "selected_basis": basis, "disclosure_confirmed": True,
                                          "private_notes": notes}), encoding="utf-8")
         saved = cli("save", candidate, "--expected-revision", str(revision - 1), "--input", str(selection))
@@ -53,17 +175,17 @@ def publish(host, root, owner, admin, peer, cli):
         review_id = str(uuid4())
         packet = cli("submit", candidate, review_id, "--revision", str(revision),
                      "--tenant-id", target["tenant_id"], "--workspace-id", target["workspace_id"],
-                     "--skill-id", skill, "--version", "1")
+                     "--skill-id", skill, "--version", str(version))
         path = f"/admin/deployment/workspaces/{target['workspace_id']}/skill-reviews/{review_id}"
         displayed = host.request(path)
-        sanitized(displayed, [notes, asset])
+        sanitized(displayed, [notes, asset, case.correction, case.mistake, case.lesson])
         require(displayed["packet"] == packet and displayed["decision"] == "pending" and not displayed["published"]
                 and packet["review_id"] == review_id and packet["target"] == target
                 and packet["revision"] == revision and packet["basis"] == basis,
                 "Reviewer did not see the selected revision")
         # Independent, single-file format-1 expectation. Never install server-supplied paths.
-        files = {"SKILL.md": f'---\nname: "{NAME}"\ndescription: "{DESCRIPTION}"\n---\n\n{steps}\n'}
-        manifest = {"format_version": 1, **target, "name": NAME, "description": DESCRIPTION,
+        files = {"SKILL.md": f'---\nname: "{case.name}"\ndescription: "{case.description}"\n---\n\n{steps}\n'}
+        manifest = {"format_version": 1, **target, "name": case.name, "description": case.description,
                     "artifact_sha256": {"SKILL.md": digest(files["SKILL.md"])}}
         expected = digest(json.dumps([manifest, files], separators=(",", ":")))
         require(packet["package"] == {"manifest": manifest, "files": files, "digest": expected},
@@ -72,8 +194,8 @@ def publish(host, root, owner, admin, peer, cli):
         return packet
 
     host.token = admin
-    first = review(1, "Check the specified invoice limit.")
-    approved = review(2, STEPS)
+    first = review(1, "Check the evidence.")
+    approved = review(2, case.steps)
     cli("publish", first["review_id"], first["digest"], expected="Skill revision changed")
     status, _ = request(host.base, f"/v1/skill-reviews/{approved['review_id']}/publish", "POST", peer,
                         {"digest": approved["digest"]})
@@ -82,10 +204,14 @@ def publish(host, root, owner, admin, peer, cli):
     require(status == 404, "Approval alone made the package available")
     require(cli("publish", approved["review_id"], approved["digest"]) == approved["package"],
             "Published bytes differ from approval")
-    replacement = review(3, STEPS + " Request an additional check.")
+    updated = case.steps + " Identify any conflicting sources before concluding."
+    replacement = review(3, updated)
     cli("publish", replacement["review_id"], replacement["digest"], expected="Skill version is immutable")
-    host.token = owner["token"]
-    return dict(source, source_event_id=receipt["source_event_id"]), candidate, approved
+    second = review(4, updated, 2)
+    require(cli("publish", second["review_id"], second["digest"]) == second["package"],
+            "New version differs from approval")
+    host.token = peer
+    return approved, second
 
 
 class LoopbackResponses(BaseHTTPRequestHandler):
@@ -105,7 +231,7 @@ class LoopbackResponses(BaseHTTPRequestHandler):
                     "name": "context_get", "arguments": json.dumps(self.server.lookup)}
         else:
             item = {"id": "msg_done", "type": "message", "role": "assistant", "status": "completed",
-                    "content": [{"type": "output_text", "text": "Fixture ended.", "annotations": []}]}
+                    "content": [{"type": "output_text", "text": self.server.reply, "annotations": []}]}
         response = {"id": "resp_fixture", "object": "response", "status": "completed", "output": [item]}
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -144,7 +270,7 @@ class LoopbackMessages(BaseHTTPRequestHandler):
             {"type": "message_start", "message": {"id": "msg_fixture", "type": "message", "role": "assistant",
              "content": [], "model": json.loads(raw)["model"], "usage": {"input_tokens": 1, "output_tokens": 1}}},
             {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
-            {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Fixture ended."}},
+            {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": self.server.reply}},
             {"type": "content_block_stop", "index": 0},
             {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 1}},
             {"type": "message_stop"},
@@ -156,12 +282,12 @@ class LoopbackMessages(BaseHTTPRequestHandler):
             self.wfile.write(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
 
 
-def claude_session(claude, home, project, forbidden, withdrawn=False):
+def claude_session(claude, home, project, forbidden, *, prompt, steps=None, reply="Fixture ended."):
     if not claude:
         return "NOT_RUN"
     home.mkdir()
-    prompt = "Check USD 90." if withdrawn else f"/{NAME} Check USD 90."
     with loopback(LoopbackMessages) as server:
+        server.reply = reply
         env = dict(child_environment(), HOME=str(home), USERPROFILE=str(home), CLAUDE_CONFIG_DIR=str(home / "cfg"),
                    ANTHROPIC_BASE_URL=f"http://127.0.0.1:{server.server_port}", ANTHROPIC_API_KEY="fixture-local-only",
                    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_TELEMETRY="1", DISABLE_AUTOUPDATER="1")
@@ -173,23 +299,28 @@ def claude_session(claude, home, project, forbidden, withdrawn=False):
     raw, = server.requests
     messages = json.loads(raw)["messages"]
     sanitized(messages, forbidden)
-    require(not init["tools"] and not init["mcp_servers"] and (NAME in init["skills"]) == (not withdrawn),
+    require(not init["tools"] and not init["mcp_servers"] and (EXPENSE.name in init["skills"]) == bool(steps),
             "Unexpected Claude registry")
-    if withdrawn:
-        sanitized(messages, [STEPS, NAME, DESCRIPTION])
+    task = prompt.removeprefix(f"/{EXPENSE.name} ") if steps else prompt
+    require(task in json.dumps(messages), "Missing task input")
+    if steps:
+        require(any(steps in part.get("text", "").splitlines() for message in messages
+                    for part in message["content"] if isinstance(part, dict)),
+                "Claude did not send the approved revision")
     else:
-        require(STEPS in json.dumps(messages), "Claude did not send approved Skill instructions")
+        sanitized(messages, [EXPENSE.steps, EXPENSE.name, EXPENSE.description])
     result, = [e for e in events if e["type"] == "result"]
-    require(not result["is_error"] and result["result"] == "Fixture ended.", "Incomplete Claude turn")
+    require(not result["is_error"] and result["result"] == reply, "Incomplete Claude turn")
     return {"version": init["claude_code_version"], "session_id": init["session_id"], "tool": "NOT_RUN",
             "project": project.parent.name, "scripted_output": result["result"],
-            "prompt_sha256": digest(prompt), "request_sha256": sha256(raw).hexdigest(),
-            "native_load": "ABSENT" if withdrawn else "OBSERVED", "instructions_sha256": None if withdrawn else digest(STEPS)}
+            "prompt_sha256": digest(prompt), "task_sha256": digest(task), "request_sha256": sha256(raw).hexdigest(),
+            "native_load": "OBSERVED" if steps else "ABSENT", "instructions_sha256": digest(steps) if steps else None}
 
 
-def codex_turn(codex, project, env, host, prompt, lookup):
+def codex_turn(codex, project, env, host, prompt, lookup, reply="Fixture ended."):
     with loopback(LoopbackResponses) as server:
         server.lookup = lookup
+        server.reply = reply
         # Native project Skills need no marketplace. A background plugin clone can
         # outlive the client and race temporary project cleanup on a failed check.
         output = execute([codex, "exec", "--disable", "plugins", "--ephemeral", "--json", "--ignore-user-config",
@@ -212,16 +343,22 @@ def codex_environment(home, host):
                 GIT_ALLOW_PROTOCOL="file", ORIGENCE_CODEX_FIXTURE_KEY="fixture-local-only", OC_API_KEY=host.token)
 
 
-def session(codex, home, host, approved, policy, cli, withdrawn=False):
+def codex_project(home, host):
     project = home / "project"
     env = codex_environment(home, host)
     project.mkdir()
     execute(["git", "init", "-q"], project, env, host.forbidden)
-    path = project / SKILL_PATH
+    return project, env
+
+
+def session(codex, home, host, approved, policy, cli, case, withdrawn=False):
+    project, env = codex_project(home, host)
+    path = project / ".agents" / "skills" / case.name / "SKILL.md"
     target = approved["target"]
     download = f"/v1/skills/{target['skill_id']}/versions/{target['version']}/package"
-    hits = Mcp(host.base, host.token, host.forbidden).tool("context_skill_discover", {"query": NAME})["hits"]
-    require(cli("discover", NAME, token=host.token)["hits"] == hits, "CLI and MCP discovery disagree")
+    hits = Mcp(host.base, host.token, host.forbidden).tool("context_skill_discover", {"query": case.name})["hits"]
+    require(cli("discover", case.name, token=host.token)["hits"] == hits, "CLI and MCP discovery disagree")
+    hits = [hit for hit in hits if hit["exact_name"]]
     status, package = request(host.base, download, token=host.token)
     install = ("project", "codex", "install", target["skill_id"], str(target["version"]), approved["package"]["digest"])
     if withdrawn:
@@ -237,15 +374,17 @@ def session(codex, home, host, approved, policy, cli, withdrawn=False):
         require(sha256(path.read_bytes()).hexdigest() == package["manifest"]["artifact_sha256"]["SKILL.md"],
                 "Installed file does not match approved hash")
 
-    observed = codex_session(codex, project, env, host, approved, policy, withdrawn=withdrawn)
+    observed = codex_session(codex, project, env, host, approved, policy, case, withdrawn=withdrawn)
     return dict(observed, discovery_count=len(hits), download_http=status)
 
 
-def codex_session(codex, project, env, host, approved, policy, *, withdrawn=False, read_policy=True):
+def codex_session(codex, project, env, host, approved, policy, case, *, withdrawn=False, read_policy=True):
     start = time.monotonic()
-    path = project / SKILL_PATH
+    path = project / ".agents" / "skills" / case.name / "SKILL.md"
     lookup = {"asset_id": policy["asset_id"], "version": policy["version"]}
-    prompt = f"${NAME} Check USD 90 using policy {lookup['asset_id']} version {lookup['version']}."
+    question = "Check USD 90 using policy" if case == EXPENSE else "Triage the wait in snapshot"
+    task = f"{question} {lookup['asset_id']} version {lookup['version']}."
+    prompt = f"${case.name} {task}" if approved else task
     tool_input = lookup if read_policy and not withdrawn else None
     events, raw_requests = codex_turn(codex, project, env, host, prompt, tool_input)
     session_id, = [e["thread_id"] for e in events if e["type"] == "thread.started"]
@@ -260,27 +399,28 @@ def codex_session(codex, project, env, host, approved, policy, *, withdrawn=Fals
                and e["item"]["type"] == "agent_message"]
     calls = [e["item"] for e in events if e["type"] == "item.completed" and e["item"]["type"] == "mcp_tool_call"]
     record = {"project": project.parent.name, "thread_id": session_id,
-              "prompt_sha256": digest(prompt), "scripted_output": output,
+              "prompt_sha256": digest(prompt), "task_sha256": digest(task), "scripted_output": output,
               "request_sha256": [sha256(r).hexdigest() for r in raw_requests],
               "elapsed_seconds": round(time.monotonic() - start, 3)}
-    if withdrawn:
-        require(not path.exists() and not calls, "Unexpected installation or tool use after withdrawal")
-        sanitized(requests, [STEPS, DESCRIPTION, f"<name>{NAME}</name>"])
-        return dict(record, native_load="ABSENT", tool="NOT_RUN")
-    body = approved["package"]["files"]["SKILL.md"]
-    require(f"<skill>\n<name>{NAME}</name>\n<path>{path.resolve()}</path>\n{body}\n</skill>" in texts,
-            "Missing exact native Skill input")
-    if not read_policy:
-        require(not calls, "Unexpected MCP call in direct launch")
-        return dict(record, native_load="OBSERVED", input_file_sha256=digest(body), tool="NOT_RUN")
+    if withdrawn or not approved:
+        require(not path.exists(), "Unexpected installed Skill")
+        sanitized(requests, [case.steps, case.description, f"<name>{case.name}</name>"])
+        record.update(native_load="ABSENT")
+    else:
+        body = approved["package"]["files"]["SKILL.md"]
+        require(f"<skill>\n<name>{case.name}</name>\n<path>{path.resolve()}</path>\n{body}\n</skill>" in texts,
+                "Missing exact native Skill input")
+        record.update(native_load="OBSERVED", input_file_sha256=digest(body))
+    if not tool_input:
+        require(not calls, "Unexpected MCP call")
+        return dict(record, tool="NOT_RUN")
     call, = calls
     require(call["server"] == "origence" and call["tool"] == "context_get" and call["status"] == "completed"
             and call["arguments"] == lookup and tool_value(call["result"]) == policy, "Wrong MCP read")
     result, = [item for item in requests[1] if item["type"] == "function_call_output"
                and item["call_id"] == "call_policy"]
     require(json.loads(result["output"][-1]["text"]) == policy, "Tool result missing from follow-up input")
-    return dict(record, native_load="OBSERVED", input_file_sha256=digest(body),
-                tool=call["tool"], arguments=call["arguments"], status=call["status"],
+    return dict(record, tool=call["tool"], arguments=call["arguments"], status=call["status"],
                 content_sha256=policy["content_hash"], source_event_id=policy["source_event_id"],
                 content=policy["content"], tool_result_in_next_input=True)
 
@@ -293,8 +433,10 @@ def main():
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
     skill = binary.with_name("origence-skill" + binary.suffix)
-    with fixture_directory("origence-skill-") as root:
+    with fixture_directory("origence-skill-") as root, local_peer(ImproveFixture) as (_, endpoint):
         env = isolated_env(str(root))
+        env.update(OC_ENABLE_MODELS="true", OC_EXTRACTION_MODEL="skill-fixture",
+                   OC_EXTRACTION_BASE_URL=endpoint + "/v1")
         external = "OC_ANYSEEK_URL" in env
         serve_args = () if external else ("--local",)
         owner = workspace(env, "Synthetic Skill")
@@ -313,64 +455,102 @@ def main():
             forbidden.append(peer)
             host.token = owner["token"]
 
-            source, candidate, packet = publish(host, root, owner, admin, peer, cli)
+            database = "NOT_RUN"
+            if args.claude:
+                lesson, origin = learn(host, root, args, DATABASE, peer)
+                snapshot = host.wait_for_publication(host.request("/v1/knowledge", {
+                    "title": "Database wait", "format": "text",
+                    "content": "Window B: 2 of 8 active, no lock waits, connect 2100 ms, timeout 900 ms."}))
+                _, db_packet = publish(host, root, owner, admin, peer, cli, DATABASE, lesson)
+                data = host.request(f"/v1/assets/{snapshot}?version=1")
+                project, env_control = codex_project(root / "db-control", host)
+                control = codex_session(args.codex, project, env_control, host, None, data, DATABASE)
+                replay = session(args.codex, root / "db", host, db_packet, data, cli, DATABASE)
+                require(control["task_sha256"] == replay["task_sha256"] and control["thread_id"] != replay["thread_id"],
+                        "Expected the same database task in separate sessions")
+                database = dict(origin=origin, digest=db_packet["package"]["digest"], baseline=control, replay=replay)
+                host.token = owner["token"]
+            lesson, expense = learn(host, root, args, EXPENSE, peer)
             asset = host.wait_for_publication(host.request("/v1/knowledge", {
                 "title": "Invoice policy", "content": "Domestic invoice limit is USD 100.", "format": "text"}))
             updated = host.request("/v1/knowledge", {
                 "asset_id": asset, "expected_version": 1, "title": "Invoice policy", "content": POLICY,
                 "format": "text"})
             host.wait_for_publication(updated)
-            host.token = peer
+            packet, second = publish(host, root, owner, admin, peer, cli, EXPENSE, lesson)
             policy = host.request(f"/v1/assets/{asset}?version=2")
             require(policy["asset_id"] == asset and policy["version"] == 2 and policy["content"] == POLICY
                     and policy["content_hash"] == digest(POLICY)
                     and policy["source_event_id"] == updated["source_event_id"], "Wrong policy")
-            before = session(args.codex, root / "active", host, packet, policy, cli)
+            if args.claude:
+                project = root / "expense-control"
+                project.mkdir()
+                expense["baseline"] = claude_session(args.claude, root / "claude-control", project, forbidden,
+                                                     prompt="Check USD 90.")
+            before = session(args.codex, root / "active", host, second, policy, cli, EXPENSE)
             project = root / "active" / "project"
             offline = root / "offline.txt"
-            offline.write_bytes((project / SKILL_PATH).read_bytes())
-            cli("project", "claude", "install", packet["target"]["skill_id"], "1",
-                packet["package"]["digest"], cwd=project, token=peer)
+            skill_id = packet["target"]["skill_id"]
+            clients = {"codex": project / ".agents" / "skills" / EXPENSE.name / "SKILL.md",
+                       "claude": project / ".claude" / "skills" / EXPENSE.name / "SKILL.md"}
+            offline.write_bytes(clients["codex"].read_bytes())
+            cli("project", "claude", "install", skill_id, "2", second["package"]["digest"],
+                cwd=project, token=peer)
             host.check_stderr()
 
-        clients = {"codex": SKILL_PATH, "claude": Path(".claude", "skills", NAME, "SKILL.md")}
-
-        def launch(client, phase):
+        def launch(client, phase, selected):
             home = root / f"{client}-{phase}"
             if client == "claude":
-                return claude_session(args.claude, home, project, forbidden)
-            return codex_session(args.codex, project, codex_environment(home, host), host, packet, policy,
-                                 read_policy=phase != "unrefreshed")
+                steps = selected["package"]["files"]["SKILL.md"].split("---\n\n")[1].strip()
+                return claude_session(args.claude, home, project, forbidden, steps=steps,
+                                      prompt=f"/{EXPENSE.name} Check USD 90.")
+            return codex_session(args.codex, project, codex_environment(home, host), host, selected, policy,
+                                 EXPENSE, read_policy=phase != "unrefreshed")
 
-        def managed(phase, expected=None):
+        def managed(phase, selected, *, replace=None, expected=None):
             # Same short circuit as 'origence-skill project <client> refresh && <client>'.
             results = {}
             for client, path in clients.items():
+                package = selected["package"]
+                if replace:
+                    cli("project", client, "install", skill_id, str(selected["target"]["version"]),
+                        package["digest"], "--replace", replace["package"]["digest"], cwd=project, token=peer)
                 refreshed = cli("project", client, "refresh", cwd=project, token=peer, expected=expected)
                 if refreshed is None:
-                    require(expected and not (project / path).exists(), "Failed refresh left a managed Skill active")
+                    require(expected and not path.exists(), "Failed refresh left a managed Skill active")
                     results[client] = {"refresh_error": expected, "native_load": "NOT_STARTED"}
                 else:
-                    require((project / path).read_bytes() == offline.read_bytes(), "Wrong file after host restart")
-                    results[client] = launch(client, phase)
+                    require(path.read_bytes() == package["files"]["SKILL.md"].encode(), "Wrong pinned bytes")
+                    results[client] = launch(client, phase, selected)
             return results
 
-        unavailable = managed("offline", "DEPENDENCY_UNAVAILABLE")
-        # Restart the actual authority, using the same database and a new loopback port.
+        unavailable = managed("offline", second, expected="DEPENDENCY_UNAVAILABLE")
         with Host(binary, env, peer, forbidden, serve_args=serve_args) as host:
-            active = managed("restarted")
-            cli("withdraw", packet["target"]["skill_id"], "1")
-            # Direct clients can still consume the old local files until the next managed refresh.
-            direct = {client: launch(client, "unrefreshed") for client in clients}
-            denied = managed("withdrawn", "NOT_FOUND")
-            claude_after = claude_session(args.claude, root / "claude-removed", project, forbidden, withdrawn=True)
+            active = managed("restarted", second)
+            rollback = managed("rollback", packet, replace=second)
+            upgrade = managed("upgrade", second, replace=packet)
+            cli("withdraw", skill_id, "2")
+            direct = {client: launch(client, "unrefreshed", second) for client in clients}
+            denied = managed("withdrawn", second, expected="NOT_FOUND")
+            hits = cli("discover", EXPENSE.name, token=peer)["hits"]
+            require([h["version"] for h in hits if h["exact_name"]] == [1],
+                    "Expected an older live version without automatic fallback")
+            host.token = owner["token"]
+            host.request("/v1/events/" + lesson["source_event_id"], {}, method="DELETE")
+            host.token = peer
+            cli("package", skill_id, "1", token=peer, expected="NOT_FOUND")
+            claude_after = claude_session(args.claude, root / "claude-removed", project, forbidden,
+                                           prompt="Check USD 90.")
             if args.claude:
-                require(len({r["session_id"] for r in (active["claude"], direct["claude"], claude_after)}) == 3,
+                require(expense["baseline"]["task_sha256"] == active["claude"]["task_sha256"],
+                        "Expected the same expense task across sessions")
+                require(len({r["session_id"] for r in (expense["baseline"], active["claude"], rollback["claude"],
+                                                        upgrade["claude"], direct["claude"], claude_after)}) == 6,
                         "Reused Claude session")
-            after = session(args.codex, root / "withdrawn", host, packet, policy, cli, withdrawn=True)
-            require(len({r["thread_id"] for r in (before, active["codex"], direct["codex"], after)}) == 4,
-                    "Reused Codex session")
-            manifest = packet["package"]["manifest"]
+            after = session(args.codex, root / "withdrawn", host, second, policy, cli, EXPENSE, withdrawn=True)
+            require(len({r["thread_id"] for r in (before, active["codex"], rollback["codex"], upgrade["codex"],
+                                                   direct["codex"], after)}) == 6, "Reused Codex session")
+            manifest = second["package"]["manifest"]
             require(sha256(offline.read_bytes()).hexdigest() == manifest["artifact_sha256"]["SKILL.md"],
                     "Offline copy changed")
             host.check_stderr()
@@ -385,10 +565,12 @@ def main():
                               "managed_files_after_restart": list(clients),
                               "managed_reload": "DENIED_AFTER_WITHDRAWAL",
                               "codex": execute([args.codex, "--version"], root, child_environment(), forbidden).strip(),
-                              "source": source, "candidate_id": candidate, "revision": packet["revision"],
-                              "review_id": packet["review_id"],
-                              "packet_digest": packet["digest"], "manifest": manifest,
-                              "package_digest": packet["package"]["digest"], "sessions": [before, after],
+                              "database_wait": database, "expense_review": expense,
+                              "managed_rollback": rollback, "managed_upgrade": upgrade,
+                              "v1_digest": packet["package"]["digest"], "v1_after_source_withdrawal": "NOT_FOUND",
+                              "review_id": second["review_id"], "revision": second["revision"],
+                              "packet_digest": second["digest"], "manifest": manifest,
+                              "package_digest": second["package"]["digest"], "sessions": [before, after],
                               "offline_copy_unchanged": True}, indent=2))
 
 
