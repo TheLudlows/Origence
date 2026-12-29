@@ -2,6 +2,33 @@
 
 更新于 2026-12-29。按主题保留最近一次有记录的验证。每项结果仅对应所列环境和基线。当前能力与验收缺口见 [STATUS](STATUS.md)，旧记录见[清理前的固定版本](https://github.com/TheLudlows/Origence/blob/f41e27a41c5bf57d39510e67f7a2ab98a1339c78/docs/VALIDATION.md)。
 
+## 目录增量核对与知识演进
+
+2026-12-29，Linux x86-64，Rust 1.98.0，Node.js 24.22.1，Chromium 156.0.8078.79，Playwright 1.62.1。以 #283 `b33a1c02cca679f3c9a1bf71963b4a0c68161c0c` 为基线，产品改动 `20b7926`，AnySeek 3.4.1 固定 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。隔离新库，未使用生产资料。按[手动目录同步](API.md#手动同步目录)实际读写 20 份文件，共 101,504 字节。样本含中文值班规程、同服务英文审计要求、归档说明、PDF 附件和 16 个不同子目录的同名中英交接手册。
+
+修复前已做到原样复跑零写入，但会逐件回读远端正文。下表来自回环代理对一次未变目录复跑的计数，含身份与评审策略请求。字节只计 GET 响应体。两次调试构建有并行工作负载，耗时仅为单次观察。
+
+| 后端 | 请求数 | 正文回读次数 | 响应体字节 | 耗时（秒） |
+| --- | --- | --- | --- | --- |
+| 嵌入式，基线 → 修复 | 22 → 3 | 20 → 0 | 110,744 → 3,884 | 1.306 → 0.632 |
+| 独立服务，基线 → 修复 | 22 → 3 | 20 → 0 | 110,744 → 3,884 | 1.738 → 0.299 |
+
+两种后端均检查了以下行为。复跑仍逐文件计算本地摘要，核对发布状态不代表已经巡检原文存储。修复后新导入首次读取发布回执共 32.742 / 34.119 秒，观测到的 Origence 进程峰值驻留集为 177,100 / 129,192 KiB（独立模式不含 AnySeek 服务端）。
+
+- 首次 20 份原件各发布一次，40 个 Wiki 与图谱分片均为 ready。原样复跑无写入、提取调用或分片代次变化。只改 `LedgerBridge` 中文值班规程，从华东运行组 30 分钟改为结算支持组 12 分钟。两个进程争用同一状态文件，第二个被拒绝。丢弃第一次成功受理的 HTTP 回执后重放，沿用同一资产、原来源绑定和已受理事件，仅产生 v2。仅该文档 2 个分片代次变化，新增摘要 1 次、实体提取 1 次和 Wiki 编译 2 次。
+- 损坏 PDF 更新失败，现行 v1 保留。重复提交相同坏文件仍报告原失败作业。纠正为 180 天保留期后同 ID 发布 v2，并核对下载原件字节。
+- 通过 HTTP 校验 Wiki 与一跳关系的现行版本、来源事件和原文件 UTF-8 字节区间。构建后的控制台通过真实 Chromium 登录、核验两类高亮、打开 v2 并另行上传一份归档说明的新版本。撤回值班规程 v2 后仅剩同服务独立的英文审计要求和对应一跳关系。MCP `recall` 不交付失效规程，`context_get` 仍能读取明确指定的 v1。重启后结果保持。目录复跑将撤回和控制台另行改版的两项报告为错误，余下 18 项未变，无自动重发。
+- 另用嵌入式导入 101 份不同网点文本，原样复跑仅两次目录核对，分别检查 100 和 1 项。向首批注入 HTTP 503，100 项报错，末批 1 项仍确认未变。用原状态重试后 101 项全为未变，两次均无写入，状态文件字节保持一致。
+
+Rust 格式、全目标 Clippy（拒绝警告）、UI 构建通过。以下定向 Rust 回归通过 1 + 7 项，目录脚本两种后端均通过。20 份文件与 101 份文件的实测是上述工具之外的本地扩展检查。Wiki、摘要与提取只接入本地固定响应，图谱使用原文显式声明。外部模型调用费用为零。真实模型质量、Windows、长稳和生产容量未验证。
+
+```sh
+cargo test --locked --offline --test local catalog::catalog_pages_preserve_visibility_ownership_and_rotation
+cargo test --locked --offline --test local -- knowledge_review::derived_lifecycle:: knowledge_review::wiki_derived:: knowledge_review::graph_257:: --test-threads=2
+python3 tools/directory_sync_smoke.py --binary "$PWD/target/debug/origence"
+python3 tools/anyseek_smoke.py --anyseek-binary "$PEER_TARGET/debug/anyseek_server" --run python3 tools/directory_sync_smoke.py --binary "$PWD/target/debug/origence"
+```
+
 ## 四线集成的中文问句复查
 
 2026-12-29，Linux x86-64。#277 的 `1ff119d7` 依次集成 #278 `c1cc2ac`、#279 `2033f19`、#281 `bed2b74` 和 #280 `4f98fe7`。四线合并点 `6befb69`，AnySeek 固定 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。仅在新工作区发布 S1 v1 前三份合成文档，关闭模型。原始 `corpus.jsonl` 在 #277 和当前检出的 SHA-256 均为 `5a5787d8a97fa4cf6e10fbfda2e80334e9a9a219a872329a43c5ac006faa65aa`，与 v1 历史清单不一致。已核对前三条与 v2 逐字段相同。脚本固定 #277 文件摘要，不改原题、清单及标注。
