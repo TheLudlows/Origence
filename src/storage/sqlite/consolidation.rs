@@ -237,7 +237,8 @@ impl SqliteTx {
         let Some(topic) = self.long_term_slot(&key, owner).await? else {
             return Ok(None);
         };
-        self.read_long_term_memory(topic, version, as_of_ms).await
+        self.read_long_term_memory(owner, topic, version, as_of_ms)
+            .await
     }
 
     pub(crate) async fn long_term_memory_by_id(
@@ -277,7 +278,8 @@ impl SqliteTx {
             return Ok(None);
         }
         let topic = self.decode_long_term_slot(&key, memory_id, current, &stored)?;
-        self.read_long_term_memory(topic, version, as_of_ms).await
+        self.read_long_term_memory(owner, topic, version, as_of_ms)
+            .await
     }
 
     pub(crate) async fn long_term_fact_search_rows(
@@ -315,6 +317,7 @@ impl SqliteTx {
 
     async fn read_long_term_memory(
         &mut self,
+        owner: Uuid,
         topic: TopicSlot,
         version: Option<i32>,
         as_of_ms: i64,
@@ -383,7 +386,10 @@ impl SqliteTx {
                 .transpose()
                 .map_err(invalid)?;
             if let Some(citation) = &archive {
-                self.require_private_session(citation.session_id).await?;
+                // Maintenance has no caller. Recheck against the same verified
+                // logical owner that scoped this memory lookup.
+                self.require_session_for_owner(owner, citation.session_id)
+                    .await?;
                 if !self
                     .native_archive_live_proof_digest(citation.session_id, citation.turn_id)
                     .await?

@@ -545,9 +545,7 @@ impl SqliteTx {
                 session_id,
                 turn_id,
             } => {
-                if self.private_session_for(owner).await? != Some(session_id) {
-                    return Err(StorageError::NotFound);
-                }
+                self.require_session_for_owner(owner, session_id).await?;
                 let (source_event_id, request_hash) = self
                     .native_archive_live_proof_digest(session_id, turn_id)
                     .await?

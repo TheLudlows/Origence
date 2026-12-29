@@ -110,10 +110,18 @@ impl SqliteTx {
         session: Uuid,
     ) -> StorageResult<Uuid> {
         let owner = self.private_key_id().await?;
+        self.require_session_for_owner(owner, session).await?;
+        Ok(owner)
+    }
+    pub(super) async fn require_session_for_owner(
+        &mut self,
+        owner: Uuid,
+        session: Uuid,
+    ) -> StorageResult<()> {
         if self.private_session_for(owner).await? != Some(session) {
             return Err(StorageError::NotFound);
         }
-        Ok(owner)
+        Ok(())
     }
 }
 
