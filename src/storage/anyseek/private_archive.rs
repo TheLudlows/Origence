@@ -43,7 +43,7 @@ impl NativeArchiveTurn {
             used_evidence: self
                 .evidence
                 .iter()
-                .map(|item| item.reference.clone())
+                .map(ArchivedEvidence::reference)
                 .collect(),
             evidence_use: self.body.evidence_use,
             client_thread: self.body.client_thread,

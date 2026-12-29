@@ -4,7 +4,7 @@
 
 ## 范围
 
-本契约定义从记忆、知识、Learning 和有权读取的私有会话轮次只读组装上下文的规则。Skill 包遵循独立读取契约。`Service::evidence_bundle`、HTTP `POST /v1/context` 和 MCP `recall` 共用请求字段和响应结构。省略 `routes` 时的入口默认值见 [API 说明](../API.md#evidencebundle统一上下文)。Search/resolve 保留独立契约。Guidance 仍属外部证据，无独立发布生命周期。按 AGENTS.md 的约束，当前面向新建数据库。
+本契约定义从记忆、知识、Learning 和有权读取的私有会话轮次只读组装上下文的规则。Skill 包遵循独立读取契约。`Service::evidence_bundle`、HTTP `POST /v1/context` 和 MCP `recall` 共用请求字段和响应结构。[普通 HTTP 和 Rust 请求](../API.md#evidencebundle统一上下文)省略 `routes` 时只查 memory、knowledge、learning。日常 MCP `recall` 默认加 session。指定相同路由、筛选条件和预算时，各入口共用同一决策。显式列表绝不补路由。非空 `applicability_labels` 只保留 knowledge，`knowledge_base_id` 单独使用时只限制该路。启用 session 须通过写权限预检，指定的 `session_id` 还须属于当前逻辑 Key。Search/resolve 保留独立契约。Guidance 仍属外部证据，无独立发布生命周期。按 AGENTS.md 的约束，当前面向新建数据库。
 
 工程覆盖与 Agent 效果分别验收。夹具只验证测试框架行为。在运行环境、来源绑定和任何必要的供应商、数据或费用授权核实前，真实模型运行标为 **NOT_RUN**。
 
@@ -19,7 +19,7 @@
 
 [会话归档 API](../API.md#会话归档与幂等反馈) 定义私有检索、权限与覆盖范围。
 
-向量化及原生 I/O 结束后，在新的已授权关系快照中重建全部返回候选，并在快照仍打开时渲染。提交再次核对实时角色。快照之前撤回的证据在异步清理前即不可见。快照可见性不代表事实为真，也不保证与快照之后提交的撤回线性一致。
+向量化及原生 I/O 结束后，在新的已授权关系快照中复核主路径候选，提交再次核对实时角色。可选一跳分支另行核验，随后统一渲染。快照之前撤回的证据在异步清理前即不可见。快照可见性不代表事实为真，也不保证与快照之后提交的撤回线性一致。
 
 ## 类型化来源与适用性
 
@@ -33,8 +33,9 @@
 
 已发布的 Learning 提供结论、理由和精确适用条件。原始问答和私有支持记录只对所属逻辑 Key 开放。条件同时保留于正文、条目元数据和引用来源。按调用方上下文精确匹配每个字符串条件，`caller_context_exact_match` 只代表调用方提供了这些字符串。否则适用性明确为 `unverified`。模型不解释、扩大或推断适用条件。
 
-当前归档 API 的 `used_evidence` 只接受 chunk/entity/relation。内容引用可映射为精确分块引用，会话轮次引用无法原样写回。响应、保留会话块和 API 文档明确披露此限制。调用方不能伪造分块 ID 或声称归档覆盖完整。
-归纳事实和显式保存记忆分别带 `unsupported_long_term_memory_reference` 和 `unsupported_authored_memory_reference` 标记。带日期的记忆查询使用独立上下文入口。
+在原有 `used_evidence` 中，分块、实体、关系仍提交实际支持条目及版本。私有证据的 `kind` 使用对应的来源类型。`authored_memory` 指定记忆 ID 和固定版本，`long_term_memory` 另须保留交付的 `as_of_ms`，`session_turn` 使用本人会话 ID 和原轮次 ID。服务端核验归属与当前可见性并生成定位，字段见[会话归档契约](../API.md#会话归档与幂等反馈)。引用原轮次不会自动登记原轮次使用过的其他引用。
+
+Rust 宿主可用 `UsedEvidence::from_bundle(&bundle, &["chunk:…", "turn:…:…"])` 按实际使用顺序选出已交付的证据。直接构造时使用 `UsedEvidence::Asset(AssetReference { … })` 或 `UsedEvidence::Private(PrivateReference::…)`。引用缺失、重复、类型不支持或与来源不符时整组报错。按原轮次回读引用和定位，逐项核对精确来源。交付记录或答案中的引用字符串不能证明实际使用。无法完整观察时提交 `evidence_use:"unknown"` 和空列表，自动归档沿用此方式。
 
 ## 冲突与预算契约
 
@@ -43,7 +44,9 @@
 每组冲突是不可拆分的渲染单位，包含已召回的所有候选及警告。预算不足则整组省略并报告，不能在检测到冲突后只展示一方。
 归纳事实也按主题整块保留结论、时间线及所有引用。业务时点冲突时，保留的主题列在 `conflicts`，因预算省略的主题计入 `omitted_conflict_groups`。其他时点的冲突随保留主题的时间线返回。
 
-`budget` 和每条路由的 `max_bytes` 均按实际 UTF-8 字节计算。默认总计 4000 字节，每条启用路由 20 个候选和 4000 字节。这些是中性的上限，不是学习得到的质量权重或预留比例。按记忆、知识、Learning、会话稳定轮询，超大单位被跳过，后面较小单位仍可放入。标题、条件、来源、引用标记、冲突警告和分隔符均计费。保留完整块，不切断 Unicode 字符、不产生孤立引用、不省略所选块的警告。`rendered_context` 外的响应 JSON 不占上下文预算。
+`budget` 和每条路由的 `max_bytes` 均按实际 UTF-8 字节计算。默认总计 4000 字节，每条启用路由 20 个候选和 4000 字节。按显式范围决定每轮首路。指定 `session_id` 时优先原轮次，其次是 `memory_identity` 或 `as_of_ms` 指定的记忆，其余查询先尝试现行知识。其余启用路由按记忆、知识、Learning、会话的顺序轮询。每个知识条目同一版本召回的分块及适用标签整组保留或跳过，后续独立材料仍可放入。候选上限之外的内容未经检查。标题、条件、来源、引用标记、冲突警告和分隔符均计费。保留完整块，不切断 Unicode 字符、不产生孤立引用、不省略所选块的警告。`rendered_context` 外的响应 JSON 不占上下文预算。
+
+查现行规则应仅选 knowledge 并指定适用范围。没有命中时，`warnings` 含 `current_knowledge_missing:`。因字节上限省略依据时含 `current_knowledge_budget:`。混合查询中仍可交付其他独立材料，历史或个人偏好不能补作现行依据。查原话只选 session，查偏好只选 memory，冲突时请用户确认。未从自然语言猜测任务类型。日常 current 选择器只按所选知识库和环境筛选。交付和来源提示均保留完整审批标签，使用前须核对地区等其他维度，也可通过 HTTP 或 MCP 明确指定这些维度。
 
 ## 独立 Agent 效果证据
 

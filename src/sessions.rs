@@ -5,7 +5,10 @@ use crate::{
     error::{AppError, Result},
     jobs::JobPayload,
     service::{ReadAccess, Service},
-    session::{ArchiveDomain, ArchivedTurnBody, FeedbackInput, SessionTurnInput},
+    session::{
+        ArchiveDomain, ArchivedTurnBody, FeedbackInput, PrivateReference, SessionTurnInput,
+        UsedEvidence,
+    },
     storage::{
         DomainTx, Permission, StorageError, StorageResult,
         anyseek::private_archive::{ArchiveQuery, NativeArchiveTurn},
@@ -106,11 +109,37 @@ impl Service {
             backend.native_archive_collection(domain, true).await?;
             None
         };
+        // Native reads stay outside the transaction. Replays depend on the
+        // original immutable record, even if its supporting evidence changed.
+        let mut cited_turns = Vec::new();
+        if existing.is_none() {
+            for reference in &input.used_evidence {
+                if let UsedEvidence::Private(PrivateReference::SessionTurn {
+                    session_id,
+                    turn_id,
+                }) = reference
+                {
+                    if *session_id != session || *turn_id == turn {
+                        return Err(AppError::NotFound);
+                    }
+                    let cited = backend
+                        .native_archive_read(domain, session, *turn_id)
+                        .await?
+                        .ok_or(AppError::NotFound)?;
+                    cited_turns.push((*turn_id, cited.source, cited.request_hash));
+                }
+            }
+        }
         let collection_ms = collection_started.elapsed().as_secs_f64() * 1000.0;
         let binding_started = Instant::now();
         let (mut tx, cached) = self
             .command(a, Permission::Write, "session.turn.archive", key, &request)
             .await?;
+        for (id, source, digest) in cited_turns {
+            if tx.native_archive_live_proof_digest(session, id).await? != Some((source, digest)) {
+                return Err(AppError::NotFound);
+            }
+        }
         verify_native_lookup(&mut tx, session, turn, existing.as_ref()).await?;
         // Freeze consent and the target version with the first sequence
         // reservation, before native IO. Replays cannot opt old turns in.
@@ -740,6 +769,13 @@ async fn verify_archive_proof(
             }
         }
         return Ok(true);
+    }
+    if let Some(record) = record
+        && !record.evidence.is_empty()
+    {
+        // A native CAS may already have committed when a previous write lost
+        // its receipt. No new proof or delivery may adopt withdrawn support.
+        tx.recheck_pending_evidence(&record.evidence).await?;
     }
     Ok(false)
 }
