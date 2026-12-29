@@ -2,7 +2,7 @@
 
 **简体中文** · [English](current-implementation.en.md)
 
-产品与存储边界复核基线为 main `d4867aa`（2026-11-27）。接口见 [API](../API.md)，运行与恢复见
+产品与存储边界复核基线为 [main `884e078`](https://github.com/TheLudlows/Origence/tree/884e0786ee980ccc33dccf5c38368669b2626ecb)（2026-12-29 复核）。接口见 [API](../API.md)，运行与恢复见
 [OPERATIONS](../OPERATIONS.md)，进度见 [STATUS](../STATUS.md)，验收见 [VALIDATION](../VALIDATION.md)。
 A1–A6 编号与显式锚点保留，供代码中的设计引用使用；旧方案可从 Git 历史查阅。
 首版目标与验收合同见[架构规划](agent-data-foundation.md)。
@@ -21,20 +21,19 @@ Origence 是面向智能体的统一数据底座，涵盖记忆、知识、Skill
 ```mermaid
 flowchart TD
     C[Claude Code / Codex] --> M[Streamable HTTP MCP]
-    M --> H[Origence HTTP 宿主]
-    H --> S[Service：认证、作用域、用例和证据]
-    S --> A[SQLite：权威数据、任务、发布账本]
-    S --> K[Skill：候选、选定审阅包、批准与发布]
+    M --> H[Origence HTTP host]
+    H --> S[Service authentication, scope, use cases, and evidence]
+    S --> A[SQLite authority, jobs, and publication ledger]
+    S --> K[Skill candidates, selected review packages, approval, and publication]
     K --> A
-    K --> E[显式包导出]
+    K --> E[Explicit package export]
     E --> C
-    O --> A
-    W[单 Worker] --> A
-    W --> B[Blob：原始文件]
+    W[Single Worker] --> A
+    W --> B[Blob original files]
     W --> R[RetrievalStore]
     S --> R
-    R --> F[AnySeek 共享正文、私有问答与检索]
-    W --> P[按配置调用模型与解析器]
+    R --> F[AnySeek shared text, private turn bodies, and retrieval]
+    W --> P[Configured models and parsers]
 ```
 
 HTTP 与单 Worker 共享一个 `StorageEngine`。SQLite 持有数据目录的独占 OS 锁。客户端 MCP 直连宿主的 `/mcp`，Node.js 管理界面通过 HTTP 访问服务，离线 CLI 要求独占打开。Origence 可用 Rust SDK 在进程内打开 AnySeek，也可通过 HTTP 连接独立服务。独立服务的凭据由 Origence 持有。[运行与部署](../OPERATIONS.md#anyseek-全文与向量)
@@ -132,7 +131,7 @@ AnySeek 用一组 Record 原子写入一次不可变发布的所有 chunk，其�
 控制台的线程目录使用最终归档证明事务写入的分组 ID、客户端类型和归档序号。详情读取在事务外加载 AnySeek 正文，交付前复核私有归档范围、分组、序号及来源证明。
 
 <a id="anyseek-p1-group-protocol"></a>
-#### P1 所需的 AnySeek 组协议
+#### 当前锁定版的 AnySeek 组协议
 
 固定版本的 SDK 和 HTTP 提供组替换、版本查询和同切点组读。Origence 的私有会话使用单轮和分页组读。常规发布恢复和清理也从同一切点取得组版本与完整成员。恢复按保存的原计划比对成员。清理核对先前发现的候选仍属于该组，并保护图锚。部分撤回使用读取的组版本作为 CAS，提交待撤回的精确 Record ID。后端明确返回 `group_withdrawal_unsupported` 时，以原组版本原子替换保留成员。整组清空继续使用组替换。拒绝、冲突或结果未知时沿用原有处理语义。
 
@@ -169,17 +168,16 @@ Improve 显式提案、核验并经普通知识发布 Learning，保留适用条
 工作区 writer 也可用人工确认或固定知识版本直接发布经验，走同一发布通道。
 新经验的来源事件保存标识和可见性，Worker 入库与原始来源读取共用不可变候选生成同一份文本。Improve 完成时清除提案内容，保留计数、核验决定和子任务回执。
 
-正式长期事实在 SQLite 保留版本、来源和生效时间，普通 Context 可按业务时点求值。经验召回使用当前有效的已发布 Learning。带 `as_of_ms` 的查询走普通 Context 或长期记忆接口。[长期记忆](../contracts/memory-consolidation.md)
+归纳事实在 SQLite 保留版本、来源和生效时间，普通 Context 可按业务时点求值。经验召回使用[当前逻辑 Key 可见](../../src/storage/sqlite/private_session.rs)且支持仍有效的 Learning。带 `as_of_ms` 的查询走普通 Context 或长期记忆接口。[长期记忆](../contracts/memory-consolidation.md)
 
-EvidenceBundle 对 memory、knowledge、Learning 分配独立召回与 UTF-8 字节预算；session
-默认关闭且仅当前 key 的 writer 可读。仅识别明确单值身份冲突，不推断一般文本矛盾。
+EvidenceBundle 对 memory、knowledge、Learning 分配独立召回与 UTF-8 字节预算。省略 `routes` 时 HTTP/Rust 启用这三路，MCP `recall` 另启用 session，仅当前 Key 有写权限时可读。非空 `applicability_labels` 限定为知识路由。仅识别明确单值身份冲突，不推断一般文本矛盾。
 会话引用不能伪造为现有 chunk/entity/relation 归档引用。具体规则见[记忆](../contracts/memory.md)、[学习](../contracts/learning.zh-CN.md)和[上下文](../contracts/evidence-bundle.zh-CN.md)契约。
 
 ## A4. Skill
 
 Skill 候选由调用方提交。选定经历 CLI 可根据调用方提供的方法与一个精确依据预填候选，
 例如已发布的知识或 Learning 版本。候选/修订与备注私有，所有者选定
-审阅包交付指定审阅者，批准绑定精确包与目标。发布版本引用已批准的包摘要和审阅记录，不可变，分发时重新核验来源，
+审阅包交付部署管理员，批准绑定精确包与目标。发布版本引用已批准的包摘要和审阅记录，不可变，分发时重新核验来源，
 显式导出两种客户端目录格式；原生加载与离线副本回收不属于导出证明。
 细节见 [Skill 契约](../contracts/skills.zh-CN.md)和[选定经历 CLI](../SKILL-CANDIDATE-CLI.zh-CN.md)。
 

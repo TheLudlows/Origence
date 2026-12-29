@@ -15,7 +15,7 @@
 ## 私有会话与 Skill
 
 `GET /v1/session` 返回 `{tenant_id,workspace_id,key_id,session_id}`，均从认证推导，首次可创建会话绑定。
-轮次、反馈和 Improve 接口使用当前工作区和逻辑 Key 的归档。发布后的 Learning 正文和条件可被同一工作区召回，归档、
+轮次、反馈和 Improve 接口使用当前工作区和逻辑 Key 的归档。发布后的 Learning 正文和条件按所属逻辑 Key 隔离，归档、
 Improve 和支持记录的私有指针仅返回给所属逻辑 Key。成员通过
 `POST /v1/key/rotate` 轮换自己的凭据。新凭据延续原逻辑 Key 和工作区归属，同时撤销旧凭据。客户端通过
 [`context_session` / `context_turn_archive` / `context_turn_get`](CLIENTS.md) 使用同一边界。
@@ -578,7 +578,7 @@ embedding 不可用时，`allow_partial` 允许退回关键词。
 
 - 向 `POST /v1/memories/retain` 提交 `{"experience":{"session_id":"<私有会话 UUID>","improve":{"improve_id":"<作业 UUID>","conditions":["仅在 staging 发布时"],"max_feedback":32}}}`，附工作区 Key 和 `Idempotency-Key`。MCP `context_memory_retain` 使用相同的 `experience`，另传 `idempotency_key`。`improve_id` 必须为非零 UUID，重试时保持原请求。`conditions` 必填，1–8 个互异非空项，每项最多 256 UTF-8 字节。`max_feedback` 默认 32，可设 1–32。
 - `GET /v1/improvements/{improve_id}`（工作区 Key）：返回状态、父任务、冻结水位、数量、提议/核验保存状态、Learning 子任务及安全错误码，不返回冻结问答或模型原始响应。依赖撤回后仍可读取这些管理信息。
-- `GET /v1/learnings/{learning_id}`（仅原逻辑 key）：返回仍有效的已发布 Learning 详情，包含公开声明、条件及私有支持指针，不含原始问答 quote。普通 workspace 成员通过 Search/Bundle 复用公开正文与条件。
+- `GET /v1/learnings/{learning_id}`（仅原逻辑 key）：返回仍有效的已发布 Learning 详情，包含经验陈述、条件及私有支持指针，不含原始问答引文。所属逻辑 Key 通过 Search/Bundle 复用正文与条件，工作区共享须另经知识晋升。
 
 反馈使用 workspace 内事务分配的单调 feedback_sequence，身份仍是 tenant/workspace/principal/feedback_id。时间戳相同或回退不影响批次。每次冻结最多 32 条反馈、128 KiB JSON 输入；首条过大报错，不消费水位。提议与核验的每次完整序列化模型输入也限制为 128 KiB；核验加入候选后若超界，在发出请求前失败且不消费水位，可取消后缩小批次重试。冻结时已失效的轮次只保存跳过标识，不保留隐藏正文。同一 session 最多一个 accepted/publishing run；重放相同命令或 improve_id 复用领域结果，改变请求返回 409。
 

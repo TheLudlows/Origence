@@ -102,7 +102,7 @@ Use `context_private_memory_save` to save or correct a private memory, then use 
 Call `context_skill_discover` explicitly to find published Skills by name or task description. After choosing a hit, use the
 same workspace Key to request its pinned download path. [Skill discovery contract](API.en.md#private-sessions-and-skills)
 
-Use `context_memory_retain` to keep an explicitly selected fact or experience in your own memory. To derive Learning from feedback, supply your own private session ID, a stable `improve_id`, and explicit applicability conditions. Reuse the same `idempotency_key` and payload on retry. Submit Retain separately after recording feedback. [Long-term memory contract](contracts/memory-consolidation.md)
+Use `context_memory_retain` to keep an explicitly selected fact or experience in your own memory. To derive Learning from feedback, supply your own private session ID, a stable `improve_id`, and explicit applicability conditions. Reuse the same `idempotency_key` and payload on retry. Submit Retain separately after recording feedback. [Long-term memory contract](contracts/memory-consolidation.en.md)
 
 | Symptom | Check |
 | --- | --- |
@@ -142,7 +142,7 @@ Use `--review` to submit a file explicitly for review. Required-review bases req
 
 The plugin submits paired questions and answers only. It does not create Runs or report tool and subagent events.
 
-After archiving, the server automatically extracts candidates. Inspect them with `context_turn_get` and `include_memory_status: true`; save a selected candidate with `context_memory_retain` only after explicit confirmation. The same key can retrieve memories across clients; other keys in the same workspace cannot read them. Sharing requires knowledge promotion with review and publication. [Memory contract](contracts/memory-consolidation.md#写入)
+After archiving, the server automatically extracts candidates. Inspect them with `context_turn_get` and `include_memory_status: true`; save a selected candidate with `context_memory_retain` only after explicit confirmation. The same key can retrieve memories across clients; other keys in the same workspace cannot read them. Sharing requires knowledge promotion with review and publication. [Memory contract](contracts/memory-consolidation.en.md#writes)
 
 With a writable key, a fresh `origence-setup install` archives new turns from any directory by default, including your home directory, and shows the destination workspace name.
 Setup reruns reuse the saved scope. Use `--turn-sync-project <directory>` to limit archiving to one project or `--turn-sync-all-projects` to switch to all directories.

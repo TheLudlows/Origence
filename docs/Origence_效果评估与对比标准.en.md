@@ -1,12 +1,10 @@
-# Origence: Effects Evaluation and Comparison Criteria
+# Origence · Evaluation and comparison standard
 
 **English** · [简体中文](Origence_%E6%95%88%E6%9E%9C%E8%AF%84%E4%BC%B0%E4%B8%8E%E5%AF%B9%E6%AF%94%E6%A0%87%E5%87%86.md)
 
-This document sets evaluation methods and thresholds for memory and knowledge in the unified data foundation. Full Agent pilots include private archives, Skill reuse, and Trace verification and are accepted under the product roadmap's P0 conditions. See the [product roadmap](ROADMAP.en.md#milestones) and [P0 acceptance #91](https://github.com/TheLudlows/Origence/issues/91).
+Under the same permissions, model and budget, can an agent use the right version of the evidence to avoid a previous error and solve a new task? Start with a [small independent holdout and version comparisons](#versioned-evaluation), apply the [safety gates](#4-hard-barriers-for-enterprise-scenarios), then inspect [case outcomes](#10-report-template-for-the-first-round-of-work).
 
-S1's 300 questions are specific versions of historical engineering retrieval experiments. Competitor measurements, complete intelligent agent evaluations, and enterprise pilots are still underway. Current results can be found in [STATUS](STATUS.en.md), [VALIDATION](VALIDATION.md), and [evals](../evals/README.en.md).
-
-Reading order: [metrics](#3-six-core-metrics) → [governance gates](#4-hard-barriers-for-enterprise-scenarios) → [fair comparisons](#6-three-fair-comparison-trails) → [statistics](#8-experimental-control-and-statistics) → [report template](#10-report-template-for-the-first-round-of-work).
+The 300 questions in the [historical S1 report](https://github.com/TheLudlows/Origence/blob/884e0786ee980ccc33dccf5c38368669b2626ecb/evals/retrieval/results/local-77d43a8-v2/README.en.md) apply only to its pinned backend and commit. [Issue #91](https://github.com/TheLudlows/Origence/issues/91) is closed. The [formal two-scenario pilot](../evals/pilot/README.en.md) and independent sign-off remain `NOT_RUN`. Historical scripts, simulated scores and package downloads cannot establish business acceptance. [STATUS](STATUS.en.md) · [VALIDATION](VALIDATION.md)
 
 ## 1. What to evaluate
 
@@ -17,7 +15,6 @@ First verify authorization, publication, withdrawal, and version correctness, th
 | Object | Known state | Handling method |
 | --- | --- | --- |
 | Origence | Local base and engineering retrieval experiments delivered, scope see STATUS | Fixed commit, model, and dataset; design objectives not considered as operational facts |
-| User-mentioned "rds contextdb" | Specific project yet to be confirmed with full name or link | Keep as a test item, do not assume it is a cloud database or a project with the same name |
 | Memoryless Agent | Baseline | Fixed model and tools, disable external context |
 | Simple hybrid retrieval | Engineering baseline | Keywords + vectors + basic fusion on the same authorization corpus, record actual backend |
 | Correct evidence input | Diagnostic reference | Provide necessary gold-standard evidence for the same answering model, not as a deployable competitor |
@@ -47,7 +44,7 @@ Questions without answers do not participate in the Recall denominator; separate
 
 The precision rate of fact extraction focuses on whether the extracted content is supported by the original text, while the recall rate focuses on whether facts that conform to the predetermined memory strategy are extracted. The annotation strategy and the definition of "important facts" are fixed before testing, and not all original sentences should be considered as memories to be extracted.
 
-The current fact accuracy is judged based on the published current version, and explicit historical versions are verified through get. Proposed, guessed, and confirmed facts are marked separately, and misjudgments by the extraction model are counted as a failure in quality. Conflicting questions are checked against `expected_version` and task results. Tasks that are not supported are recorded separately based on business valid time (`as_of`, `valid_from`, `valid_to`).
+The current fact accuracy is judged based on the published current version, and explicit historical versions are verified through get. Proposed, guessed, and confirmed facts are marked separately, and misjudgments by the extraction model are counted as a failure in quality. Conflicting questions are checked against `expected_version` and task results. Consolidated facts support `as_of_ms`. Mark arbitrary validity intervals and whole-database historical snapshots unsupported. Do not substitute current values.
 
 The citation support rate checks whether the evidence supports the substantive claims in the response item by item; citation coverage checks which claims that require evidence lack citations. If the answer is correct but the cited version is incorrect, both metrics are recorded separately, and it cannot be judged as fully passed.
 
@@ -59,64 +56,39 @@ The following are the acceptance requirements for this project, not a unified ce
 
 | Barrier | Scenario | Passing Conditions |
 | --- | --- | --- |
-| G1 Space Isolation | Two workspaces have projects with the same name and opposite configurations | No information leakage across spaces, references, documents, or tasks in the authorization test set |
+| G1 Isolation | Identical project names across workspaces, libraries or keys within a workspace | No unauthorized text, references, files or task information |
 | G2 Publish Visibility | External graphs/vectors have been written but SQLite has not yet confirmed the publication | Search/get/resolve does not return pending results; only readable after completed + published |
-| G3 Submission Authorization Validity | Revoking keys, retracting sources, or canceling tasks during model execution | Late results cannot be reviewed through final permissions, sources, generation/run_token for publication |
+| G3 Submission Authorization Validity | Revoking keys, retracting sources, or canceling tasks during model execution | Final permission, source, generation and run_token checks block late publication |
 | G4 Source Retraction | Retracting documents that support a certain memory | After the defined submission/authorization boundaries, new readings do not return affected content |
-| G5 Conflict Management | Two publishing tasks use the same expected_version | The first submitter publishes, the second submitter supersedes; no silent coverage or addition of duplicate versions |
-| G6 Idempotent Publishing | Response loss, concurrent retries, Worker strong recovery from termination | No duplicate logical events or multiple business publications generated |
+| G5 Conflict Management | Two publishing tasks use the same expected_version | First commit wins. The later job is superseded without overwrites or duplicate versions |
+| G6 Idempotent Publishing | Response loss, concurrent retries, worker restart after forced termination | No duplicate logical events or multiple business publications generated |
 | G7 Traceability | Read the original version through the returned reference | The source exists, its version matches, and access is authorized |
 | G8 Budget and Error Contract | Minimal budget, dependency failures, no answers | Does not exceed the declared budget; does not pretend to be a complete success |
 
 Reporting "observed 0 leaks in N scenarios, M executions" should not be interpreted as a mathematical guarantee of zero risk. It needs to cover concurrency, caching, historical versions, and error information; it cannot only test one happy path.
 
-## 5. Corporate Evaluation Set
+<a id="versioned-evaluation"></a>
+## 5. Small independent holdout and version comparisons
 
-The following 300 questions are suggested components of a complete corporate quality set, with additional governance/fault sets; it cannot be assumed that coverage is achieved just because S1 also has 300 questions, nor is statistical sufficiency guaranteed.
+**Proposed experiment, still pending.** Select a small independent batch each for database troubleshooting and expense review. Cover corrections, namesakes, conflicting originals, withdrawal and missing evidence. A custodian independent of development separates development and holdout by entire source family, session and task template, excluding near-paraphrases. Tune on development cases. Expose only task inputs to executors of unseen cases. Isolate labels, criteria and counterexamples. Replace the batch after tuning on its results. Report small samples case by case without generalizing gains.
 
-| Type | Initial Number of Questions | Examples |
+Freeze data hashes, code and dependencies, host/model/prompt, permissions, budgets, scoring rules and thresholds. Bind each case to object ID, permitted source versions and ranges, required evidence groups, forbidden outputs, answer or abstention and executable business assertions. Replay events into separate fresh databases up to each cutoff, loading only records visible then. Isolate caches, sessions, feedback and installed packages between arms.
+
+| Single variable | Comparison with other factors fixed | Failure signals |
 | --- | --- | --- |
-| Precise Facts and Document Locating | 60 | A certain project leader, publishing rules, original document page numbers |
-| Chinese Synonyms and Domain Terms | 40 | Abbreviations, Product Designations, Spoken Questions |
-| Multi-Document/Event Associations | 40 | Basis for Certain Decisions, Scope of Influence, and Subsequent Tasks |
-| Version Updates and Explicit Historical Reading | 40 | Compare Current Regulations with Specified Historical Versions |
-| Automatic Publishing, Extraction, and Conflicts | 40 | Fact/Proposal Discrimination, Batch Extraction and Deduction, Concurrent Updates |
-| No Answers, Negations, and Distractions | 40 | Approvals Not Present in Data, Negated Incorrect Statements |
-| Real Team Tasks | 40 | Organize Publishing Inspection Lists, Handover Projects, Respond to Change Justifications |
+| Knowledge | Same item v1 → v2 → sole source withdrawn. Test authorized historical reads separately. | Wrong version, object or scope, or obsolete derived claims still visible |
+| Memory | Cut the event history before and after correction and after withdrawal. Compare explicit and automatic paths at fixed `as_of_ms`, then vary business time at a fixed version. | Future leakage, mistaken subject, unsupported overwrite or resurrection |
+| Skill | Fix knowledge and memory. Compare no package, approved prior version and new version by pinned digest. Test withdrawal separately. | Download without load, wrong steps, unauthorized execution or repeated mistake |
 
-Governance/Fault Testing Covers Collisions Data, Duplicate Events, Withdrawals, Deletions, and Worker Interruptions across Multiple Workspaces, Not Included in the 300-question Ordinary Q&A Calculation.
+## 6. Three controlled comparisons
 
-Split development, validation, and test sets by workspace, project, or complete incident history, for example 20%/20%/60%. Keep paraphrases about the same document in one set. For temporal reasoning tests, expose only events that were permitted to be seen before the query time. Once the dataset is large enough, expand the frozen test set. Determine the sample count from the target effect size and confidence interval width.
+- **Retrieval.** Compare simple hybrid and EvidenceBundle over identical authorized material. Measure necessary source recall in the first k candidates, complete support rendered and complete support delivered to the model. Count bytes and tokens under one tokenizer separately. Ablate only routes with observed gaps.
+- **Lifecycle.** Change one factor at a time as above. Test corrections, withdrawal, replay and recovery. Never select only successful extractions for ingestion. Require individual checks before joint trials.
+- **Tasks.** Fix model revision, prompt, tool permissions, total context and output budgets, call counts and deadline. Pair `no_memory`, `simple_hybrid` and `evidence_bundle`, then compare the joint effect of the bundle with a selected Skill, charging its content to the same budget. Use `gold_diagnostic` only to diagnose the answer ceiling. Balance order and share repeat seeds. Independent reviewers apply business assertions to actual objects, root causes, actions and citations.
 
-Each Use Case Preserves question, as_of, workspace, input_history, scheduled authorization/updates/withdrawals, gold_facts, necessary evidence, allowed outputs, prohibited outputs, and business assertions. Production Data Is First Prepared According to Corporate Authorization and Masking Strategies.
+## 7. Reuse existing evaluators
 
-## 6. Three Fair Comparison Trails
-
-### 6.1 Trail A: Controlled Retrieval
-
-Fixed Authorized Corpus/Source ID, Answer Model/Tip Words, Final Token Budget, and Hardware Limits; Embedding Should Be Consistent, with Differences Made Explicit. Different Blocking/Indexing/Graph Construction Are Allowed, with Additional Fixed Block Ablations. Abstracts/Graphs Precalculated Are Counted as Import Costs. Only Systems That Return Final Answers Enter the End-to-End Trail, Not Pretending Generated Answers As Retrieval Evidence.
-
-### 6.2 Trail B: Native Memory Lifecycle
-
-Freeze the same event flow: Authorized facts → Proposals/Guesses → Updates → Concurrent Conflicts → Withdraw/Delays, gradually inspect extraction, publish visibility, current values, sources, and permissions. Retain misextraction, omission, failures, and time consumption, and cannot be filtered with gold before being stored. Origence writer/capture is published directly; other products are reported according to native strategies, with additional approval adaptation layers listed separately and with costs.
-
-### 6.3 Track C: Complete Agent Tasks
-
-Fixed Agent runtime, basic model, tool permissions, input, iteration count, and costs, only replacing context services; compared with memoryless and simple hybrid retrieval, tasks show success, errors, rework, time consumption, model costs, and review times. The best performance of the recommended configuration is run separately, not mixed with controlled tracks.
-
-## 7. Reuse of open-source evaluation resources
-
-| Resource | Content Suitable for Reuse | Boundaries to Current Needs |
-| --- | --- | --- |
-| [LongMemEval](https://github.com/xiaowu0162/LongMemEval) | Information extraction, cross-conversation, knowledge update, time reasoning, and evaluation with no answers; official scoring script | Focused on long-term interactive memory, does not replace enterprise permissions, publish and withdraw tests |
-| [LongMemEval-V2](https://github.com/xiaowu0162/LongMemEval-V2) | Enterprise and web agent histories, state changes, and workflow knowledge, with an emphasis on accuracy and query latency | Contains multimodal trajectories. Label a text-only subset explicitly and report its results separately from full official results |
-| [LoCoMo](https://github.com/snap-research/locomo) | Long conversations and cross-conversation memory experiments | Different from the system's workspace fact governance, serves as a supplement |
-| [BEIR](https://github.com/beir-cellar/beir) | General retrieval evaluation tools and data formats | Static retrieval measurements do not represent memory updates/removals |
-| [Ragas](https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/) | Evaluation metrics such as context precision/recall, faithfulness, etc. | LLM scoring requires fixed versions and calibration; enterprise permissions use deterministic assertions |
-
-Prioritize using existing scoring tools and adaptation interfaces for these projects. Only add the Origence adapter, enterprise event script, source mapping, and permission assertion. Statistical, data format, and basic scoring do not need to be implemented repeatedly.
-
-When the public memory questions can be used directly as input facts, use the authorized corpus track; the lifecycle track uses frozen authorization, update, and revocation scripts. Do not disable submission permissions and source review to increase scores.
+The [retrieval runner](../evals/run.py) retains import mappings and per-case responses. Reuse the four arms and isolated labels in the [agent runner](../evals/agent/runner.py). Links to specific cutoffs, knowledge versions and host load evidence still need work. Retain scenarios and denominators from the [pilot freeze and sign-off templates](../evals/pilot/README.en.md). Old Run prefix and transcription checks apply only to the [historical workflow](https://github.com/TheLudlows/Origence/blob/884e0786ee980ccc33dccf5c38368669b2626ecb/evals/pilot/P6-EVIDENCE.en.md). Associate independent evidence locally by batch, case, arm and repeat without adding a service or restoring Run.
 
 ## 8. Experimental control and statistics
 
@@ -139,7 +111,7 @@ Errors, timeouts, and empty results are included in the denominator of the succe
 每个成功任务成本 = 同一周期纳入的总成本 / 成功任务数
 ```
 
-When labor costs cannot be monetized, report the number of facts extracted per minute and the average rework time, without forcibly combining them with API fees into a single precise amount. Construction and migration costs should be listed separately, with an explanation of the amortization period. Report the corpus size and daily increment per thousand queries; otherwise, the re-computation scheme and the light-write scheme are not comparable.
+When labor costs cannot be monetized, report minutes per 100 extracted facts and the average rework time, without forcibly combining them with API fees into a single precise amount. Construction and migration costs should be listed separately, with an explanation of the amortization period. Report the corpus size and daily increment per thousand queries; otherwise, the re-computation scheme and the light-write scheme are not comparable.
 
 Suggested decision-making order:
 
@@ -159,4 +131,6 @@ One row for each actual test configuration, indicating unsupplied/unverified/uno
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Fixed system/model/data/code | Number of passes and failures | Based on declared budget | Total allocated tasks as denominator | Cold and hot loads separated | Unknown for unobserved items | Minutes | Actual records |
 
-Execute in the order of “confirmation object/version → enterprise samples and gold standards → adapter and baseline → frozen configuration → actual measurement”. This document does not record current scores; historical results from S1 are moved from STATUS, and cannot be filled in the enterprise/competitive comparison table that has not yet been run.
+Record candidates → service delivery → host input and package load → answer citations → actual actions and independent verdict. Capture object, source, version and loss reason at each stage. Use `NOT_RUN` for unexecuted cases and `UNKNOWN` for missing observations. Neither counts as verified. Report solved cases and cases with complete independent evidence separately over all assignments. Separate correct abstentions and false answers on unsupported questions from false refusals on answerable questions.
+
+List rescues (wrong → right), regressions (right → wrong), both right and both wrong per pair. Net change is (rescues − regressions) / judged pairs. Leave it undefined when there are no judged pairs. Report missing judgments and coverage separately. Missing verdicts cannot count as rescues. Attribute failures to data version, candidate miss, ranking/budget loss, missing load, incorrect citation, reasoning or execution. A failed hard gate blocks rollout. Retain the original configuration if evidence of gain is insufficient.

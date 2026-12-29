@@ -1,4 +1,22 @@
-# Derived knowledge in an isolated library
+# Knowledge management and evolution · From originals to reusable claims
+
+**English** · [简体中文](derived-knowledge.zh-CN.md)
+
+## Formal knowledge workflow
+
+Agents need verifiable current rules. Originals establish what the material says. Published versions select current text. Scope and business effective dates determine applicability. Private memory and Skills can cite a rule but cannot change it. Existing interfaces support the following workflow.
+
+1. **Capture changes.** Select a named library and submit directly or run [manual directory sync](../API.en.md#manual-directory-sync) incrementally for Text, Markdown and PDFs with text layers. Preserve originals, hashes, parser and locators. Identical bytes skip publication. Paths are stable within a binding. Renames and missing files require review and cannot imply withdrawal. [Sync implementation](../../tools/directory_sync.py)
+2. **Approve and activate.** Libraries allow direct writes by default. Select [required review](../API.en.md#knowledge-review) for pilot policies. Update the same `asset_id` with `expected_version`. Review changes and applicability labels, renew approval after edits, explicitly publish and wait for final commit. Reread and review after a race or policy change. Failure leaves the current version in place. Similarity hints cannot adjudicate conflicts. Distinguish publication from effective dates. Check dates and authorized originals for future, expired or unclear rules. Do not assume scheduled activation. [Publication checks](../../src/worker/knowledge_review.rs)
+3. **Deliver and revise.** Scope the [knowledge route](../contracts/evidence-bundle.md#context-plan) by library and conditions. Read back the exact version, source, page or byte range. A complete group must support the entire qualified claim. [Wiki compiler](../../src/wiki_compile.rs) quote checks cannot establish semantic correctness. Investigate bad citations against originals. Revise erroneous originals or disable or repair affected derivations when only they are wrong. Retest with before-and-after citations. Never turn conversation text directly into policy.
+
+### P0 · Independent task acceptance (pending)
+
+Use the same library and ID in the [shared holdout](../Origence_效果评估与对比标准.en.md#versioned-evaluation). Publish a v1 limit of 100 and update the same scope to an effective v2 limit of 80. Drafts and losing concurrent submissions cannot displace the current version. A fresh agent session must cite the correct delivered v2 clause and complete the review. Guessing the amount fails. Reserve v1 for still-authorized pinned history. After withdrawing the sole source for v2, the next authorization check must suppress that clause and dependent Wiki and one-hop evidence without waiting for a rebuild or falling back to v1. Abstain if no valid alternative remains.
+
+Record current version hits, complete supporting quotations, stale use, withdrawal residue and task outcomes per case. Compare rescues, regressions and rebuild cost for Wiki or one-hop separately only if original retrieval repeatedly misses cross-passage conclusions or declared relationships. Require actual blocked material before adding a format or sync source.
+
+## Existing derivation lifecycle
 
 The original publication is authoritative. Unconfigured Wiki and graph policies each default to enabled at revision 0 for every named library. A configured policy takes precedence. A default is persisted on first use in the publication transaction alongside its build job. Existing documents enroll when a new version is published. Derived features require the full derived schema. An existing instance whose schema differs only by the absence of all derived tables and indexes can start with its original database and continue serving originals and ordinary jobs. Its derived administration and status endpoints return 503, and derived retrieval yields no candidates. Startup performs no migration.
 
