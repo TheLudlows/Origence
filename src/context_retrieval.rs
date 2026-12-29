@@ -206,7 +206,7 @@ impl Service {
         if route == ContextRoute::Knowledge
             && query.requested_mode == "keyword"
             && first.ranked_native.is_empty()
-            && let Some(terms) = question_terms(&input.query)
+            && let Some(terms) = parsing::question_terms(&input.query, &query.terms)
         {
             let mut second = search(&terms).await?;
             for item in &mut second.candidates {
@@ -485,23 +485,6 @@ impl Service {
             ranked_native,
         })
     }
-}
-
-/// Only strip an anchored question frame. Keep every qualifier in the body,
-/// including dates, environments and negative terms. Never infer a route.
-fn question_terms(raw: &str) -> Option<String> {
-    let question = raw
-        .trim()
-        .strip_suffix(['?', '？'])?
-        .trim()
-        .to_ascii_lowercase();
-    let body = question
-        .strip_prefix("what is ")
-        .or_else(|| question.strip_prefix("what are "))
-        .or_else(|| question.strip_suffix("是什么"))
-        .or_else(|| question.strip_suffix("是多少"))?;
-    let terms = parsing::lexical(body);
-    (!terms.is_empty()).then_some(terms)
 }
 
 fn hit_order(a: &SearchHit, b: &SearchHit) -> std::cmp::Ordering {

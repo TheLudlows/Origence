@@ -503,7 +503,30 @@ async fn keyword_questions_keep_qualifiers_and_only_retry_empty_knowledge() {
         "The April rail fare is 101. 四月票价为 101 元。",
     )
     .await;
-    for query in ["What is the April rail fare?", "四月票价是多少？"] {
+    for query in [
+        "What is the April rail fare?",
+        "四月票价是多少？",
+        "四月票价是多少",
+        "四月什么票价",
+        "四月哪种票价",
+        "什么是四月票价",
+    ] {
+        let search = s
+            .search(&a, serde_json::from_value(json!({"query":query})).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            search["hits"].as_array().unwrap().len(),
+            1,
+            "{query} {search}"
+        );
+        assert_eq!(search["hits"][0]["asset_id"], formal["asset_id"]);
+        assert!(
+            search["warnings"][0]
+                .as_str()
+                .unwrap()
+                .starts_with("keyword_question:")
+        );
         let result = bundle(&s, &a, json!({"query":query})).await;
         assert!(has_asset(&result, id(&formal, "asset_id")), "{result}");
         assert_eq!(items(&result).len(), 1);
@@ -516,12 +539,29 @@ async fn keyword_questions_keep_qualifiers_and_only_retry_empty_knowledge() {
         "What is the May rail fare?",
         "四月夜班票价是多少？",
         "What is not the April rail fare?",
-        "四月票价是多少",
+        "五月哪种票价",
+        "四月票价不变吗",
+        "什么",
     ] {
+        let search = s
+            .search(&a, serde_json::from_value(json!({"query":query})).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(search["hits"], json!([]), "{query} {search}");
         let result = bundle(&s, &a, request(query, &["knowledge"])).await;
         assert!(items(&result).is_empty(), "{result}");
     }
     let faq = knowledge(&s, &a, "What is the April rail fare? 32.").await;
+    let search = s
+        .search(
+            &a,
+            serde_json::from_value(json!({"query":"What is the April rail fare?"})).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(search["hits"].as_array().unwrap().len(), 1);
+    assert_eq!(search["hits"][0]["asset_id"], faq["asset_id"]);
+    assert_eq!(search["warnings"], json!([]));
     let exact = bundle(&s, &a, json!({"query":"What is the April rail fare?"})).await;
     assert_eq!(items(&exact).len(), 1);
     assert!(has_asset(&exact, id(&faq, "asset_id")));

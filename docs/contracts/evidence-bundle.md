@@ -31,13 +31,17 @@ rule; hybrid is deterministic RRF60. Each route has at most 100 candidates per
 branch and an explicit returned candidate limit 1–100. Native content retrieval
 uses original chunks. Search/resolve remain available for their existing components.
 
-For explicitly requested or default keyword mode, an empty knowledge lookup
-may retry once under the same authorization, library, labels and budget.
-Questions ending in `?` or `？` may lose one leading `what is ` or `what are `
-(ASCII case insensitive) or one trailing `是什么` or `是多少`. All remaining terms
-must match and at least one is required. These hits carry `keyword_question`
-in `retrieval_routes`. This leaves other routes untouched. Budget omissions,
-authorization failures and storage errors never trigger the retry.
+In default or explicit keyword mode, Context may retry an empty knowledge route.
+Search may retry a completely empty lookup without a memory identity. Both retry
+only knowledge once with unchanged authorization, library, labels and budget.
+English questions ending in `?` or `？` may lose one leading `what is` or `what are`
+(ASCII case insensitive). Chinese questions can omit punctuation. One tokenized
+frame may be removed, such as 是什么, 是多少, 什么是, 吗, 什么, 哪些, 谁, 如何, 怎么
+or 哪 followed by 个, 类, 种, 项, 位, 条 or 些. All remaining terms must match
+and at least one is required. Context identifies these hits with `keyword_question`
+in `retrieval_routes`, Search and Resolve with `keyword_question:` in `warnings`.
+Budget omissions, authorization failures and storage errors never trigger a retry.
+This does not resolve synonyms or arbitrary paraphrases.
 
 Optional exact memory identity applies only to memory, including supported
 explicit conflict counterparts. Historical content item versions never become current
