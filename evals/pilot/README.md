@@ -6,6 +6,7 @@
 
 | 要做什么 | 入口 |
 | --- | --- |
+| 核对发布候选在两种后端的行为 | [工程检查和发布阻断条件](RUNBOOK.md#product-gate) |
 | 核对现行知识、历史原话、撤回和私有隔离 | [联调卡 100-80-18](RUNBOOK.md#shared-card) · `CALIBRATION_ONLY` |
 | 关联冻结观察行、实际交付、输出及独立判定原件 | [现行 P6 核验](RUNBOOK.md#case-evidence) · `pilot.py check-evidence` |
 | 核对冻结缺项和历史合成预检 | [冻结准备记录](FREEZE-READINESS.md) |

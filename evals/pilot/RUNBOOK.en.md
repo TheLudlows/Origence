@@ -6,6 +6,26 @@
 
 Record integrated SHA, service and client binary hashes, OS, actual model revisions and settings, SQLite and AnySeek versions, Blob manifest, and time and cost budgets in the [freeze template](freeze.template.json). Initialize separate test resources and record logical-key aliases. The data owner signs off synthetic or redacted scope. The DBA and policy owner sign off both scenarios' rubrics, thresholds, and stopping conditions before execution. Missing required configuration or signature is BLOCKED.
 
+<a id="product-gate"></a>
+## Release candidate checks
+
+Pin the integrated commit and release configuration. On Linux use a clean checkout, the repository Rust toolchain, Python 3.11+, Node.js 24, cached locked dependencies and a separate AnySeek checkout at `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` with Rust 1.99.1. Run from the repository root. Keep logs outside the repository in restricted storage, including the first failure.
+
+```sh
+ANYSEEK_SRC=/path/to/pinned/anyseek bash evals/pilot/check_product.sh
+```
+
+The [script](check_product.sh) builds release binaries, prints the commit and binary digests, and reuses Rust, Node and Python checks and process tests for both backends. It uses temporary stores and loopback services. Some existing tests use fixed local responses for fault and ranking checks. The [daily check](daily_check.py) disables models and sends Codex and Claude Code event formats directly to the shipped plugin. It exercises the service, archive queue, review and publication, HTTP and MCP. It neither launches the actual clients nor verifies model adoption. Only the isolated process started by the check is killed. A timeout on the first lookup after reopening produces a nonzero exit even if a second request recovers. Distinguish timeouts, missing evidence, denials and real regressions.
+
+| Gate | Evidence required on the same candidate |
+| --- | --- |
+| Daily use and revisions (P1/P4/P6) | Repeat with ordinary work documents and exact quotations. Vary language, values and objects. Check scope, applicable version, original range, budget and citations received. Reject publication before approval. Replays take effect once and only one competing revision wins. After withdrawal immediately check originals, Wiki and one-hop evidence, retaining independently supported conclusions. |
+| Private writes and rollback (P4/P5) | Check logical key rotation, different keys, cross-workspace requests and revocation. Disable the session route and test explicit saves separately from authorized automatic extraction. Check configurable everyday attributes, sensitive and ambiguous exclusions, concurrent corrections, retries and the explicit path after disabling automation. A fixed phrase cannot qualify. |
+| Host adoption (P2/P3/P6) | Use actual clients to discover, install, load, update and withdraw approved versions through ordinary workflows. Check artifact hashes, preserve the working version on interrupted updates and deny new online fetches of invalid versions. Separate local residuals, active sessions, actions and outcomes. |
+| Failure and recovery (P7) | Check both embedded and external deployments for restart, lost response and retry, hard stop and reopen after withdrawal, rejection of incomplete backups and full paired restore. Disabling new policies must preserve authorization, originals and correction history. |
+
+Record actual commands, build and data digests, scope aliases, failures and gaps per item in the [existing sign-off sheet](signoff.template.json). The script covers an engineering subset. Missing required evidence, [hard blockers](#shared-card) or unsafe rollback block release. Report [independent business outcomes](PRD-MAPPING.en.md#disclose-metric-differences) per scenario. Public examples, loopback models, call counts and downloads cannot establish benefit.
+
 <a id="shared-card"></a>
 ## Integration case 100-80-18
 

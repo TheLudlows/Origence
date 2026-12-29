@@ -6,6 +6,7 @@ Claude Code makes the first attempt for database troubleshooting and Codex repea
 
 | Task | Where to start |
 | --- | --- |
+| Verify a release candidate on both backends | [Product checks and release blockers](RUNBOOK.en.md#product-gate) |
 | Check current knowledge, history, revocation and private isolation | [100-80-18 integration case](RUNBOOK.en.md#shared-card) · `CALIBRATION_ONLY` |
 | Link an actual delivery, output and independent original to a frozen observation | [Current P6 check](RUNBOOK.en.md#case-evidence) · `pilot.py check-evidence` |
 | Check freeze blockers and historical synthetic preflight | [Freeze readiness (Chinese)](FREEZE-READINESS.md) |
