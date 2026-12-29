@@ -2,6 +2,20 @@
 
 更新于 2026-12-29。按主题保留最近一次有记录的验证。每项结果仅对应所列环境和基线。当前能力与验收缺口见 [STATUS](STATUS.md)，旧记录见[清理前的固定版本](https://github.com/TheLudlows/Origence/blob/f41e27a41c5bf57d39510e67f7a2ab98a1339c78/docs/VALIDATION.md)。
 
+## 四线集成的中文问句复查
+
+2026-12-29，Linux x86-64。#277 的 `1ff119d7` 依次集成 #278 `c1cc2ac`、#279 `2033f19`、#281 `bed2b74` 和 #280 `4f98fe7`。四线合并点 `6befb69`，AnySeek 固定 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。仅在新工作区发布 S1 v1 前三份合成文档，关闭模型。原始 `corpus.jsonl` 在 #277 和当前检出的 SHA-256 均为 `5a5787d8a97fa4cf6e10fbfda2e80334e9a9a219a872329a43c5ac006faa65aa`，与 v1 历史清单不一致。已核对前三条与 v2 逐字段相同。脚本固定 #277 文件摘要，不改原题、清单及标注。
+
+两种调试后端（嵌入及独立 CI 夹具）在合并点均复现 HTTP Context 和 MCP Search 原问 0/6。分词后原始 AND 查询要求正文也含疑问词，且两个入口的补查范围不一致。统一受限问句处理后，两端均仅 `s1-001`、`s1-005` 召回，分别有 1 个知识候选、1 条实际交付和 1 条 Search 命中。两条均与 v1 原始事件、字节范围及逐字引文相符。两次对照词“审批”均能取完整条款和例外。撤回后 6 问和对照均无命中。跨月、否定、私有干扰和原词优先的 Rust 回归通过。
+
+`s1-002`、`s1-004` 的改写和 `s1-003`、`s1-006` 的范围问法仍未取到证据。前者缺少可区分的共同词，后者含“部署”“例外”等正文未出现的限定词。未放宽为任意词匹配，未加入题目词典。此处仅记录开发集证据可得性，不计为答案正确或拒答通过。最终同头制品摘要、双后端与容器结果分列在 [#282](https://github.com/TheLudlows/Origence/pull/282)。
+
+```sh
+cargo test --locked --test local keyword_questions
+python3 evals/retrieval/knowledge_smoke.py --binary target/release/origence
+python3 tools/anyseek_smoke.py --anyseek-binary "$peer" --run python3 evals/retrieval/knowledge_smoke.py --binary target/release/origence
+```
+
 <a id="worker-pressure"></a>
 
 ## 单宿主多工作区与模型故障
@@ -32,20 +46,6 @@ cargo test --locked --offline --test local -- sqlite_store:: sqlite_ledger:: sto
 ```
 
 [归档耐久脚本](OPERATIONS.md#linux-私有归档耐久验证)用每批 4 轮、间隔 2 秒做短预检。请求 6 秒，嵌入和独立分别实测 7.971、7.749 秒。原目录 `--resume --seconds 2` 重新计时，分别 2.545、2.775 秒。四段均有强退恢复、排空及正常退出记录，均未达 2 小时。正式验收仍需最终集成精确版本双端各连续 7200 秒。旧版本时长不累计。未验证真实模型、生产容量、原生 Windows 或正式发布。
-
-## 四线集成的中文问句复查
-
-2026-12-29，Linux x86-64。#277 的 `1ff119d7` 依次集成 #278 `c1cc2ac`、#279 `2033f19`、#281 `bed2b74` 和 #280 `4f98fe7`。四线合并点 `6befb69`，AnySeek 固定 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。仅在新工作区发布 S1 v1 前三份合成文档，关闭模型。原始 `corpus.jsonl` 在 #277 和当前检出的 SHA-256 均为 `5a5787d8a97fa4cf6e10fbfda2e80334e9a9a219a872329a43c5ac006faa65aa`，与 v1 历史清单不一致。已核对前三条与 v2 逐字段相同。脚本固定 #277 文件摘要，不改原题、清单及标注。
-
-两种调试后端（嵌入及独立 CI 夹具）在合并点均复现 HTTP Context 和 MCP Search 原问 0/6。分词后原始 AND 查询要求正文也含疑问词，且两个入口的补查范围不一致。统一受限问句处理后，两端均仅 `s1-001`、`s1-005` 召回，分别有 1 个知识候选、1 条实际交付和 1 条 Search 命中。两条均与 v1 原始事件、字节范围及逐字引文相符。两次对照词“审批”均能取完整条款和例外。撤回后 6 问和对照均无命中。跨月、否定、私有干扰和原词优先的 Rust 回归通过。
-
-`s1-002`、`s1-004` 的改写和 `s1-003`、`s1-006` 的范围问法仍未取到证据。前者缺少可区分的共同词，后者含“部署”“例外”等正文未出现的限定词。未放宽为任意词匹配，未加入题目词典。此处仅记录开发集证据可得性，不计为答案正确或拒答通过。最终同头制品摘要、双后端与容器结果分列在 [#282](https://github.com/TheLudlows/Origence/pull/282)。
-
-```sh
-cargo test --locked --test local keyword_questions
-python3 evals/retrieval/knowledge_smoke.py --binary target/release/origence
-python3 tools/anyseek_smoke.py --anyseek-binary "$peer" --run python3 evals/retrieval/knowledge_smoke.py --binary target/release/origence
-```
 
 <a id="archive-operations"></a>
 ## Linux 归档预留、队列与恢复
