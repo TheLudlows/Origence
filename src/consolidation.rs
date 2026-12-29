@@ -200,10 +200,11 @@ pub(crate) fn effective_date_at(
 
 const MAX_CONTENT: usize = 64 * 1024;
 const MAX_FACTS: usize = 20;
+const CALENDAR_DATE: &str = r"(?:[0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2}|(?:[0-9]{4}\s*年\s*)?[0-9]{1,2}\s*月\s*[0-9]{1,2}\s*[日号])";
 static TIME_QUALIFIER: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(
-        r"(?i)[0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2}|[0-9]{1,2}\s*月\s*[0-9]{1,2}\s*[日号]|\b(?:tomorrow|yesterday|next (?:week|month|year))\b|明天|昨天|后天|下(?:周|个月|月)|明年",
-    )
+    regex::Regex::new(&format!(
+        r"(?i){CALENDAR_DATE}|\b(?:tomorrow|yesterday|next (?:week|month|year))\b|明天|昨天|后天|下(?:周|个月|月)|明年",
+    ))
     .expect("static time qualifier pattern")
 });
 static BOUNDED_POLICY: LazyLock<regex::Regex> = LazyLock::new(|| {
@@ -211,6 +212,12 @@ static BOUNDED_POLICY: LazyLock<regex::Regex> = LazyLock::new(|| {
         r"(?i)\b(?:until|expires?|valid through|temporarily)\b|有效期|截至|截止|到期|限时|临时",
     )
     .expect("static bounded policy pattern")
+});
+static RANGE_END: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(&format!(
+        r"(?i)(?:至|到|\b(?:through|to|till)\b)\s*{CALENDAR_DATE}"
+    ))
+    .expect("static date range pattern")
 });
 
 #[derive(Deserialize)]
@@ -292,7 +299,12 @@ pub(crate) fn parse_extraction(content: &str, value: Value) -> Result<Vec<Ground
         return Err(AppError::Invalid("too many extracted facts".into()));
     }
     let time_qualified = TIME_QUALIFIER.is_match(content);
-    let bounded_policy = BOUNDED_POLICY.is_match(content);
+    // A cutoff may be outside the quote. A date explicitly marked as a
+    // postponed start (推迟到…生效) is not the end of an interval.
+    let bounded_policy = BOUNDED_POLICY.is_match(content)
+        || RANGE_END
+            .find_iter(content)
+            .any(|end| !labels_effective_date("", &content[end.end()..]));
     let mut facts = Vec::new();
     for extracted in extraction.facts {
         let ExtractedFact {
