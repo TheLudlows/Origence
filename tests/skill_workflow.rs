@@ -71,7 +71,7 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
         origence::api::router_with_mcp(service.clone(), origence::api::McpHttpConfig::default());
     let host = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let writer_client = HostClient::new(&base, writer.token.clone()).unwrap();
-    let admin_client = HostClient::new(&base, administrator).unwrap();
+    let admin_client = HostClient::new(&base, administrator.clone()).unwrap();
     let peer_client = HostClient::new(&base, peer.to_owned()).unwrap();
     let foreign_client = HostClient::new(&base, other.token.clone()).unwrap();
     let transport = reqwest::Client::new();
@@ -289,8 +289,26 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
     let package = cli(&base, &writer.token, &["publish", &review2, digest], true).await;
     assert!(!package.to_string().contains("observation"));
     cli(&base, &writer.token, &["package", &skill, "1"], true).await;
+    selection["steps"] = json!("Check the current policy and record the exact version.");
+    tokio::fs::write(&selection_path, selection.to_string())
+        .await
+        .unwrap();
+    cli(
+        &base,
+        &writer.token,
+        &[
+            "save",
+            &candidate,
+            "--expected-revision",
+            "2",
+            "--input",
+            input,
+        ],
+        true,
+    )
+    .await;
     let review3 = Uuid::new_v4().to_string();
-    let args = submit(&review3, "2", "2");
+    let args = submit(&review3, "3", "2");
     let packet = cli(
         &base,
         &writer.token,
@@ -369,6 +387,100 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
         Err(origence::error::AppError::NotFound)
     ));
 
+    // Each command is a new OS process. A newer discovery must not advance
+    // the pin, and retries must never serve an old download offline.
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().to_str().unwrap();
+    let file = project
+        .path()
+        .join(".agents/skills/synthetic-check/SKILL.md");
+    let run = async |url: &str, token: &str, command: &[&str], ok| {
+        let mut args = vec!["project", "codex", "--dir", root];
+        args.extend_from_slice(command);
+        cli(url, token, &args, ok).await
+    };
+    let v1 = package["digest"].as_str().unwrap();
+    let v2 = loaded["digest"].as_str().unwrap();
+    let install = ["install", &skill, "1", v1];
+    let update = ["install", &skill, "2", v2, "--replace", v1];
+    run(&base, &other.token, &install, false).await;
+    run(&base, peer, &["install", &skill, "1", v2], false).await;
+    assert!(!file.exists());
+    let pinned = run(&base, peer, &install, true).await;
+    assert_eq!(pinned["installed"]["digest"], v1);
+    assert_eq!(run(&base, peer, &install, true).await, pinned);
+    assert_eq!(
+        cli(
+            &base,
+            peer,
+            &["discover", "SYNTHETIC-CHECK", "--limit", "1"],
+            true
+        )
+        .await,
+        named_result
+    );
+    run(&base, peer, &["refresh"], true).await;
+    run(&base, peer, &update[..4], false).await;
+    assert_eq!(
+        tokio::fs::read_to_string(&file).await.unwrap(),
+        package["files"]["SKILL.md"]
+    );
+    let changed = run(&base, peer, &update, true).await;
+    assert_eq!(changed["installed"]["digest"], v2);
+    assert_eq!(run(&base, peer, &update, true).await, changed);
+    run(
+        &base,
+        peer,
+        &["install", &skill, "1", v1, "--replace", v1],
+        false,
+    )
+    .await;
+    assert_eq!(
+        tokio::fs::read_to_string(&file).await.unwrap(),
+        loaded["files"]["SKILL.md"]
+    );
+    let offline = "http://127.0.0.1:0";
+    for (url, key) in [
+        (offline, peer),
+        (base.as_str(), other.token.as_str()),
+        (&base, "invalid-key"),
+    ] {
+        run(url, key, &["refresh"], false).await;
+        assert!(!file.exists());
+        assert_eq!(
+            run(offline, "", &["list"], true).await["pins"][0]["digest"],
+            v2
+        );
+        run(&base, peer, &["refresh"], true).await;
+        assert_eq!(
+            tokio::fs::read_to_string(&file).await.unwrap(),
+            loaded["files"]["SKILL.md"]
+        );
+    }
+
+    // An actual previously authorized key loses access. Retrying install
+    // cannot bypass revocation or leave the old copy active.
+    let short_lived = service
+        .issue_deployment_workspace_key(&administrator, scope.workspace_id)
+        .await
+        .unwrap();
+    let former = short_lived["token"].as_str().unwrap();
+    run(&base, former, &["refresh"], true).await;
+    let former_id = service.auth(former).await.unwrap().id;
+    service
+        .revoke_deployment_workspace_key(&administrator, scope.workspace_id, former_id)
+        .await
+        .unwrap();
+    run(&base, former, &update, false).await;
+    assert!(!file.exists());
+    run(&base, peer, &["refresh"], true).await;
+    assert!(file.exists());
+
+    run(offline, "", &["remove", &skill, v2], true).await;
+    assert!(!file.exists());
+    run(&base, peer, &["refresh"], false).await;
+    run(&base, peer, &update[..4], true).await;
+
     let unrelated = json!({"query":"astronomy observatory"});
     for (client, query) in [(&peer_client, &unrelated), (&foreign_client, &named)] {
         assert_eq!(
@@ -388,7 +500,7 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
             .call(
                 Method::POST,
                 &format!("/v1/skill-candidates/{candidate}/reviews/{review}"),
-                Some(&json!({"revision":2,"basis":"Changed redacted observation","target":{
+                Some(&json!({"revision":3,"basis":"Changed redacted observation","target":{
                     "tenant_id":tenant,"workspace_id":workspace,"skill_id":newer_id,"version":version
                 }})),
                 None,
@@ -476,6 +588,16 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
         peer_client.call(Method::GET, &download, None, None).await,
         Err(origence::error::AppError::NotFound)
     ));
+    run(&base, peer, &["refresh"], false).await;
+    assert!(!file.exists(), "a withdrawn pin must not fall back to v1");
+    run(
+        &base,
+        peer,
+        &["install", &skill, "1", v1, "--replace", v2],
+        true,
+    )
+    .await;
+    assert!(file.exists());
     let source_id = first["source_event_id"].as_str().unwrap();
     writer_client
         .call(
@@ -505,6 +627,15 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
             .await,
         Err(origence::error::AppError::NotFound)
     ));
+    run(&base, peer, &["refresh"], false).await;
+    assert!(!file.exists(), "lost source must disable the managed copy");
+    run(offline, "", &["remove", &skill, v2], false).await;
+    for removed in [true, false] {
+        assert_eq!(
+            run(offline, "", &["remove", &skill, v1], true).await["removed"],
+            removed
+        );
+    }
     cli(&base, &writer.token, &["withdraw", &skill, "1"], true).await;
     cli(&base, &writer.token, &["package", &skill, "1"], false).await;
     host.abort();

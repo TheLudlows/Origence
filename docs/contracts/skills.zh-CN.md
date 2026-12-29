@@ -19,7 +19,7 @@
 
 ## 客户端边界
 
-获准技能包的下载接口会重新核对作用域、版本和获批来源。调用方自行管理从响应创建的本地文件。客户端入口见 [CLIENTS](../CLIENTS.md)。当前结果见 [VALIDATION](../VALIDATION.md)。
+获准技能包的下载接口会重新核对作用域、版本和获批来源。每次开启受管 Codex 或 Claude Code 会话前执行[项目刷新](../SKILL-CANDIDATE-CLI.zh-CN.md#在项目使用已发布版本)，仅在成功后启动。直接打开客户端会绕过这一步。导出副本由调用方自行管理。客户端入口见 [CLIENTS](../CLIENTS.md)。当前结果见 [VALIDATION](../VALIDATION.md)。
 
 ## 基于选定经历的起草入口
 
