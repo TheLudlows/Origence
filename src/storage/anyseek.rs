@@ -740,11 +740,22 @@ impl AnySeekFullTextStore {
     ) -> StorageResult<(StatusCode, Value)> {
         match &self.backend {
             Backend::Http { base, key, client } => {
+                let operation = match &request {
+                    Request::Live => "live",
+                    Request::List => "list",
+                    Request::Info => "info",
+                    Request::Create(_) => "create",
+                    Request::Query(_) => "query",
+                    Request::Get(_) => "get",
+                    Request::ReadGroups(_) => "read",
+                    Request::ReplaceGroup(_) => "replace",
+                    Request::WithdrawGroup(_) => "withdraw",
+                };
                 let withdrawal = matches!(&request, Request::WithdrawGroup(_));
                 let (method, path, body) = request.http(collection)?;
                 let url = base.join(&path).map_err(|_| unavailable())?;
                 let request = client.request(method, url).header("apikey", key.clone());
-                Self::request_http(scope, request, body, observation, withdrawal).await
+                Self::request_http(scope, request, body, observation, operation, withdrawal).await
             }
             #[cfg(feature = "embedded-anyseek")]
             Backend::Embedded(engine) => {
@@ -761,6 +772,7 @@ impl AnySeekFullTextStore {
         mut request: reqwest::RequestBuilder,
         body: Option<Value>,
         observation: &mut Option<crate::retrieval_diagnostics::QueryObservation>,
+        operation: &'static str,
         withdrawal: bool,
     ) -> StorageResult<(StatusCode, Value)> {
         if let Some(scope) = scope {
@@ -781,21 +793,22 @@ impl AnySeekFullTextStore {
         if let Some(entry) = observation {
             entry.outcome = "transport_unavailable".into();
         }
-        let mut response = request.send().await.map_err(|_| transient())?;
+        let mut response = request.send().await.map_err(|error| {
+            tracing::debug!(target: "origence::anyseek", operation, timeout = error.is_timeout(),
+                connect = error.is_connect(), "AnySeek transport unavailable");
+            transient()
+        })?;
         let status = response.status();
+        let header =
+            |name: &'static str| response.headers().get(name).and_then(|s| s.to_str().ok());
+        let request_id =
+            header("x-anyseek-request-id").filter(|s| crate::retrieval_diagnostics::request_id(s));
+        let code =
+            header("x-anyseek-error-code").and_then(crate::retrieval_diagnostics::error_code);
         if let Some(entry) = observation {
             entry.http_status = Some(status.as_u16());
-            entry.backend_request_id = response
-                .headers()
-                .get("x-anyseek-request-id")
-                .and_then(|s| s.to_str().ok())
-                .filter(|s| crate::retrieval_diagnostics::request_id(s))
-                .map(str::to_owned);
-            entry.backend_code = response
-                .headers()
-                .get("x-anyseek-error-code")
-                .and_then(|s| s.to_str().ok())
-                .and_then(crate::retrieval_diagnostics::error_code);
+            entry.backend_request_id = request_id.map(str::to_owned);
+            entry.backend_code = code.clone();
             entry.outcome = if status.is_success() {
                 "received"
             } else {
@@ -807,6 +820,9 @@ impl AnySeekFullTextStore {
             || status == StatusCode::TOO_MANY_REQUESTS
             || status == StatusCode::REQUEST_TIMEOUT
         {
+            tracing::debug!(target: "origence::anyseek", operation, http_status = status.as_u16(),
+                backend_request_id = request_id, backend_code = code.as_deref(),
+                "AnySeek temporarily unavailable");
             return Err(transient());
         }
         // Never expose a backend body, URL, key, or parser diagnostic.

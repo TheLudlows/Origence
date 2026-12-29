@@ -180,6 +180,97 @@ fn rejected(result: Result<Value>) {
 }
 
 #[tokio::test]
+async fn archive_reservation_binds_the_first_request_before_embedding_and_after_failure() {
+    use axum::{Json, Router, http::StatusCode, routing::post};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    use tokio::sync::Notify;
+
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let pause = Arc::new(AtomicBool::new(true));
+    let handler = {
+        let entered = entered.clone();
+        let release = release.clone();
+        move || {
+            let first = pause.swap(false, Ordering::SeqCst);
+            let entered = entered.clone();
+            let release = release.clone();
+            async move {
+                if first {
+                    entered.notify_one();
+                    release.notified().await;
+                    return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({})));
+                }
+                (
+                    StatusCode::OK,
+                    Json(json!({"data":[{"embedding":[1.0,0.0]}]})),
+                )
+            }
+        }
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let api = Router::new().route("/embeddings", post(handler));
+    let server = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+    let models =
+        Models::configured(base, "fixture".into(), Some("fixture".into()), None, 2).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let s = crate::support::open_archive_service(dir.path(), models).await;
+    let (a, _) = provision(&s).await;
+    let session = id(&s.private_session(&a).await.unwrap(), "session_id");
+    let turn_id = Uuid::new_v4();
+    let original = turn(turn_id, vec![]);
+    let mut changed = original.clone();
+    changed["answer"] = json!("changed while the first write was in flight");
+    let (first, concurrent) = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        tokio::join!(
+            archive(&s, &a, "initial", session, original.clone()),
+            async {
+                entered.notified().await;
+                let result = archive(&s, &a, "concurrent", session, changed.clone()).await;
+                release.notify_one();
+                result
+            }
+        )
+    })
+    .await
+    .unwrap();
+    assert!(matches!(first, Err(AppError::Unavailable(_))), "{first:?}");
+    assert!(
+        matches!(concurrent, Err(AppError::Conflict(_))),
+        "{concurrent:?}"
+    );
+    for key in ["initial", "late"] {
+        assert!(matches!(
+            archive(&s, &a, key, session, changed.clone()).await,
+            Err(AppError::Conflict(_))
+        ));
+    }
+    assert!(matches!(
+        s.session_turn(&a, session, turn_id).await,
+        Err(AppError::NotFound)
+    ));
+    let saved = archive(&s, &a, "late", session, original.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        archive(&s, &a, "initial", session, original.clone())
+            .await
+            .unwrap(),
+        saved
+    );
+    assert_eq!(
+        s.session_turn(&a, session, turn_id).await.unwrap()["answer"],
+        original["answer"]
+    );
+    assert_eq!(count(&s, "oc_jobs").await, 1);
+    server.abort();
+}
+
+#[tokio::test]
 async fn session_empty_evidence_is_explicit_before_archive_extraction() {
     let dir = tempfile::tempdir().unwrap();
     let s = crate::support::open_service(dir.path(), Models::disabled())
