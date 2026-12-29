@@ -108,6 +108,33 @@ impl SqliteTx {
         id: Uuid,
         version: Option<i32>,
     ) -> StorageResult<Value> {
+        self.checked_asset_view(id, version, None).await
+    }
+
+    /// Only the status of the exact dependency may escape this check. A
+    /// published method does not grant its reader access to the source.
+    pub(super) async fn require_skill_source(
+        &mut self,
+        owner: Uuid,
+        id: Uuid,
+        version: i32,
+        digest: &str,
+    ) -> StorageResult<()> {
+        let value = self
+            .checked_asset_view(id, Some(version), Some(owner))
+            .await?;
+        if value["content_hash"].as_str() != Some(digest) {
+            return Err(StorageError::NotFound);
+        }
+        Ok(())
+    }
+
+    async fn checked_asset_view(
+        &mut self,
+        id: Uuid,
+        version: Option<i32>,
+        skill_owner: Option<Uuid>,
+    ) -> StorageResult<Value> {
         let asset = sqlite_db::query(
             "SELECT id,kind,identity_key,identity_json,knowledge_base_id,created_by,fact_key IS NULL AS no_fact_key, \
                 COALESCE(?,current_version) AS requested_version \
@@ -143,11 +170,22 @@ impl SqliteTx {
         .ok_or(StorageError::NotFound)?;
         let asset = asset.ok_or(StorageError::NotFound)?;
         let root = roots.first().ok_or(StorageError::NotFound)?;
-        self.require_memory_reader(id).await?;
+        let kind: String = asset.try_get("kind").map_err(sqlite_err)?;
+        if let Some(owner) = skill_owner {
+            if (kind == "memory" || self.is_learning_asset(id).await?)
+                && asset
+                    .try_get::<Option<Uuid>>("created_by")
+                    .map_err(sqlite_err)?
+                    != Some(owner)
+            {
+                return Err(StorageError::NotFound);
+            }
+        } else {
+            self.require_memory_reader(id).await?;
+        }
         // Explicit history never decodes current_version. Preserve the old
         // selected tuple's field order after all native root predicates.
         let asset_id: Uuid = asset.try_get("id").map_err(sqlite_err)?;
-        let kind: String = asset.try_get("kind").map_err(sqlite_err)?;
         let title: String = row.try_get("title").map_err(sqlite_err)?;
         let v: i32 = row.try_get("version").map_err(sqlite_err)?;
         let content_hash: String = row.try_get("content_hash").map_err(sqlite_err)?;

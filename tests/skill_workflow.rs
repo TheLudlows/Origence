@@ -418,6 +418,40 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
         tokio::fs::read_to_string(&file).await.unwrap(),
         package["files"]["SKILL.md"]
     );
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        // A one-byte file limit interrupts the first staged write. A limit
+        // just large enough for the package interrupts writing pins.json.
+        for limit in [1, loaded["files"]["SKILL.md"].as_str().unwrap().len()] {
+            let output = tokio::process::Command::new("prlimit")
+                .args(["--core=0:0", &format!("--fsize={limit}:{limit}"), "--"])
+                .arg(env!("CARGO_BIN_EXE_origence-skill"))
+                .args(["--server-url", &base, "project", "codex", "--dir", root])
+                .args(update)
+                .env("OC_API_KEY", peer)
+                .output()
+                .await
+                .unwrap();
+            assert_eq!(output.status.signal(), Some(25), "expected SIGXFSZ");
+            assert_eq!(
+                run(&base, peer, &["list"], true).await["pins"][0]["digest"],
+                v1
+            );
+            assert_eq!(
+                tokio::fs::read_to_string(&file).await.unwrap(),
+                package["files"]["SKILL.md"]
+            );
+        }
+        // A fresh process may recover only after obtaining live authorization.
+        run("http://127.0.0.1:0", peer, &["refresh"], false).await;
+        assert!(!file.exists());
+        run(&base, peer, &["refresh"], true).await;
+        assert_eq!(
+            tokio::fs::read_to_string(&file).await.unwrap(),
+            package["files"]["SKILL.md"]
+        );
+    }
     let changed = run(&base, peer, &update, true).await;
     assert_eq!(changed["installed"]["digest"], v2);
     assert_eq!(run(&base, peer, &update, true).await, changed);
@@ -686,6 +720,22 @@ async fn single_workspace_key_submits_and_only_administrator_decides() {
         "title":"Review guide","content":"Check one synthetic result independently.","format":"text"
     })).unwrap()).await.unwrap();
     while origence::worker::process_next(&service).await.unwrap() {}
+    let evidence = service
+        .get(
+            &owner,
+            serde_json::from_value(public["asset_id"].clone()).unwrap(),
+            Some(1),
+        )
+        .await
+        .unwrap();
+    let lesson = service.retain_long_term_memory(&owner, "skill-private-lesson", serde_json::from_value(json!({
+        "experience": {
+            "statement":"PRIVATE confirmation procedure", "conditions":["synthetic review"],
+            "why":"PRIVATE rationale", "basis":{"kind":"asset_version", "asset_id":public["asset_id"],
+                "version":1,"content_sha256":evidence["content_hash"]}
+        }
+    })).unwrap()).await.unwrap();
+    while origence::worker::process_next(&service).await.unwrap() {}
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let app = origence::api::router(service.clone());
@@ -708,7 +758,7 @@ async fn single_workspace_key_submits_and_only_administrator_decides() {
     let source = cli(
         &base,
         &key.token,
-        &["asset-source", public["asset_id"].as_str().unwrap(), "1"],
+        &["asset-source", lesson["asset_id"].as_str().unwrap(), "1"],
         true,
     )
     .await;
@@ -958,6 +1008,56 @@ async fn single_workspace_key_submits_and_only_administrator_decides() {
         cli(&base, &next_key.token, &["package", &skill, "1"], true).await,
         exported
     );
+    // A new member may use the approved method but cannot inspect or resubmit
+    // the private lesson, even if given its exact address and digest.
+    let member = service
+        .issue_deployment_workspace_key(&next_admin, scope.workspace_id)
+        .await
+        .unwrap();
+    let peer = member["token"].as_str().unwrap();
+    let private = lesson["asset_id"].as_str().unwrap();
+    cli(&base, peer, &["asset-source", private, "1"], false).await;
+    cli(
+        &base,
+        peer,
+        &[
+            "save",
+            &Uuid::new_v4().to_string(),
+            "--expected-revision",
+            "0",
+            "--input",
+            path.to_str().unwrap(),
+        ],
+        false,
+    )
+    .await;
+    let peer_auth = service.auth(peer).await.unwrap();
+    let package = service
+        .skill_package(&peer_auth, Uuid::parse_str(&skill).unwrap(), 1)
+        .await
+        .expect("peer must receive the approved package only");
+    let shared = serde_json::to_value(package).unwrap();
+    assert_eq!(shared, exported);
+    assert!(!shared.to_string().contains(private) && !shared.to_string().contains("PRIVATE"));
+    let writer = service.auth(&next_key.token).await.unwrap();
+    let learning_id = serde_json::from_value(lesson["learning_id"].clone()).unwrap();
+    assert!(service.learning(&writer, learning_id).await.is_ok());
+    assert!(matches!(
+        service.learning(&peer_auth, learning_id).await,
+        Err(origence::error::AppError::NotFound)
+    ));
+    service
+        .delete(
+            &writer,
+            "withdraw-lesson-basis",
+            serde_json::from_value(public["source_event_id"].clone()).unwrap(),
+            "event",
+        )
+        .await
+        .unwrap();
+    for token in [peer, &next_key.token] {
+        cli(&base, token, &["package", &skill, "1"], false).await;
+    }
     host.abort();
     service.engine.shutdown().await.unwrap();
 }
