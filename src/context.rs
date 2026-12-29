@@ -261,6 +261,8 @@ impl Service {
             items.splice(0..0, graph);
         }
         render(&mut bundle, items);
+        // Accounting follows the public route order regardless of delivery priority.
+        bundle.routes.sort_by_key(|r| r.route);
         Ok(bundle)
     }
 }

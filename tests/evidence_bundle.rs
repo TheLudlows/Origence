@@ -560,11 +560,34 @@ async fn current_knowledge_precedes_private_history_without_rewriting_it() {
         )
         .is_err()
     );
-    let peer = crate::mcp_http::Peer::start(s.clone(), Default::default()).await;
+    let (base, _api) = serve(origence::api::router(s.clone())).await;
+    let http: Value = reqwest::Client::new()
+        .post(format!("{base}/v1/context"))
+        .bearer_auth(&token)
+        .json(&mixed)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        crate::support::without_retrieval_observations(&http),
+        crate::support::without_retrieval_observations(&daily)
+    );
+    let peer = crate::mcp_http::Peer::at(format!("{base}/mcp"));
     for input in [mixed.clone(), json!({"query":"Allowance","budget":32000})] {
         let reply = peer.call(&token, None, "recall", input).await.unwrap();
         assert_eq!(reply["items"], daily["items"]);
-        assert_eq!(reply["routes"].as_array().unwrap().len(), 4);
+        let routes: Vec<_> = reply["routes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["route"].as_str().unwrap())
+            .collect();
+        assert_eq!(routes, ["memory", "knowledge", "learning", "session"]);
     }
     let mut personal = request("Allowance", &["knowledge", "memory"]);
     personal["memory_identity"] = json!(identity);
@@ -891,11 +914,19 @@ async fn recalled_clauses_are_budgeted_by_revision_and_independent_sources_survi
     assert_eq!(items(&bundle(&s, &a, input.clone()).await), items(&all));
     input["budget"] = json!(all["used_bytes"].as_u64().unwrap() - 1);
     let independent = knowledge(&s, &a, "Rulepack independent").await;
-    let short = bundle(&s, &a, input).await;
+    let short = bundle(&s, &a, input.clone()).await;
     assert_eq!(items(&short).len(), 1);
     assert!(has_asset(&short, id(&independent, "asset_id")));
     assert_eq!(accounting(&short, "knowledge")["omitted_for_budget"], 2);
     assert_accounted(&short);
+    memory(&s, &a, "competing", "Rulepack").await;
+    input["routes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"route":"memory"}));
+    input["budget"] = short["used_bytes"].clone();
+    let mixed = bundle(&s, &a, input).await;
+    assert_eq!(items(&mixed), items(&short));
 }
 
 fn identity(predicate: &str, environment: &str) -> Value {

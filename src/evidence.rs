@@ -522,27 +522,28 @@ pub(crate) fn render(bundle: &mut EvidenceBundle, candidates: Vec<EvidenceItem>)
     loop {
         let mut progressed = false;
         for accounting in &mut bundle.routes {
-            let Some(unit) = queues
+            // An oversized first hit must not cost the route its turn.
+            while let Some(unit) = queues
                 .get_mut(&accounting.route)
                 .and_then(|q| q.pop_front())
-            else {
-                continue;
-            };
-            progressed = true;
-            let text = block(&unit);
-            if bundle.rendered_context.len() + text.len() > bundle.budget
-                || accounting.used_bytes + text.len() > accounting.max_bytes
             {
-                accounting.omitted_for_budget += unit.items.len();
-                bundle.omitted_conflict_groups += usize::from(unit.conflict.is_some());
-                continue;
-            }
-            accounting.used_bytes += text.len();
-            accounting.retained += unit.items.len();
-            bundle.rendered_context.push_str(&text);
-            bundle.items.extend(unit.items);
-            if let Some(conflict) = unit.conflict {
-                bundle.conflicts.push(conflict);
+                let text = block(&unit);
+                if bundle.rendered_context.len() + text.len() > bundle.budget
+                    || accounting.used_bytes + text.len() > accounting.max_bytes
+                {
+                    accounting.omitted_for_budget += unit.items.len();
+                    bundle.omitted_conflict_groups += usize::from(unit.conflict.is_some());
+                    continue;
+                }
+                accounting.used_bytes += text.len();
+                accounting.retained += unit.items.len();
+                bundle.rendered_context.push_str(&text);
+                bundle.items.extend(unit.items);
+                if let Some(conflict) = unit.conflict {
+                    bundle.conflicts.push(conflict);
+                }
+                progressed = true;
+                break;
             }
         }
         if !progressed {
