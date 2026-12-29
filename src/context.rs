@@ -251,6 +251,16 @@ impl Service {
             items.splice(0..0, graph);
         }
         render(&mut bundle, items);
+        if (input.routes.len() == 1 || input.memory_identity.is_some())
+            && bundle.routes.iter().any(|r| {
+                r.route == EvidenceRoute::Memory
+                    && r.candidates == 0
+                    && r.invalidated_before_render == 0
+                    && r.scan_exhausted != Some(true)
+            })
+        {
+            bundle.warnings.push("memory_missing: No visible memory matched this query and scope. Do not infer a current value from history.".into());
+        }
         if let Some(knowledge) = bundle
             .routes
             .iter()
