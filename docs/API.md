@@ -658,9 +658,11 @@ version_root_source_event_id。`session_turn` 保留真实会话、轮次、归�
 所有标题、引用、条件、来源、冲突警告和分隔符都计入实际 UTF-8 上下文预算；
 归纳主题连同时间线和引文整块保留。记忆、知识和 Learning 三条原生检索路由共享一次 embedding，
 各自独立候选过滤/预算，原生检索使用原文 chunk。
-每轮优先指定的会话 ID，其次为指定身份或业务时点的记忆，其余查询先尝试现行知识。同一知识版本召回的分块整组处理。使用规则前检查 `current_knowledge_missing:` 和 `current_knowledge_budget:` 警告。
+每轮优先指定的会话 ID，其次为指定身份或业务时点的记忆，其余查询先尝试现行知识。同一知识版本召回的分块整组处理。知识路由对部分带问号的关键词问句在零命中时可补查一次，命中标为 `keyword_question`。使用规则前检查缺证 `current_knowledge_missing:`、候选受限 `current_knowledge_limit:` 和字节不足 `current_knowledge_budget:` 警告。
 
 `archive_roundtrip` 的 `chunk_supported`、`authored_memory_supported`、`long_term_memory_supported` 和 `session_turn_supported` 标明可回写的精确引用类型。仅把实际观察到的使用子集放入 `used_evidence`。Learning 只对归档所属逻辑 Key 提供私有支持标识和范围。要核验该轮原文，可使用已有的授权轮次回读。
+
+只查记忆或指定记忆身份时，`memory_missing:` 提示未命中。各类请求中，`memory_budget:` 提示匹配的记忆因字节不足无法完整交付，并给出最大省略组的大小。不能把此时返回的会话当成当前偏好。
 
 详见 [EvidenceBundle 契约](contracts/evidence-bundle.zh-CN.md)。真实 Agent
 对照需独立执行；fixture 仅验证工具/模型交互框架，不是任务收益结果。

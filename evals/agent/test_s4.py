@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runner as s4
 import local_chat as local
+import context_holdout as holdout
 
 
 class ScriptModel:
@@ -270,6 +271,23 @@ class S4Tests(unittest.TestCase):
         rows,_=tool.retrieve('simple_hybrid',self.case,'Vela')
         self.assertEqual(rows[0]['provenance']['asset_version'],2)
         self.assertEqual(rows[0]['provenance']['source_version'],1)
+
+    def test_context_holdout_requires_exact_delivered_set_and_hides_labels(self):
+        spec = s4.read_json(s4.DATA / "context_holdout.json")
+        case = dict(task="weight?", need=["pinned"], answer="secret-label")
+        bundle = dict(rendered_context="two clauses", warnings=[])
+        delivered = {"a": "pinned", "b": "pinned", "c": "history"}
+        for ids, complete, success in [
+            (["a"], {"pinned"}, False), (["a", "b", "c"], {"pinned"}, False),
+            (["a", "b"], set(), False), (["b", "a"], {"pinned"}, True),
+        ]:
+            model = ScriptModel([finish(case["answer"], ids, True)])
+            row = holdout.answer(model, spec, case, bundle, delivered, complete)
+            self.assertEqual(row["success"], success)
+            self.assertNotIn("secret-label", json.dumps(model.inputs))
+        for reply, expected in [(finish(), True), (retrieve(), False), (finish("guess", ["a"], True), False)]:
+            row = holdout.answer(ScriptModel([reply]), spec, dict(case, answer=None), bundle, delivered, set())
+            self.assertEqual(row["success"], expected)
 
     def test_generic_local_request_does_not_turn_json_into_graph(self):
         body={'model':'test','messages':[{'role':'user','content':'hello'}],'max_tokens':12,'temperature':0,
