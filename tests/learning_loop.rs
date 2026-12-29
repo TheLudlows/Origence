@@ -210,6 +210,15 @@ async fn completions(
         } else {
             json!({"decisions":decisions}).to_string()
         }
+    } else if prompt.starts_with("Extract supported factual candidates from source") {
+        let request: Value =
+            serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
+        let source = request["source"].as_str().unwrap();
+        assert_eq!(source, "I prefer Rust for Atlas parsers.");
+        json!({"candidates":[{"target":0,"operation":"assert","statements":[{
+            "value":"Rust","quote":source,"byte_start":0,"byte_end":source.len()
+        }]}]})
+        .to_string()
     } else if prompt.starts_with("Extract factual evidence for long-term memory") {
         let request: Value =
             serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
@@ -656,6 +665,191 @@ async fn direct_experience_uses_workspace_basis_without_archiving_a_turn() {
     );
     assert_eq!(count(&s, "oc_improve_runs").await, 0);
     assert_eq!(count(&s, "oc_session_turns").await, 0);
+}
+
+#[cfg(feature = "embedded-anyseek")]
+#[tokio::test]
+async fn automatic_preference_in_mixed_evidence_survives_ownerless_cleanup() {
+    use origence::{client::HostClient, session::UsedEvidence};
+    let dir = tempfile::tempdir().unwrap();
+    let (model, _, _server) = models().await;
+    let s = if let Ok(url) = std::env::var("ORIGENCE_TEST_ANYSEEK_URL") {
+        let key = std::env::var("ORIGENCE_TEST_ANYSEEK_API_KEY").unwrap();
+        let config = origence::storage::anyseek::AnySeekConfig::new(&url, &key).unwrap();
+        Service::open_with_anyseek(dir.path(), model, config).await
+    } else {
+        Service::open_embedded(dir.path(), model).await
+    }
+    .unwrap();
+    let (owner, token) = provision(&s).await;
+    let other = isolated(&s, &owner).await;
+    let scope = Scope {
+        tenant_id: owner.tenant_id,
+        workspace_id: owner.workspace_id,
+    };
+    let (base, _api) = serve(origence::api::router(s.clone())).await;
+    let client = HostClient::new(&base, token.clone()).unwrap();
+    let peer = super::mcp_http::Peer::at(format!("{base}/mcp"));
+    s.register_memory_property(
+        &owner,
+        "parser-property",
+        serde_json::from_value(json!({
+            "predicate":"preference.parser", "cardinality":"single", "required_context":["project"]
+        }))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+    let policy = json!({"expected_version":0,"preferences":[{
+        "identity":{"subject":{"kind":"user","stable_id":"I"},"predicate":"preference.parser",
+                    "context":{"project":"Atlas"}},
+        "label":"parsers","values":["Rust","Go"]
+    }]});
+    client
+        .call(
+            reqwest::Method::POST,
+            "/v1/memories/private/preferences",
+            Some(&policy),
+            Some("allow-parser"),
+        )
+        .await
+        .unwrap();
+    let doc = s.knowledge(&owner, "parser-rule", serde_json::from_value(json!({
+        "title":"Language policy","content":"Atlas production parsers must use a memory-safe language."
+    })).unwrap()).await.unwrap();
+    let session = id(&s.private_session(&owner).await.unwrap(), "session_id");
+    let original = s
+        .archive_turn(
+            &owner,
+            "preference",
+            session,
+            serde_json::from_value(json!({
+                "turn_id":Uuid::new_v4(),"question":"I prefer Rust for Atlas parsers.",
+                "answer":"Understood.","used_evidence":[]
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    drain(&s).await;
+    let job = s.job(&owner, id(&original, "memory_job_id")).await.unwrap();
+    assert_eq!(job["outcome"], "consolidated", "{job}");
+    let fact = &job["result"];
+    let query = json!({"query":"Atlas","routes":[{"route":"knowledge"},{"route":"memory"},{"route":"session"}],
+                       "budget":32000,"as_of_ms":1_870_000_000_000_i64});
+    let bundle = s
+        .evidence_bundle(&owner, serde_json::from_value(query.clone()).unwrap())
+        .await
+        .unwrap();
+    let items = json!(bundle.items);
+    assert_eq!(bundle.items.len(), 3, "{items}");
+    let http = client
+        .call(reqwest::Method::POST, "/v1/context", Some(&query), None)
+        .await
+        .unwrap();
+    let mcp = peer.call(&token, None, "recall", query).await.unwrap();
+    assert_eq!(http["items"], items);
+    assert_eq!(mcp["items"], items);
+    let by_route = |route| {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["route"] == route)
+            .unwrap()
+    };
+    let knowledge = by_route("knowledge");
+    let memory = by_route("memory");
+    let history = by_route("session");
+    assert_eq!(
+        knowledge["provenance"]["source_event_id"],
+        doc["source_event_id"]
+    );
+    assert_eq!(memory["semantic_value"], "Rust");
+    assert_eq!(
+        memory["provenance"]["citations"][0]["archive"]["turn_id"],
+        original["turn_id"]
+    );
+    assert_eq!(history["provenance"]["turn_id"], original["turn_id"]);
+    let ids = [knowledge, memory, history].map(|item| item["evidence_id"].as_str().unwrap());
+    let used = UsedEvidence::from_bundle(&bundle, &ids).unwrap();
+    let input = |turn_id: Uuid| {
+        serde_json::from_value(json!({
+            "turn_id":turn_id,"question":"Which language fits my Atlas preference and policy?",
+            "answer":ANSWER,"used_evidence":used
+        }))
+        .unwrap()
+    };
+    let other_session = id(&s.private_session(&other).await.unwrap(), "session_id");
+    assert!(matches!(
+        s.archive_turn(&other, "foreign", other_session, input(Uuid::new_v4()))
+            .await,
+        Err(AppError::NotFound)
+    ));
+    let turn_id = Uuid::new_v4();
+    let saved = s
+        .archive_turn(&owner, "report", session, input(turn_id))
+        .await
+        .unwrap();
+    drain(&s).await;
+    let read = s.session_turn(&owner, session, turn_id).await.unwrap();
+    assert_eq!(
+        read["used_evidence"][1]["locator"]["citations"][0]["source_event_id"],
+        fact["source_event_id"]
+    );
+    assert_eq!(
+        read["used_evidence"][2]["locator"]["source_event_id"],
+        original["source_event_id"]
+    );
+    feedback(&s, &owner, &saved, Uuid::new_v4()).await;
+    let dependent = id(&learn(&s, &owner, session).await, "learning_id");
+    let rotated = s
+        .engine
+        .relational()
+        .rotate_workspace_key(scope, owner.id)
+        .await
+        .unwrap();
+    let current = s.auth(&rotated.token).await.unwrap();
+    assert!(s.auth(&token).await.is_err());
+    s.engine.relational().cleanup_plan(scope).await.unwrap();
+    assert!(s.learning(&current, dependent).await.is_ok());
+    assert!(matches!(
+        s.learning(&other, dependent).await,
+        Err(AppError::NotFound)
+    ));
+    s.delete(
+        &current,
+        "withdraw-preference",
+        id(fact, "source_event_id"),
+        "event",
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        s.learning(&current, dependent).await,
+        Err(AppError::NotFound)
+    ));
+    assert!(matches!(
+        s.archive_turn(&current, "new", session, input(Uuid::new_v4()))
+            .await,
+        Err(AppError::NotFound)
+    ));
+    drain(&s).await;
+    s.engine.relational().cleanup_plan(scope).await.unwrap();
+    assert!(matches!(
+        s.learning(&current, dependent).await,
+        Err(AppError::NotFound)
+    ));
+    assert_eq!(
+        s.archive_turn(&current, "report", session, input(turn_id))
+            .await
+            .unwrap(),
+        saved
+    );
+    assert_eq!(
+        s.session_turn(&current, session, turn_id).await.unwrap(),
+        read
+    );
 }
 
 #[tokio::test]
