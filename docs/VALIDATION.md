@@ -258,6 +258,52 @@ cargo test --locked --offline --test local -j 3 -- evidence_bundle:: session_fee
 
 Chromium 156.0.8078.79 和 Playwright 1.62.1 通过真实 Origence 与嵌入式 AnySeek，在 1440 和 390 像素宽度验证限定知识库和正式环境、混合检索降级、精确引文、Wiki 主题回读，以及回执丢失后只记录一次反馈。同工作区其他 Key 看不到该归档。部署管理员可回读反馈。Wiki 与记忆时点测试使用回环合成模型，另通过原文核验、撤回后重读、登录与导航、明暗主题和窄屏版本页浏览器回归。外部模型质量、生产数据和 Windows 控制台未在本轮验证。
 
+## 长期记忆在 512 条后的词项召回
+
+2026-12-29，Linux x86-64，Rust 1.98.0。核对 #283 `b33a1c02cca679f3c9a1bf71963b4a0c68161c0c`，嵌入和独立 AnySeek 均固定 3.4.1 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。使用隔离新库和自构业务数据，实际启动 Origence 调 HTTP 和 MCP。所有模型响应均为本机固定值或注入的 503。无外部调用费用，本机计算未计价。未验证真实模型、Windows、长稳或正式试点。
+
+- 预先固定东仓交接清单。两个逻辑 Key 各自保存 540 个承运商的月台，分别用手工保存和 27 份 Retain 原文，每份 20 条。每次按返回的记忆 ID 升序，取第 1、128、256、511、512、513、514、530、540 位，用小写承运商代码查 memory 路由。两种后端上，`POST /v1/context` 与 MCP `recall` 一致。基线两类各命中 5/9，后四个探针均漏召。修复后各 9/9。附加完整身份始终各 9/9。第 540 位手工更正幂等重放仍是 v2，修复后普通查询能读到 42 号月台，v1 保留，撤回后当前值消失。其他工作区查不到。以上是边界探针，不能外推总体准确率。
+- [库接口回归](../tests/memory_consolidation.rs)各写 513 条，检查唯一词、唯一词加公共词、更正、撤回和整份来源失效。唯一词计 1 条。公共词命中超过上限时计 512 条并提示截断。512 限制每类进入后续筛选的匹配记录数。宽泛查询可能访问更多索引项，另有写入与空间开销。复核展开后的单表查询、触发器及绑定参数。Python SQLite 3.53.1 对 1–32 个查询词的归纳、手工和手工限定身份三种形式共 96 个计划都使用 `oc_memory_term_lookup`。新宿主拒绝 #283 创建的嵌入测试库，退出码 1，两份 SQLite 文件摘要未变。未迁移。
+- 两种后端重放[七轮月报和六条接驳费样本](../tools/lifecycle_smoke.py)。同键并发两次更正得到同一回执，停用授权后仍为 Excel v2。按四个时点读到 65、75、75、75 元。普通交接事实遇 503 后原问答可读，重启后重试原作业，显式选中候选后才召回。重放确认、再次重启换 MCP 客户端、同工作区其他 Key 隔离、撤回后原问答仍可读。以手册固定版本和摘要提交夜班经验，夜班标记精确匹配，白班标记 `unverified`，撤回后不再返回。每个后端该流程 17 次固定成功响应和 1 次 503。另测关闭模型，后台提取报 `DEPENDENCY_UNAVAILABLE`，手工记忆仍可保存、重启后召回及撤回。
+- [偏好容量](../tests/memory_consolidation/preferences.rs)达到 256 条活动支持时，继续追加异值断言为 `superseded`，明确更正得到 v257，v256 仍能回读全部 256 条。保持既有授权、容量与冲突语义。
+
+嵌入式 [context_memory](../evals/agent/context_memory.py) 的 41 次召回检查和 6 次版本证据核对通过。256 条同值支持在默认预算下使用 1288 字节，当前 1 条引用，固定版本 256 条引用。该次普通 MCP 召回耗时约 955 毫秒，调试构建与其他回归并行，不能代表生产延迟。异值冲突、少一字节整组省略和撤回后重算通过。
+
+格式和全目标 Clippy（拒绝警告）通过。记忆归纳 26 项、初始化及证据和经验相关 21 项通过，独立服务另跑偏好子集 18 项通过。未重跑全套。下列命令使用上述版本的独立服务可执行文件 `$ANYSEEK_SERVER`。
+
+```sh
+cargo test --locked --offline -j 2 --test memory-consolidation
+cargo test --locked --offline -j 2 --test local -- initialization:: evidence_bundle:: automatic_preference_in_mixed_evidence direct_experience_uses_workspace_basis
+RUST_TEST_THREADS=1 python3 tools/anyseek_smoke.py --anyseek-binary "$ANYSEEK_SERVER" --run cargo test --locked --offline -j 2 --test memory-consolidation preferences::
+python3 evals/agent/context_memory.py --binary target/debug/origence
+```
+
+<details>
+<summary>获准提取模型的隔离复测入口</summary>
+
+先用 `cargo build --locked --bin origence` 构建。仅在明确获准后配置环境变量 `OC_EXTRACTION_BASE_URL`、`OC_EXTRACTION_MODEL` 和端点需要的 `OC_EXTRACTION_API_KEY`。端点须支持 [JSON 输出](OPERATIONS.md)。以下命令在嵌入模式向该端点提交前述 7 轮问答与 6 份原文，可能产生费用。每项作业沿用夹具 20 秒等待上限，超时需与语义错误分开记录。本轮仅以回环固定响应跑通命令。
+
+```sh
+PYTHONPATH=tools python3 - <<'PY'
+import os
+from pathlib import Path
+from lifecycle_smoke import Host, ReviewFixture, check_dates, fixture_directory, isolated_env, private_history
+
+with fixture_directory("memory-check-") as root:
+    env = isolated_env(str(root))
+    env.update(OC_ENABLE_MODELS="true", OC_EXTRACTION_BASE_URL=os.environ["OC_EXTRACTION_BASE_URL"],
+               OC_EXTRACTION_MODEL=os.environ["OC_EXTRACTION_MODEL"],
+               OC_EXTRACTION_API_KEY=os.environ.get("OC_EXTRACTION_API_KEY", ""))
+    with Host(Path("target/debug/origence").resolve(), env, "", [], ("--local",)) as host:
+        f = ReviewFixture(host, (root / "deployment-admin.key").read_text().strip())
+        private_history(f)
+        check_dates(f)
+        host.check_stderr()
+PY
+```
+
+</details>
+
 ## 起止日期和混合问答的回归
 
 2026-12-29，Linux x86-64，Rust 1.98.0，#282 `5cc1e872` 与修复版调试构建。两版均用隔离新库，经 HTTP 在嵌入及独立 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` 上复测。每版每种模式 15 次回环固定响应，两个后端结果一致。

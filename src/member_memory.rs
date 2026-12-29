@@ -1,9 +1,8 @@
 //! Explicit member-authored long-term memories.
 use crate::{
     error::{AppError, Result},
-    long_term_memory::{FACT_SCAN_LIMIT, fact_query_terms, matched_fact_terms},
+    long_term_memory::{FACT_SCAN_LIMIT, memory_terms},
     memory_identity::MemoryIdentity,
-    parsing,
     service::{ReadAccess, Service},
     storage::{Permission, sqlite::SqliteTx, traits::DomainTx},
     types::AuthContext,
@@ -63,7 +62,7 @@ impl Service {
             .identity
             .validate()
             .map_err(|_| AppError::Invalid("invalid member memory identity".into()))?;
-        let terms = parsing::lexical(&input.content);
+        let terms = memory_terms(input.content.clone()).await?;
         let (mut tx, cached) = self
             .command(
                 auth,
@@ -190,23 +189,17 @@ impl SqliteTx {
     ) -> Result<AuthoredMemoryMatches> {
         let owner = self.private_key_id().await?;
         let mut candidates = self
-            .member_memory_terms(owner, FACT_SCAN_LIMIT + 1, identity)
+            .memory_term_matches(owner, lexical, true, identity)
             .await?;
         let exhausted = candidates.len() > FACT_SCAN_LIMIT;
         candidates.truncate(FACT_SCAN_LIMIT);
         let scanned = candidates.len();
-        let terms = fact_query_terms(lexical);
-        let mut ranked: Vec<_> = candidates
-            .into_iter()
-            .filter_map(|(id, body)| {
-                let score = matched_fact_terms(&terms, &body);
-                (score > 0).then_some((id, score))
-            })
-            .collect();
-        ranked.sort_by(|(a, left), (b, right)| right.cmp(left).then(a.cmp(b)));
         let mut matches = Vec::new();
-        for (id, score) in ranked.into_iter().take(limit) {
-            matches.push((self.member_memory(id, Some(owner), None).await?, score));
+        for (id, _, score) in candidates.into_iter().take(limit) {
+            matches.push((
+                self.member_memory(id, Some(owner), None).await?,
+                score as usize,
+            ));
         }
         Ok(AuthoredMemoryMatches {
             ranked: matches,

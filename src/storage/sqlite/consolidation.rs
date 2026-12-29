@@ -4,7 +4,7 @@ mod member_memory;
 mod preferences;
 use crate::{
     consolidation::{Evidence, GroundedFact, MemoryRevision, MemoryView, RETAIN_SOURCE_KIND},
-    long_term_memory::FactSearchRow,
+    long_term_memory::{FACT_SCAN_LIMIT, fact_query_terms},
     memory_identity::MemoryIdentity,
     memory_semantics::{Cardinality, MemoryProperty},
     memory_timeline::ArchiveCitation,
@@ -21,7 +21,7 @@ struct TopicSlot {
     identity: MemoryIdentity,
 }
 
-type IndexedFact<'a> = (i64, &'a GroundedFact);
+type IndexedFact<'a> = (i64, &'a GroundedFact, &'a str);
 
 impl SqliteTx {
     pub(crate) async fn consolidation_properties(&mut self) -> StorageResult<Vec<MemoryProperty>> {
@@ -82,7 +82,7 @@ impl SqliteTx {
     pub(crate) async fn consolidate_memory_facts(
         &mut self,
         source: Uuid,
-        facts: &[GroundedFact],
+        facts: &[(GroundedFact, String)],
         archive: Option<&ArchiveCitation>,
     ) -> StorageResult<Vec<MemoryRevision>> {
         let owner = self.private_key_id().await?;
@@ -101,7 +101,7 @@ impl SqliteTx {
 
         let mut grouped: BTreeMap<String, Vec<IndexedFact<'_>>> = BTreeMap::new();
         let mut properties = BTreeMap::new();
-        for (ordinal, fact) in facts.iter().enumerate() {
+        for (ordinal, (fact, terms)) in facts.iter().enumerate() {
             fact.validate_grounding(&body)
                 .map_err(|_| StorageError::InvalidArgument("invalid consolidated source fact"))?;
             let predicate = fact.identity.predicate.as_str();
@@ -123,7 +123,10 @@ impl SqliteTx {
                 .identity
                 .key(self.scope)
                 .map_err(|_| StorageError::InvalidArgument("invalid long-term memory identity"))?;
-            grouped.entry(key).or_default().push((ordinal as i64, fact));
+            grouped
+                .entry(key)
+                .or_default()
+                .push((ordinal as i64, fact, terms));
         }
 
         // Facts and the completed receipt commit together. Queue recovery
@@ -162,7 +165,7 @@ impl SqliteTx {
                 ));
             }
 
-            for (ordinal, fact) in entries {
+            for (ordinal, fact, terms) in entries {
                 sqlite_db::query(
                     "INSERT INTO oc_long_term_memory_facts
                      (tenant_id,workspace_id,source_event_id,ordinal,memory_id,statement,effective_at_ms,introduced_version,archive)
@@ -180,6 +183,8 @@ impl SqliteTx {
                 .execute(&mut *self.tx)
                 .await
                 .map_err(sqlite_err)?;
+                self.index_memory_terms(owner, memory_id, version, Some(source), ordinal, terms)
+                    .await?;
             }
             revisions.push(MemoryRevision { memory_id, version });
         }
@@ -332,37 +337,88 @@ impl SqliteTx {
             .await
     }
 
-    pub(crate) async fn long_term_fact_search_rows(
+    async fn index_memory_terms(
         &mut self,
-        limit: usize,
-    ) -> StorageResult<Vec<FactSearchRow>> {
-        let owner = self.private_key_id().await?;
-        let mut after = Uuid::nil();
-        let mut rows: Vec<(Uuid, Uuid, String)> = Vec::new();
-        loop {
-            let topics: Vec<Uuid> = sqlite_db::query_scalar("SELECT id FROM oc_long_term_memories WHERE tenant_id=? AND workspace_id=? AND owner_logical_key_id=? AND member_terms IS NULL AND id>? ORDER BY id LIMIT 128")
-                .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(owner).bind(after).fetch_all(&mut *self.tx).await.map_err(sqlite_err)?;
-            for topic in &topics {
-                let batch = sqlite_db::query_as("SELECT memory_id,source_event_id,json_extract(statement,'$.quote') FROM oc_long_term_memory_facts WHERE tenant_id=? AND workspace_id=? AND memory_id=? AND withdrawn_version IS NULL ORDER BY introduced_version,source_event_id,ordinal LIMIT ?")
-                    .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(*topic).bind((limit-rows.len()) as i64).fetch_all(&mut *self.tx).await.map_err(sqlite_err)?;
-                rows.extend(batch);
-                if rows.len() == limit {
-                    break;
-                }
-            }
-            if rows.len() == limit || topics.len() < 128 {
-                break;
-            }
-            after = *topics.last().ok_or(StorageError::NotFound)?;
+        owner: Uuid,
+        memory: Uuid,
+        version: i32,
+        source: Option<Uuid>,
+        ordinal: i64,
+        lexical: &str,
+    ) -> StorageResult<()> {
+        let terms = lexical.split_whitespace().collect::<BTreeSet<_>>();
+        sqlite_db::query(
+            "INSERT INTO oc_memory_terms
+             (tenant_id,workspace_id,owner_logical_key_id,memory_id,version,source_event_id,ordinal,term)
+             SELECT ?,?,?,?,?,?,?,value FROM json_each(?)",
+        )
+        .bind(self.scope.tenant_id)
+        .bind(self.scope.workspace_id)
+        .bind(owner)
+        .bind(memory)
+        .bind(version)
+        .bind(source)
+        .bind(ordinal)
+        .bind(encode(&terms)?)
+        .execute(&mut *self.tx)
+        .await
+        .map_err(sqlite_err)?;
+        Ok(())
+    }
+
+    /// Score each supporting quote independently, before limiting the candidates.
+    /// The caller still resolves live versions and ownership in the final snapshot.
+    pub(crate) async fn memory_term_matches(
+        &mut self,
+        owner: Uuid,
+        lexical: &str,
+        authored: bool,
+        identity: Option<&MemoryIdentity>,
+    ) -> StorageResult<Vec<(Uuid, Option<Uuid>, i64)>> {
+        let terms = fact_query_terms(lexical);
+        if terms.is_empty() {
+            return Ok(Vec::new());
         }
-        Ok(rows
-            .into_iter()
-            .map(|(memory_id, source_event_id, quote)| FactSearchRow {
-                memory_id,
-                source_event_id,
-                quote,
-            })
-            .collect())
+        let mut exact = None;
+        if let Some(identity) = identity {
+            let key = identity
+                .key(self.scope)
+                .map_err(|_| StorageError::InvalidArgument("invalid memory identity"))?;
+            let Some(topic) = self
+                .long_term_slot(&format!("authored:{key}"), owner)
+                .await?
+            else {
+                return Ok(Vec::new());
+            };
+            exact = Some(topic.id);
+        }
+        // With multiple terms SQLite can otherwise choose a workspace-wide
+        // primary-key scan to help GROUP BY, including other owners' postings.
+        let placeholders = vec!["?"; terms.len()].join(",");
+        let sql = format!(
+            "SELECT memory_id,source_event_id,count(*) AS score
+             FROM oc_memory_terms INDEXED BY oc_memory_term_lookup
+             WHERE tenant_id=? AND workspace_id=? AND owner_logical_key_id=?
+               AND (source_event_id IS NULL)=? AND (? IS NULL OR memory_id=?)
+               AND term IN ({placeholders})
+             GROUP BY memory_id,version,source_event_id,ordinal
+             ORDER BY score DESC,memory_id,version,source_event_id,ordinal LIMIT ?"
+        );
+        let mut query = sqlite_db::query_as(&sql)
+            .bind(self.scope.tenant_id)
+            .bind(self.scope.workspace_id)
+            .bind(owner)
+            .bind(authored)
+            .bind(exact)
+            .bind(exact);
+        for term in terms {
+            query = query.bind(term);
+        }
+        query
+            .bind((FACT_SCAN_LIMIT + 1) as i64)
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(sqlite_err)
     }
 
     async fn read_long_term_memory(
