@@ -33,6 +33,38 @@ pub fn lexical(text: &str) -> String {
         .join(" ")
 }
 
+/// Remove one question frame from the existing segmentation. Keep qualifiers,
+/// dates and negations. No synonyms, partial matches or additional segmentation.
+#[cfg(feature = "host")]
+pub(crate) fn question_terms(raw: &str, terms: &str) -> Option<String> {
+    let mut words: Vec<_> = terms.split_whitespace().collect();
+    let question = raw.trim();
+    let frame = match words.as_slice() {
+        ["what", "is" | "are", ..]
+            if question.ends_with(['?', '？'])
+                && question.to_ascii_lowercase().starts_with("what ") =>
+        {
+            0..2
+        }
+        [.., "是", "什么" | "多少"] => words.len() - 2..words.len(),
+        ["什么", "是", ..] => 0..2,
+        [.., "吗"] => words.len() - 1..words.len(),
+        _ => words.iter().enumerate().find_map(|(i, word)| match *word {
+            "什么" | "哪些" | "谁" | "如何" | "怎么" => Some(i..i + 1),
+            "哪" if matches!(
+                words.get(i + 1),
+                Some(&("个" | "类" | "种" | "项" | "位" | "条" | "些"))
+            ) =>
+            {
+                Some(i..i + 2)
+            }
+            _ => None,
+        })?,
+    };
+    words.drain(frame);
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
 pub fn chunks(text: &str, format: &str) -> Result<Vec<Chunk>> {
     validate_text(text)?;
     if !["text", "markdown"].contains(&format) {

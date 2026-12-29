@@ -55,6 +55,10 @@ export async function dailyContext(context, input, directory, book, selectorKind
   if (route.omitted_for_budget) {
     return hint("Origence：预算不足，无法交付完整依据。请缩小查询范围。");
   }
+  if (!history && bundle.warnings.length === 1 && typeof bundle.warnings[0] === "string" &&
+      bundle.warnings[0].startsWith("current_knowledge_limit:")) {
+    return block("Origence：已达候选上限，现行依据可能不完整。请缩小查询范围。");
+  }
   if (!route.retained) {
     if (history) return hint("Origence：本次查询未检索到可交付的私有历史原文。");
     if (bundle.warnings.some(warning => typeof warning !== "string" || !warning.startsWith("current_knowledge_missing:"))) {

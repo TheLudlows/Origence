@@ -1,10 +1,9 @@
 # The official Rust build image includes the C toolchain for bundled SQLite.
 FROM rust:1.98.0-bookworm AS build-inputs
 WORKDIR /build
-COPY Cargo.toml Cargo.lock ./
-COPY src ./src
-COPY tests ./tests
-# Validate every declared target against the actual Docker build context.
+# .dockerignore allowlists only the manifest, lockfile and declared target sources.
+COPY . ./
+# Inspect the isolated manifest. Only a full build validates implicit target paths.
 RUN cargo metadata --no-deps --format-version 1 > /tmp/cargo-metadata.json
 
 FROM build-inputs AS build

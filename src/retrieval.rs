@@ -82,7 +82,25 @@ impl Service {
     async fn search_inner(&self, a: &AuthContext, input: SearchInput) -> Result<Value> {
         // Separate poll bodies, not merely future storage: native SQL parsing
         // must not share a stack with every ranking/response temporary.
-        match Box::pin(self.prepare_search(a, input)).await? {
+        let mut result = Box::pin(self.prepare_search(a, input, None)).await?;
+        if let SearchPreparation::Ready(first) = &result
+            && first.input.mode == "keyword"
+            && first.input.memory_identity.is_none()
+            && first.full_text_hits.is_empty()
+            && let Some(terms) = parsing::question_terms(&first.input.query, &first.terms)
+        {
+            let started = first.started;
+            result = Box::pin(self.prepare_search(a, first.input.clone(), Some(terms))).await?;
+            if let SearchPreparation::Ready(second) = &mut result {
+                second.started = started;
+                if !second.full_text_hits.is_empty() {
+                    second.warnings.push(
+                        "keyword_question: matched knowledge after removing a question frame",
+                    );
+                }
+            }
+        }
+        match result {
             SearchPreparation::Empty(value) => Ok(value),
             SearchPreparation::Ready(prepared) => Box::pin(self.finish_search(a, *prepared)).await,
         }
@@ -92,6 +110,7 @@ impl Service {
         &self,
         a: &AuthContext,
         input: SearchInput,
+        question: Option<String>,
     ) -> Result<SearchPreparation> {
         if let Some(identity) = &input.memory_identity {
             if input.knowledge_base_id.is_some() || !input.applicability_labels.is_empty() {
@@ -113,10 +132,15 @@ impl Service {
             return Err(AppError::Invalid("query, mode or limit invalid".into()));
         }
         let started = std::time::Instant::now();
-        let query = input.query.clone();
-        let terms = tokio::task::spawn_blocking(move || parsing::lexical(&query))
-            .await
-            .map_err(|error| AppError::Internal(error.into()))?;
+        let knowledge_only = question.is_some();
+        let terms = if let Some(terms) = question {
+            terms
+        } else {
+            let query = input.query.clone();
+            tokio::task::spawn_blocking(move || parsing::lexical(&query))
+                .await
+                .map_err(|error| AppError::Internal(error.into()))?
+        };
         let authorization_started = std::time::Instant::now();
         // Resolve the scoped identity before branch candidate limits and native top-k.
         // The final authorized read below still verifies visibility and identity.
@@ -203,9 +227,18 @@ impl Service {
             }
             if lexical_enabled {
                 for generation in tx.full_text_generations().await? {
-                    let mut ids = tx
-                        .full_text_candidates(generation, asset_filter, input.knowledge_base_id)
-                        .await?;
+                    let mut ids = if knowledge_only {
+                        tx.context_full_text_candidates(
+                            generation,
+                            crate::context_retrieval::ContextRoute::Knowledge,
+                            None,
+                            input.knowledge_base_id,
+                        )
+                        .await?
+                    } else {
+                        tx.full_text_candidates(generation, asset_filter, input.knowledge_base_id)
+                            .await?
+                    };
                     tx.restrict_knowledge_labels(&mut ids, &input.applicability_labels)
                         .await?;
                     let sources = tx.native_candidate_sources(&ids).await?;

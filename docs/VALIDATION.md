@@ -2,6 +2,145 @@
 
 更新于 2026-12-29。按主题保留最近一次有记录的验证。每项结果仅对应所列环境和基线。当前能力与验收缺口见 [STATUS](STATUS.md)，旧记录见[清理前的固定版本](https://github.com/TheLudlows/Origence/blob/f41e27a41c5bf57d39510e67f7a2ab98a1339c78/docs/VALIDATION.md)。
 
+## 四线集成的中文问句复查
+
+2026-12-29，Linux x86-64。#277 的 `1ff119d7` 依次集成 #278 `c1cc2ac`、#279 `2033f19`、#281 `bed2b74` 和 #280 `4f98fe7`。四线合并点 `6befb69`，AnySeek 固定 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。仅在新工作区发布 S1 v1 前三份合成文档，关闭模型。原始 `corpus.jsonl` 在 #277 和当前检出的 SHA-256 均为 `5a5787d8a97fa4cf6e10fbfda2e80334e9a9a219a872329a43c5ac006faa65aa`，与 v1 历史清单不一致。已核对前三条与 v2 逐字段相同。脚本固定 #277 文件摘要，不改原题、清单及标注。
+
+两种调试后端（嵌入及独立 CI 夹具）在合并点均复现 HTTP Context 和 MCP Search 原问 0/6。分词后原始 AND 查询要求正文也含疑问词，且两个入口的补查范围不一致。统一受限问句处理后，两端均仅 `s1-001`、`s1-005` 召回，分别有 1 个知识候选、1 条实际交付和 1 条 Search 命中。两条均与 v1 原始事件、字节范围及逐字引文相符。两次对照词“审批”均能取完整条款和例外。撤回后 6 问和对照均无命中。跨月、否定、私有干扰和原词优先的 Rust 回归通过。
+
+`s1-002`、`s1-004` 的改写和 `s1-003`、`s1-006` 的范围问法仍未取到证据。前者缺少可区分的共同词，后者含“部署”“例外”等正文未出现的限定词。未放宽为任意词匹配，未加入题目词典。此处仅记录开发集证据可得性，不计为答案正确或拒答通过。最终同头制品摘要、双后端与容器结果分列在 [#282](https://github.com/TheLudlows/Origence/pull/282)。
+
+```sh
+cargo test --locked --test local keyword_questions
+python3 evals/retrieval/knowledge_smoke.py --binary target/release/origence
+python3 tools/anyseek_smoke.py --anyseek-binary "$peer" --run python3 evals/retrieval/knowledge_smoke.py --binary target/release/origence
+```
+
+<a id="archive-operations"></a>
+## Linux 归档预留、队列与恢复
+
+2026-12-29，冻结候选 `1ff119d7a3160c5c589c0707ebe82e58db6b5fe8`，本轮代码和工具 `a2ff583`，AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。Linux x86-64 云测试机，4 核 CPU 配额、16 GiB，Rust 1.98.0、Python 3.12、Node 24。全程使用隔离新库、合成问答与回环固定响应，未调用外部模型。
+
+- 原版在嵌入式向量化失败、独立服务原生写入前失败时均返回 503。重启后，同键改正文 409，换键改正文却 200，作业被取代，原请求 409。修复后两种改写均 409，原样重试 200，原文保留，已授权的偏好归纳完成。无偏好计划时，在向量化中暂停并发改写，双后端均拒绝。单表查询仅读取现有请求摘要。
+- 同机两个独立测试宿主进程共享同一 AnySeek，代理只同步首次建集合请求。冻结版与修复版各 5 轮，每轮各一端命中真实上游 `429 busy`，对外 503，另一端 200。保留轮次重试后两端各一条。另用 `--hook-recovery` 连续注入 429，Codex 的实际 Node Hook 在 599 ms 后带一条待投递返回。直接请求 503，后台首投和 5 次退避重试用尽，没有假回执。重启宿主后触发 SessionEnd，队列排空，HTTP 与 MCP 核对唯一原文。
+- 两种模式的私有归档契约和 `--paired-backup --backup-parent /dev/shm` 均通过。备份和恢复逐文件比对 SHA-256。缺配套数据时启动被拒，完整恢复后核对原字节、两个版本、作业、来源、定位、跨空间拒绝、撤回和换钥。tmpfs 与工作区是两个文件系统，未模拟独立物理设备损坏。
+- 默认 Rust 目标分两批执行，共 482 通过，11 项按声明忽略。独立服务另跑 `tools/anyseek_smoke.py --cargo-tests` 的 28 项全部通过，HTTP/MCP 读写、撤权、重开与诊断关联通过。格式、全目标 Clippy 拒绝警告、5 项插件与 4 项 Python 测试通过。
+
+### 本轮 Linux 优化制品
+
+校验时分支为 `8f91d83`，相对 `a2ff583` 只补充文档。Rust 1.98.0，`x86_64-unknown-linux-gnu`，Intel Xeon Platinum 8573C。按[构建步骤](OPERATIONS.md#固定-linux-制品)执行。Cargo 构建指纹显示独立 AnySeek 启用 `default,ordered-json,vb,zh` 和 `-C target-cpu=native`（本机为 `emeraldrapids`）。嵌入依赖的特征与额外 rustflags 为空。CI 独立夹具使用 Rust 1.99.1、无默认特征，未与该夹具对照，其他 CPU 及正式发放机器未验证。
+
+| 本地制品 | SHA-256 |
+| --- | --- |
+| `origence`（含嵌入） | `ed17fb4f9bb5f9d80a65f3a5a188fa3d4c426002d60192bb5ecb7b4c66dd3b96` |
+| `origence-skill` | `9ddb55029c124753f8c8a785d193d7d9e742958240aa2f0813e8ffc40e7deb62` |
+| `anyseek_server` | `8bd055bed14eedd1946b1c2463dfa44ac200e910300882fbb0b46049011131aa` |
+
+两种后端用以上制品复核 503、重启后换键拒绝、原样成功、授权归纳与配套恢复。独立服务的插件重开排空也通过。另用冻结版写入曾被接受的第二份正文，再用修复后的调试版打开原库，两种后端均允许已提交正文用原键或新键重放，回执不变，最早失败的输入仍为 409。
+
+**中文问句未达标。** 各模式用独立新库发布 `evals/retrieval/corpus.jsonl` 的前三份文档，关闭模型，逐条将 `cases.jsonl` 的 `s1-001` 至 `s1-006` 原问送入 HTTP `/v1/context` 与 MCP `context_search`。每种模式两个入口均为 0/6，包含范围及例外问句。对照词“审批”均取到生产审批与测试例外所在原文。撤回 `release-policy` 后两入口均无该来源，对照词也无命中。仅覆盖上述输入，不能推断不同特征构建行为等价或不同。最终集成拟发包须复跑此切片。
+
+### 容器与独立 TLS
+
+冻结版干净构建 `build-inputs` 成功，完整构建因缺少 `examples/native_fixture.rs` 退出 101。补齐上下文后，干净输入阶段通过。云环境下载依赖时另遇代理证书错误。完整构建通过临时 BuildKit secret 挂载 CA 包。随后复用构建层，补入归档修复离线重编，核对 204 个输入文件与检出版本一致。未在无代理环境重建或发布。
+
+| 构建对象 | SHA-256 |
+| --- | --- |
+| `rust:1.98.0-bookworm` | `82150a52ec202c1b14d7817e14516c392bb7f5cfebd88f1ed531cb37ebd39922` |
+| `debian:bookworm-slim` | `8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c` |
+| 本地服务镜像 ID | `f415d6af83ba7d30edb38766d7ba461553c6ed17d395da77b21c0fe7c001072d` |
+| 镜像内 `origence`（仅 host） | `1377a8ceafc395b0b94d3f94517e4021258674abea6e28b19c4125e3355460f6` |
+
+冻结版仅 host 的宿主无法用 `SSL_CERT_FILE` 连接测试 CA 签发的模拟存活端点。修复后在 rootless Docker 隔离网络运行独立 AnySeek，通过反向代理分别终止对内和对外 TLS。未加载测试根时宿主拒绝启动。加载只读根证书后新卷就绪，停止并替换宿主、重启 AnySeek 后核对镜像内二进制摘要、文件、版本、撤回、轮换和 HTTP/MCP 原文。经 TLS 的中文切片同样 0/6，对照词及撤回通过。
+
+### 合成负载下的边界
+
+同机还有编译和测试。下表为调试宿主、每批 16 个并发写入、批间最短间隔 1 秒，每轮检查后台作业，每批 MCP 重放和读取一条。预先强制结束正在提取的宿主，重开核对原回执与作业。单次观测不代表生产容量。
+
+| 后端 | 连续负载秒数 | HTTP 200 | 写入 p50 / p95 毫秒 | 观测待处理峰值 | 最慢排空秒数 | 索引进程采样最大句柄 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 嵌入 | 121.8 | 256/256 | 1419 / 4921 | 14 | 5.46 | 905 |
+| 独立 | 124.3 | 256/256 | 1474 / 4404 | 13 | 5.81 | 1296 |
+
+独立服务原库续跑新计时段 240.2 秒，624/624 返回 200。AnySeek 句柄曾从 2072 回落至 1538，宿主约 44。嵌入式另测软限额 1024，16 并发首批出现 503，低句柄数时也能发生，未判定原因。4 并发软限额 512 时，前 108 轮成功，随后一批 4 个 503。系统调用记录显示打开 AnySeek 原生 `.store` 时返回 `EMFILE`，批后只采到 383 个句柄。软限额调到 4096 后，在原库重启并开启新段，101.1 秒内 304 个新提交全部成功，采样峰值 1033。未据此推断上次失败的 4 个请求已自动投递。
+
+2026-12-29 UTC，优化版嵌入和独立模式分别在 14:05:15 与 14:05:17 开始目标 259200 秒的持续负载。每种模式单工作区，每分钟 4 个并发写，逐批排空，本地固定提取响应延迟 200 ms。至 14:10:18，两者均连续采样约 301 秒，各 6 批 24/24 个 200，计时前的强杀与恢复均通过，未见作业终态失败。此时没有完成记录。云工作区不保证会话结束后进程继续运行。首段至第 5 批号（含，从 0 开始）的 JSONL 原始前缀 SHA-256 依次为 `c1d94f74f7fc45d7fbf4860a81e65cbbf3fb8e919be4c392632fe29062069a04`、`d994bfb32f92dfec2877c250a2dc3788628c3fef99dc323707191df13bde31f3`。
+
+[操作、二进制核验与持续运行](OPERATIONS.md#linux-私有归档耐久验证)。中断后用同一目录续跑，单段计时从零开始。尚未验证连续 72 小时、原生 Windows、真实模型或业务试点。
+
+## 上下文与记忆组合验证
+
+2026-12-29，Linux x86-64，Rust 1.98.0 调试构建，Python 3.12.14。从 #277 `1ff119d7` 合入 #278 `c1cc2ac0` 与 #279 `2033f191` 后，在组合提交 `77eb6d6f` 的隔离新库执行。两个后端使用同一 Origence 可执行文件，SHA-256 为 `592f8edc15a0e6d59f1b46b7a0ed09dd0bbc38d30da2ee1e04eb0c5295cb8e3d`。嵌入和独立 AnySeek 均为 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。结果仅覆盖这两条工作线。
+
+[记忆回归](../evals/agent/context_memory.py)每轮归档本人明确批准的同一偏好。两端的 HTTP 与 MCP 结果一致。下表字节只计记忆组。默认混合 MCP 可能另有历史轮次。
+
+| 重复支持数 | 仅查记忆及默认混合 MCP，字节 | 指定完整身份，字节 | 当前引用数 | 按版本核对的独立来源数 |
+| --- | --- | --- | --- | --- |
+| 6 | 1282 | 1299 | 1 | 6 |
+| 7 | 1282 | 1299 | 1 | 7 |
+| 62 | 1285 | 1302 | 1 | 62 |
+| 256 | 1288 | 1305 | 1 | 256 |
+
+- 当前引用指向最近的支持轮次及独立记忆来源。固定版本逐条核对原轮次、值和来源事件。先前 `54a7605` 的 62 条支持占 32447 字节，组合后可在默认 4000 字节内完整交付当前判断。预算比实际组大小少一字节时，单路与混合均整组省略并给出 `memory_budget:` 及所需字节。
+- 同空间第二个 Key 首次查询只有 `memory_missing:`。写入 Markdown、plain text、plain text 后，当前保持两方及各自最新引文，固定 v3 有 3 条。两方共 1923 字节，1922 字节时整组省略并计 1 组冲突。按从新到旧的顺序撤回独立来源后，依次为冲突、Markdown、缺证，原问答均可读。
+- [生命周期](../tools/lifecycle_smoke.py)两端各通过 7 轮会话、6 次 Retain、时点读取、并发重放、文档同 ID 修订、Wiki 和图谱引文、撤回及两次重开。每端 22 次回环固定响应。[冻结的 12 题](../evals/agent/README.zh-CN.md#独立上下文留出题-v1)各跑一轮，候选齐备下界及完整交付均为 8/10，17 条已交付引用均可核对，候选上限两题均提示。保留 `tight` 预期有误的记录。未运行真实模型，未计价本机算力，未验证 Windows、长稳、真实业务和正式试点。
+- Rust 定向回归通过。证据包 15 项使用测试检索服务。偏好 18 项及混合引用清理 1 项另在嵌入和独立模式各执行一次，覆盖满额时拒绝普通新增、明确更正至 v257 及精确回读 v256。
+
+复跑前切到待测提交并保持工作树干净，将 `PEER_TARGET` 指向固定版本的独立 AnySeek 构建目录。每次使用新的留出题输出目录。
+
+```sh
+set -eu
+test -z "$(git status --porcelain)"
+rev=$(git rev-parse HEAD)
+cargo build --locked --offline --bin origence
+bin="$PWD/target/debug/origence"
+peer="$PEER_TARGET/debug/anyseek_server"
+sha256sum "$bin" "$peer"
+for script in evals/agent/context_memory.py tools/lifecycle_smoke.py; do
+  python3 "$script" --binary "$bin"
+  python3 tools/anyseek_smoke.py --anyseek-binary "$peer" --run python3 "$script" --binary "$bin"
+done
+python3 evals/agent/context_holdout.py --binary "$bin" --commit "$rev" --output "target/holdout-$rev-embedded"
+python3 tools/anyseek_smoke.py --anyseek-binary "$peer" --run python3 evals/agent/context_holdout.py --binary "$bin" --commit "$rev" --output "target/holdout-$rev-peer"
+export RUST_TEST_THREADS=1
+cargo test --locked --offline --test local --test memory-consolidation -- evidence_bundle:: preferences:: automatic_preference_in_mixed_evidence
+python3 tools/anyseek_smoke.py --anyseek-binary "$peer" --run cargo test --locked --offline --test memory-consolidation preferences::
+python3 tools/anyseek_smoke.py --anyseek-binary "$peer" --run cargo test --locked --offline --test local automatic_preference_in_mixed_evidence
+test "$(git rev-parse HEAD)" = "$rev"
+```
+
+## 私有纠偏、获批方法与受管安装
+
+2026-12-29，Linux x86-64，Rust 1.98.0。基线 `1ff119d7a3160c5c589c0707ebe82e58db6b5fe8`，AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`，全程隔离新库和合成输入。修复前复现了以下问题。
+
+- 原作者能下载私有 Learning 派生的获批包，同工作区其他成员得到 `NOT_FOUND`。无会话 Learning 详情还缺少所属逻辑 Key 检查。修复后验证新成员能取获批方法、不能读原经验或用它另存候选。作者轮换 Key 后保持原权限，撤回依据会阻断双方下载。
+- 65 个不同 Learning 和轮次节点的支持链仍可完成发布。回归覆盖 64 个节点、不同路径共享同一轮次、65 个节点拒绝发布及读取、用存储夹具使共享轮次来源失效后隐藏原经验。
+- 在 Linux 用 `prlimit` 限制独立 `origence-skill` 进程的文件大小，升级中断后固定记录仍指向 v1，旧文件却消失。分别在包文件和固定记录写入时触发 SIGXFSZ，检查旧版字节、离线停用、重新授权、升级与撤回。此检查未模拟断电。
+
+`ce05a5d` 使用 Codex CLI 0.172.0-alpha.2 和 Claude Code 2.1.358。按[宿主交接](../evals/skill-handoff/README.md)运行，嵌入式和独立服务均通过。脚本记录两端实际输出，用 MCP 归档后提交反馈与保留请求。提议、核验和对话只使用回环固定响应，审批使用隔离的测试管理员。排障从 Claude Code 交给 Codex，报销从 Codex 交给 Claude Code。每个场景两臂的新任务题面摘要相等，无包时原生请求未携带指令，有包时观察到对应版本。Codex 完成只读 `context_get` 并将真实工具结果送入下一次请求，Claude Code 禁用工具。单独省略 Claude Code 的嵌入式复跑也通过，数据库交接明确为 `NOT_RUN`。
+
+两端均通过原库重启、v2 → v1 → v2 新会话指令核对。离线刷新得到 `DEPENDENCY_UNAVAILABLE`。撤回 v2 后直接启动仍交付旧指令，受管刷新得到 `NOT_FOUND`，两种失败均未启动客户端。刷新后新会话不再加载该方法。v1 仍可发现但不会自动回退，撤回 Learning 事件后 v1 也拒绝下载。独立副本未变。两次回环 JSON 的 SHA-256 分别为 `524fc7a952cd7bca65ad90da4e40927fbf320c2b73c4743be4c080a3a23474fc` 和 `1cf68e93c2a60b38503559885e2d8054567cc363a181ca4fef00d0213c6fd8da`，重跑会生成新的会话与时间戳。
+
+两项独立服务回归各通过 1 项，使用相同固定提交单独编译的 AnySeek 服务端（Rust 1.99.1）。`cargo fmt --all -- --check`、`cargo clippy --locked --offline --all-targets -- -D warnings`、`cargo check --locked --offline --no-default-features --features sqlite --lib` 均通过。
+
+`RUST_TEST_THREADS=2 cargo test --locked --offline --all-targets -j 2` 通过 482 项，失败 0 项，默认忽略 11 项。另用该次输出中 `tests/anyseek.rs` 对应的默认特性测试程序（下方 `ANYSEEK_TEST`）串行补跑 8 项独立服务检查，全部通过。其余 3 项手工布局诊断、Windows、长稳和正式试点未运行。
+
+```sh
+python3 tools/anyseek_smoke.py --anyseek-binary "$PEER_TARGET/debug/anyseek_server" --run "$ANYSEEK_TEST" --ignored --test-threads=1
+python3 tools/anyseek_smoke.py --anyseek-binary "$PEER_TARGET/debug/anyseek_server" --run cargo test --locked --offline --test local learning_counts_shared_and_nested_turns
+python3 tools/anyseek_smoke.py --anyseek-binary "$PEER_TARGET/debug/anyseek_server" --run cargo test --locked --offline --test skill-workflow cli_pinned_asset_edit_review_publish_and_withdraw
+```
+
+[两臂对照](../evals/skill-handoff/README.md)复用试点的合成留出生成器，排除准备批次。本地预登记数据库排障和报销复核各 8 对，按题面批次摘要平衡顺序，预设每臂 32,768 上下文 token（含包）、1,024 输出 token、90 秒、最多两次模型请求和一次只读 `context_get`。没有独立保管人或获准的固定模型修订，授权外部模型预算为零。下列摘要仅标识本地工程预登记，正式试点须独立重新封存。
+
+| SHA-256 对象 | 摘要 |
+| --- | --- |
+| 题面 | `d0b665b05a069dcc15def8f3794e9cfb2dfdced3bba2172185f07d537757eeab` |
+| 答案承诺 | `d14b86b26bd6ca6e93512ccfc74df80ba9867e921c16c940383ca11876da189d` |
+| 预登记记录（`BLOCKED`） | `52987d349d050e8c244c34504ace876a333b9eb6c0a84151a43a07e0d39133e6` |
+
+`python3 -m unittest discover -s evals/skill-handoff` 通过 2 项，`python3 -m unittest discover -s evals/pilot` 通过 58 项。离线核对返回 `PLANNING_ONLY`，两类各 8 对均为 `NOT_RUN`。无真实模型调用或外部模型费用。实际业务成功率、重复纠正、退化、模型调用成本、人工耗时与独立签认均无结果。
+
 ## 集成候选的私有引用与宿主交接
 
 2026-12-29，Linux x86-64，Rust 1.98.0，使用隔离新库和 AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`。在 `da6c9fd` 的回归中，本人授权自动归纳偏好，随后归档正式知识、私有事实和原轮次的混合引用。轮换 Key 后，无调用者清理在嵌入式及独立服务上均返回 `Forbidden`。修复后按同一已验证的逻辑所有者核对会话、原事件及请求摘要。首次修复复跑发现测试在写入反馈前就取得了历史快照。改为记录反馈后检查其 ID，再比较整轮历史。
@@ -18,6 +157,38 @@ python3 tools/anyseek_smoke.py --anyseek-binary "$PEER_TARGET/debug/anyseek_serv
 在 `c87d187` 上，17 项偏好回归以两个测试线程共用同一独立 AnySeek 时，两次分别有 3 项、4 项在归档时返回暂时不可用。单线程逐库运行全部通过，测试内的并发更正仍执行。额外用两个真实 Origence 进程向同一服务并发首次归档，一方返回 200，另一方返回 503 后以相同请求重试得到 200。两方都只保存一份，重复提交的回执相同。此项验证有界恢复，不保证并发首写零失败。
 
 在 `7365ef4` 提交的回归中，轮换 Key 后关闭并重开原库，两种部署均能精确读回混合引用和反馈并通过清理、撤回检查。使用上述两个原生客户端，服务离线时受管刷新返回 `DEPENDENCY_UNAVAILABLE`，重启后两端均加载。撤回后直接打开未刷新项目，两端仍将旧指令发送到回环端点。受管刷新返回 `NOT_FOUND` 并移除文件。两个失败分支都未启动客户端。撤回不清除已有上下文或离线副本。
+
+## 上下文候选上限与问句补查
+
+2026-12-29，Linux x86-64，5 个可见 CPU，Rust 1.98.0 调试构建，Python 3.12.14，Node 24.22.1。核对 #277 `1ff119d7a3160c5c589c0707ebe82e58db6b5fe8`，嵌入和独立 AnySeek 都用 `8b535a7e8d305b1b6c3fbe81070b7c4589690eba`，独立服务用 Rust 1.99.1 构建。运行前在 `1f6e3ff` 冻结[合成题、预算和判据](../evals/agent/README.zh-CN.md#独立上下文留出题-v1)，数据 SHA-256 为 `a5089fe18808041b853b448dd17f01c968ec9eb1b14e1dad20b7adf24b085bd4`。每轮新建隔离库。HTTP 和 Streamable HTTP MCP 按题使用默认入口或指定单路，Rust SDK 另行回归。
+
+| 每次 12 题，两种部署的计数相同 | 候选齐备下界 | 实际完整交付 | 已交付条目的精确定位核对 | 同版只交一部分 | 两题候选截断提示 |
+| --- | --- | --- | --- | --- | --- |
+| 基线 `1ff119d7` | 6/10 | 6/10 | 16/16 | 1 | 0/2 |
+| 只改候选上限 `8017d1d` | 6/10 | 6/10 | 15/15 | 0 | 2/2 |
+| 再加问句补查 `2ba67e2` | 8/10 | 8/10 | 17/17 | 0 | 2/2 |
+
+- 齐备分母为需要具体来源的 10 题。另两题无依据或已撤回，均提示缺证。现行正文撤回后不再出现，个人记录和历史原话仍可单独读取。异 Key 私有访问、跨空间、空库和标签不匹配未见越界。引用逐条核对固定原文版本和字节、私有记忆版本或原轮次。候选齐备按同名额放宽字节后复查，未观测完整原生排名。
+- 基线的中文整句只给个人偏好，英文整句无结果。补查后均能交付正式知识。余下两题只给一个候选名额。同一版主条款和例外均跳过，独立冲突文档仍可返回一份并警告受限。普通文本间的矛盾未自动判定。额外实跑两种后端的 Codex 提交 Hook，三份同环境合成发布文档超过两段上限时，两种 current 选择器均阻断并提示缩小范围，未启动真实客户端模型。
+- 冻结的 `tight` 误判为超预算，实际整组 3857 字节可放入 4000 字节。保留原标签和失败记录。另用 3856 字节诊断，两端均整组省略并提示预算不足。未以该诊断替换原题。
+- 基线与修复各跑两轮，交换顺序，中间版本各跑一轮。每种部署下基线和 `2ba67e2`各计 24 次主请求，排除建库和复查。嵌入式中位数从 38.7 到 44.1 ms，独立从 40.9 到 50.0 ms。两道补查题各部署共 4 次观察，知识全文请求由一次变两次，中位数分别从 27.4 到 58.6 ms、35.4 到 76.7 ms。小样本不作生产时延承诺。
+- 加入记忆警告后，`54a7605` 在每种部署各复跑 12 题，计数与 `2ba67e2` 相同。单轮主请求中位数分别为 69.3 和 72.9 ms，未纳入前面的配对样本。
+- 另用[重复支持和冲突回归](../evals/agent/context_memory.py)实跑私有偏好归档，使用固定抽取响应，不计入留出集。基线上同一成员 6 次报告偏好占 3832 字节，7 次占 4342 字节，默认记忆路由整组省略且无警告。62 次连 32000 字节也放不下。此时默认 MCP 仍交付 5 条历史轮次。`54a7605` 两端均在单路和混合查询提示 `memory_budget:`，62 次标明需要 32447 字节，按完整身份可回读。重复来源仍会占用上下文。另一 Key 最初只查记忆提示 `memory_missing:`，归档两条相反偏好后，1923 字节保留两方及引文，1922 字节整组省略并报告 1 组冲突。
+- 两项 SDK 断言先在基线上失败，修复后通过。全目标 482 项通过，0 失败，11 忽略（8 项独立服务、3 项手动基准）。独立 AnySeek 契约另跑 28 项全过，MCP 冒烟两端通过。Python 45 项、Node 7 项、格式和 Clippy 通过。未下载模型或使用外部付费服务。仅离线验证回答适配器和计分。缺已批准的快照、回环服务和本地推理依赖。模型引用、最终任务、拒答、模型 token 与推理时延均未测，算力和总成本未知。未核验 Windows、长稳、真实业务和独立签认。
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --offline --all-targets -- -D warnings
+cargo test --locked --offline --all-targets -- --test-threads=2
+python3 tools/anyseek_smoke.py --anyseek-binary "$PEER_TARGET/debug/anyseek_server" --cargo-tests
+cargo build --locked --offline --bin origence
+python3 tools/mcp_smoke.py --binary "$PWD/target/debug/origence" --local
+python3 tools/anyseek_smoke.py --anyseek-binary "$PEER_TARGET/debug/anyseek_server" --run python3 tools/mcp_smoke.py --binary "$PWD/target/debug/origence"
+python3 evals/agent/context_memory.py --binary "$PWD/target/debug/origence"
+python3 tools/anyseek_smoke.py --anyseek-binary "$PEER_TARGET/debug/anyseek_server" --run python3 evals/agent/context_memory.py --binary "$PWD/target/debug/origence"
+python3 -m unittest discover -s evals -p 'test_*.py'
+node --test tools/daily_evidence.test.mjs tools/plugin-hook.test.mjs
+```
 
 ## 控制台上下文与知识视图合并复验
 
@@ -41,6 +212,41 @@ cargo test --locked --offline --test local -j 3 -- evidence_bundle:: session_fee
 ```
 
 Chromium 156.0.8078.79 和 Playwright 1.62.1 通过真实 Origence 与嵌入式 AnySeek，在 1440 和 390 像素宽度验证限定知识库和正式环境、混合检索降级、精确引文、Wiki 主题回读，以及回执丢失后只记录一次反馈。同工作区其他 Key 看不到该归档。部署管理员可回读反馈。Wiki 与记忆时点测试使用回环合成模型，另通过原文核验、撤回后重读、登录与导航、明暗主题和窄屏版本页浏览器回归。外部模型质量、生产数据和 Windows 控制台未在本轮验证。
+
+## 归档更正、限时事实和手册修订
+
+2026-12-29，Linux x86-64，Origence `1ff119d7` → `a788350` → `0fb29bf`，Rust 1.98.0 调试构建，隔离新库。AnySeek `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` 使用嵌入模式和独立回环服务，后者按[手册](../evals/pilot/check_product.sh)用 Rust 1.99.1 关闭默认特性构建。两种模式分别回放[同一批自构样本和预期](../tools/lifecycle_smoke.py)，重复请求不另计。误写指不应生成事实却写入，或值、条件、时效错误。漏记指应写却没有正确事实。
+
+| 入口 | 每种模式的观察 |
+| --- | --- |
+| 授权后归档 7 轮北区月报问答，末轮先停用 | 本人偏好从 Markdown 更正到 Excel。2 轮应写，5 轮不应写，误写 0、漏记 0。否定、问句和旧值过期的更正均待确认。仅答复出现偏好、停用后归档均只留候选。并发重放返回同一回执。异 Key 不可见。 |
+| 显式 Retain 6 条夜班接驳费来源，每条固定输出重复事实 | 2 条应写，4 条不应写。基线误写 3、漏记 0。模型只报起点时，含“起至”“执行到”和 `through` 的限时规则都被写入，过期后仍返回 99 元。修复后误写 0、漏记 0，原文保留。2027-03-31 取 65 元，4 月 1 日、4 月 30 日和 2028-01-01 取 75 元。另测“推迟到某日生效”，首版修复误拦，最终保留该起点。 |
+| 上传 Markdown、评审、并发显式发布、同 ID 更新 | 审批前发布返回 409。批准待发布时仍读旧版。更新后 MCP 只交付乙组 15 分钟条款，Wiki 和一跳关系均引用 v2。两次重开同库分别在撤回前后，撤回后不再交付 v2，也不回退到甲组 30 分钟条款。独立备件手册的两个派生代未变。撤回私有更正来源后仍可读原问答与 v1。 |
+
+对[私有偏好](../tests/memory_consolidation/preferences.rs)另做隔离 HTTP 复验。先提交 “I prefer Markdown for my reports. My office is in Osaka.”，再连续 62 轮提交第一句，最后手工保存 plain text、撤回并显式 Retain plain text。每次使用 64 个固定响应。
+
+| 检查 | 冻结基线，嵌入模式 | 修复后，嵌入和独立模式 |
+| --- | --- | --- |
+| 混合问句 | `needs_confirmation` 且无候选 | `awaiting_retain` 保留大阪办公地候选，未写长期事实。 |
+| `reports` 仅查记忆 | 第 6 轮 3,832 字节，第 7 轮 4,342 字节超出默认预算。第 61 轮 31,937 字节，第 62 轮超过 32,000 字节上限，交付为空。 | 第 7 轮 1,282 字节，第 62 轮 1,285 字节。当前值只引用最近支持，精确读取 v62 保留全部 62 条。 |
+| 撤回手工记忆后显式 Retain | v63 旧值复现，63 条证据，结论冲突。 | v63 结束旧自动证据，v64 只有 plain text 和一条显式引文。重启后撤回该来源，当前为 404，v1 仍可查。 |
+
+另用同一身份同时保留自动及显式事实。已登记属性使用普通写入接口返回 409，原冲突保持。经语义接口确认后，只结束自动证据。两种后端的目录 CLI 回放均通过，包括变更重放、并发版本冲突、解析失败、回滚和重开。逐项复核新增查询和更新，仅操作当前工作区、成员所属主题的单表事实，在现有事务内按版本结束自动证据。
+
+会话与手册样本每次完整回放有 22 次本地固定响应，含 5 次偏好提取、2 次候选提取、6 次事实归纳及各 3 次摘要、图提取和 Wiki 编译。一跳关系使用原文声明。未调用外部模型，提供方费用为 0，本机计算未计价。未验证真实模型质量、Windows、长稳或正式试点，脚本中的审批仅用于测试。
+
+[日常链路](../evals/pilot/daily_check.py)在中间构建并行负载下，嵌入模式首次冷查 1,701 ms 超时，重试才返回缺证。最终 `0fb29bf` 单独复测，撤回并异常重启后首次冷查分别为嵌入 1,266 ms、独立 1,228 ms，均返回 `MISSING`，没有重试或交付旧证据。两个宿主并发归档分别收到 HTTP 503 后重试 200、首次 200，各留一份原件，重放稳定。未消除并发首写重试或验证冷查时延上限。
+
+`0fb29bf` 格式和 Clippy 检查通过，Rust 全量 482 项通过，0 失败，11 项按默认设置忽略（8 项独立后端专项与 3 项手工布局测量）。另在独立 AnySeek 串行跑偏好测试 18 项及混合证据清理 1 项，均通过。两种模式均验证到 256 条活动证据时仍可召回，普通新增被拒，明确更正可写成 v257，精确回读 v256 仍有 256 条。重复支持与异值共存时，撤回最新支持仍保留冲突，撤回该值的最后一条后恢复单值。
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --offline --all-targets -j 2 -- -D warnings
+cargo test --locked --offline --all-targets --no-fail-fast -j 2
+cargo build --locked --offline --bin origence
+python3 tools/lifecycle_smoke.py --binary target/debug/origence
+python3 tools/anyseek_smoke.py --anyseek-binary "$PEER_TARGET/debug/anyseek_server" --run python3 tools/lifecycle_smoke.py --binary target/debug/origence
+```
 
 ## 知识评审、历史版本和派生来源
 

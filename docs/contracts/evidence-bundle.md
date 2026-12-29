@@ -31,6 +31,18 @@ rule; hybrid is deterministic RRF60. Each route has at most 100 candidates per
 branch and an explicit returned candidate limit 1–100. Native content retrieval
 uses original chunks. Search/resolve remain available for their existing components.
 
+In default or explicit keyword mode, Context may retry an empty knowledge route.
+Search may retry a completely empty lookup without a memory identity. Both retry
+only knowledge once with unchanged authorization, library, labels and budget.
+English questions ending in `?` or `？` may lose one leading `what is` or `what are`
+(ASCII case insensitive). Chinese questions can omit punctuation. One tokenized
+frame may be removed, such as 是什么, 是多少, 什么是, 吗, 什么, 哪些, 谁, 如何, 怎么
+or 哪 followed by 个, 类, 种, 项, 位, 条 or 些. All remaining terms must match
+and at least one is required. Context identifies these hits with `keyword_question`
+in `retrieval_routes`, Search and Resolve with `keyword_question:` in `warnings`.
+Budget omissions, authorization failures and storage errors never trigger a retry.
+This does not resolve synonyms or arbitrary paraphrases.
+
 Optional exact memory identity applies only to memory, including supported
 explicit conflict counterparts. Historical content item versions never become current
 retrieval candidates. Session references still preserve the exact historical
@@ -126,7 +138,11 @@ Each conflict group is one indivisible render unit containing all recalled
 alternatives and its warning. If it does not fit, the whole group is omitted
 and reported; one side is never rendered alone after a detected conflict.
 Each consolidated topic is likewise one whole block covering its selection,
-timeline and all citations. When the selected business time is conflicting, the
+timeline and selected citations. After validating all active sources, current
+recall cites the latest automatic preference support for each distinct value.
+Explicitly retained evidence stays separate. Pin the version by topic ID or
+complete identity to read all support for that revision.
+When the selected business time is conflicting, the
 topic appears in `conflicts` if retained and counts toward
 `omitted_conflict_groups` if skipped for byte budget. Conflicts for other times
 remain visible through the topic's timeline when the topic fits.
@@ -136,15 +152,31 @@ are 4000 total bytes, 20 candidates per enabled route and 4000 bytes per route.
 An explicit `session_id` gives history the first opportunity each round.
 Otherwise `memory_identity` or `as_of_ms` prioritizes memory. Other requests
 try current knowledge first. Remaining routes follow stable memory, knowledge,
-Learning, session order. Recalled chunks and applicability labels from one
-knowledge asset revision stay together. Later independent units may still fit.
-This guarantee covers only retrieved candidates. All titles,
+Learning, session order. Fused knowledge hits reserve candidate slots for each
+revision in order of its first hit. If the group cannot fit, later independent
+sources can use the slots. `candidates` counts selected hits and
+`omitted_for_budget` counts subsequent omissions for bytes. Each revision's
+selected chunks and applicability labels stay together. Unmatched clauses
+and material beyond native branch limits are outside this guarantee. All titles,
 conditions, provenance, citation markers, conflict warnings and separators count.
 Whole blocks only: no Unicode cutting, orphan citations or dropped warnings.
 Response JSON outside `rendered_context` is not charged to the context budget.
 
+A memory-only query or explicit `memory_identity` reports `memory_missing:` on an
+empty result only if no scan was exhausted and no candidate was invalidated.
+This describes only the current lookup.
+In all scopes, `memory_budget:` reports the UTF-8 size of the largest memory group
+omitted for bytes. Other groups need their own space. Narrow scope or adjust
+both the total and memory `max_bytes`. If a single group exceeds 32000 bytes,
+verify the originals or use `context_memory_recall` or
+`POST /v1/memories/long-term/lookup` with a consolidated fact's complete identity.
+Do not use historical turns to infer a current value or select one side of a conflict.
+
 For current rules select knowledge only and specify the applicable scope.
-`warnings` distinguishes `current_knowledge_missing:` from `current_knowledge_budget:`.
+If fused hits exceed the route limit or a native knowledge branch reaches 100
+hits, `current_knowledge_limit:` advises narrowing the scope or checking the
+complete sources even if some evidence was delivered. A miss produces
+`current_knowledge_missing:` and omission for bytes produces `current_knowledge_budget:`.
 Mixed requests may still deliver independent evidence. Historical statements
 and preferences cannot establish a current rule. For quotations select session
 only. For preferences select memory only and confirm conflicting values.

@@ -144,7 +144,12 @@ impl Service {
         // Freeze consent and the target version with the first sequence
         // reservation, before native IO. Replays cannot opt old turns in.
         let (sequence, preference) = match tx.archive_turn_binding(session, turn).await? {
-            Some((sequence, plan)) => (
+            // Before native commit, every key is bound to the reserved input, even without
+            // a preference plan. Once committed, the immutable native record governs replay.
+            Some((_, _, reserved)) if existing.is_none() && reserved != digest => {
+                return Err(AppError::Conflict("turn is immutable".into()));
+            }
+            Some((sequence, plan, _)) => (
                 sequence,
                 plan.map(|value| serde_json::from_str::<ArchivePlan>(&value))
                     .transpose()

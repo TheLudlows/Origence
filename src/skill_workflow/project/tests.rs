@@ -64,7 +64,7 @@ fn serialize_writers_and_recover_pin_without_trusting_local_bytes() {
     let state = open().unwrap();
     assert_eq!(state.pins[0].digest, approved.digest);
     assert!(!folder.exists());
-    state.activate(&approved).unwrap();
+    state.activate(&approved, || Ok(())).unwrap();
     assert_eq!(&fs::read_to_string(file).unwrap(), reference);
     fs::write(state.root.join("pins.json"), b"[").unwrap();
     drop(state);

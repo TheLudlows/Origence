@@ -135,9 +135,12 @@ Refresh disables the managed files first. It downloads every pinned version
 through the authorized API and checks the manifest, package and every file
 before reactivating them. It never selects a newer version automatically.
 An offline server, revoked key, withdrawn version or invalid source blocks
-launch. Pins survive interruption. Restore access and retry `refresh`, or
-remove a blocked pin offline and refresh the rest. A local file conflict or
-interrupted write may leave some files in place. Stop on any error. Inspect
+launch. Upgrades and rollbacks stage and verify the target package and write
+the new pin to a temporary file before disabling the previous version. If
+staging is interrupted, the prior pin and files remain. An interruption during
+switching may leave the native directory missing. Check `list`, restore access
+and retry `refresh`, or remove a blocked pin offline and refresh the rest.
+Never activate staging files by hand. Stop on any error. Inspect
 changed files, unexpected entries or links yourself and preserve your work
 before retrying. A competing CLI writer fails and can be retried.
 
