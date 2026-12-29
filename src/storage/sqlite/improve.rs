@@ -926,6 +926,9 @@ impl SqliteTx {
         if let Some(session) = session {
             self.require_private_session(session).await?;
         }
+        // Direct submissions have no session. Their Learning details still
+        // belong to the same logical key as the private asset.
+        self.require_memory_reader(asset).await?;
         self.require_learning_asset_visible(asset).await?;
         let candidate: LearningCandidate = decode(&candidate)?;
         let supports: Vec<Value> = candidate.supports.iter().map(|support| json!({
