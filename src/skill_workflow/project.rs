@@ -83,8 +83,11 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'sta
 
 impl Project {
     pub(super) async fn run(self, client: Result<HostClient>) -> Result<Value> {
-        let (mut state, action) = blocking(move || {
-            let state = State::open(&self.dir, self.client)?;
+        let (state, action) = blocking(move || {
+            let create = matches!(self.action, Action::Install { .. } | Action::Refresh);
+            let Some(state) = State::open(&self.dir, self.client, create)? else {
+                return Ok((None, self.action));
+            };
             // A retry of the same install is also a fresh admission. On an
             // authorization failure the managed copy must not stay active.
             match &self.action {
@@ -111,9 +114,16 @@ impl Project {
                 }
                 _ => {}
             }
-            Ok((state, self.action))
+            Ok((Some(state), self.action))
         })
         .await?;
+        let Some(mut state) = state else {
+            return match action {
+                Action::List => Ok(json!({"pins":[]})),
+                Action::Remove { .. } => Ok(json!({"removed":false})),
+                _ => Err(AppError::NotFound),
+            };
+        };
         match action {
             Action::List => Ok(json!({"pins":state.pins})),
             Action::Remove { skill_id, digest } => {
@@ -169,18 +179,23 @@ impl Project {
 const MAX_PINS: usize = 16;
 
 impl State {
-    fn open(dir: &Path, client: Client) -> Result<Self> {
+    fn open(dir: &Path, client: Client, create: bool) -> Result<Option<Self>> {
         let (profile, hidden) = match client {
             Client::Codex => ("codex", ".agents"),
             Client::Claude => ("claude", ".claude"),
         };
         let project = dir.canonicalize().map_err(io_error)?;
-        let root = directory(
-            &directory(&directory(&project, ".origence")?, "skills")?,
-            profile,
-        )?;
+        let mut root = project.clone();
+        for name in [".origence", "skills", profile] {
+            root = directory(&root, name, create)?;
+        }
         let lock_path = root.join("lock");
-        exists(&lock_path, false)?;
+        let path = root.join("pins.json");
+        // An installer takes the lock before writing its first pin. Never skip
+        // an existing lock or read a pin snapshot before acquiring it.
+        if !exists(&lock_path, false)? && !create && !exists(&path, false)? {
+            return Ok(None);
+        }
         let lock = File::options()
             .create(true)
             .truncate(false)
@@ -189,7 +204,6 @@ impl State {
             .map_err(io_error)?;
         lock.try_lock()
             .map_err(|_| AppError::Conflict("project Skill operation in progress".into()))?;
-        let path = root.join("pins.json");
         let pins: Vec<Pin> = if exists(&path, false)? {
             serde_json::from_slice(&read(&path, 256 * 1024)?).map_err(|_| conflict())?
         } else {
@@ -208,13 +222,13 @@ impl State {
         {
             return Err(conflict());
         }
-        let native = directory(&directory(&project, hidden)?, "skills")?;
-        Ok(Self {
+        let native = directory(&directory(&project, hidden, create)?, "skills", create)?;
+        Ok(Some(Self {
             _lock: lock,
             root,
             native,
             pins,
-        })
+        }))
     }
 
     fn find(&self, id: Uuid) -> Option<usize> {
@@ -280,15 +294,15 @@ impl State {
         result
     }
 
+    // Callers pass the unmodified package validated by fetch_package. Verify
+    // the actual staged files independently before switching the pin.
     fn activate(&self, package: &SkillPackage, commit: impl FnOnce() -> Result<()>) -> Result<()> {
         let stage = self.root.join(Uuid::new_v4().to_string());
         let dest = self.native.join(&package.manifest.name);
-        // Validate before deriving paths, including references and device names.
-        package.validate()?;
         create_dir(&stage).map_err(io_error)?;
         let result = (|| {
             if package.files.len() > 1 {
-                let refs = directory(&stage, "references")?;
+                let refs = directory(&stage, "references", true)?;
                 for (name, content) in &package.files {
                     if name != "SKILL.md" {
                         write(&stage.join(name), content.as_bytes())?;
@@ -399,9 +413,11 @@ fn create_dir(path: &Path) -> io::Result<()> {
     builder.create(path)
 }
 
-fn directory(root: &Path, name: &str) -> Result<PathBuf> {
+fn directory(root: &Path, name: &str, create: bool) -> Result<PathBuf> {
     let path = root.join(name);
-    if let Err(e) = create_dir(&path)
+    if !create {
+        exists(&path, true)?;
+    } else if let Err(e) = create_dir(&path)
         && (e.kind() != io::ErrorKind::AlreadyExists || !exists(&path, true)?)
     {
         return Err(io_error(e));

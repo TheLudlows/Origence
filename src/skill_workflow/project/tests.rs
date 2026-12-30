@@ -29,15 +29,23 @@ fn package() -> SkillPackage {
 #[test]
 fn serialize_writers_and_recover_pin_without_trusting_local_bytes() {
     let dir = tempdir().unwrap();
-    let open = || State::open(dir.path(), Client::Claude);
-    let mut state = open().unwrap();
+    let open = || State::open(dir.path(), Client::Claude, true);
+    let mut state = open().unwrap().unwrap();
     assert!(matches!(open(), Err(AppError::Conflict(_))));
+    assert!(matches!(
+        State::open(dir.path(), Client::Claude, false),
+        Err(AppError::Conflict(_))
+    ));
     assert!(
-        State::open(dir.path(), Client::Codex)
+        State::open(dir.path(), Client::Codex, false)
             .unwrap()
-            .pins
-            .is_empty()
+            .is_none()
     );
+    assert!(!dir.path().join(".agents").exists());
+    let other = State::open(dir.path(), Client::Codex, true)
+        .unwrap()
+        .unwrap();
+    assert!(other.pins.is_empty());
 
     let approved = package();
     let folder = state.native.join("audit");
@@ -61,7 +69,7 @@ fn serialize_writers_and_recover_pin_without_trusting_local_bytes() {
     state.detach(&state.pins[0]).unwrap();
     drop(state); // interrupted after disabling, before reinstall
 
-    let state = open().unwrap();
+    let state = open().unwrap().unwrap();
     assert_eq!(state.pins[0].digest, approved.digest);
     assert!(!folder.exists());
     state.activate(&approved, || Ok(())).unwrap();
@@ -79,10 +87,12 @@ fn never_follow_project_or_file_links() {
     let dir = tempdir().unwrap();
     let outside = tempdir().unwrap();
     symlink(outside.path(), dir.path().join(".agents")).unwrap();
-    assert!(State::open(dir.path(), Client::Codex).is_err());
+    assert!(State::open(dir.path(), Client::Codex, true).is_err());
     assert!(!outside.path().join("skills").exists());
 
-    let mut state = State::open(dir.path(), Client::Claude).unwrap();
+    let mut state = State::open(dir.path(), Client::Claude, true)
+        .unwrap()
+        .unwrap();
     state.install(package(), None).unwrap();
     let file = state.native.join("audit/SKILL.md");
     let target = outside.path().join("manual.md");

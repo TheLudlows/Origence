@@ -396,6 +396,13 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
     let v2 = loaded["digest"].as_str().unwrap();
     let install = ["install", &skill, "1", v1];
     let update = ["install", &skill, "2", v2, "--replace", v1];
+    let offline = "http://127.0.0.1:0";
+    assert_eq!(run(offline, "", &["list"], true).await, json!({"pins":[]}));
+    assert_eq!(
+        run(offline, "", &["remove", &skill, v1], true).await,
+        json!({"removed":false})
+    );
+    assert!(project.path().read_dir().unwrap().next().is_none());
     run(&base, &other.token, &install, false).await;
     run(&base, peer, &["install", &skill, "1", v2], false).await;
     assert!(!file.exists());
@@ -466,7 +473,6 @@ async fn cli_pinned_asset_edit_review_publish_and_withdraw() {
         tokio::fs::read_to_string(&file).await.unwrap(),
         loaded["files"]["SKILL.md"]
     );
-    let offline = "http://127.0.0.1:0";
     for (url, key) in [
         (offline, peer),
         (base.as_str(), other.token.as_str()),
