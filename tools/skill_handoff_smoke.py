@@ -1,13 +1,11 @@
 """Approved Skills in real Codex and optional Claude Code with loopback requests. No external model."""
 import argparse
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import json
 from pathlib import Path
-import threading
 import time
 from uuid import uuid4
 
@@ -241,19 +239,6 @@ class LoopbackResponses(BaseHTTPRequestHandler):
             self.wfile.write(f"event: {event}\ndata: {json.dumps({'type': event, **payload})}\n\n".encode())
 
 
-@contextmanager
-def loopback(handler):
-    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
-        server.requests = []
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-            yield server
-        finally:
-            server.shutdown()
-            thread.join()
-
-
 class LoopbackMessages(BaseHTTPRequestHandler):
     """Observe Claude's native prompt, with tools disabled and no model inference."""
     def log_message(self, *_args):
@@ -286,10 +271,11 @@ def claude_session(claude, home, project, forbidden, *, prompt, steps=None, repl
     if not claude:
         return "NOT_RUN"
     home.mkdir()
-    with loopback(LoopbackMessages) as server:
+    with local_peer(LoopbackMessages) as (server, endpoint):
+        server.requests = []
         server.reply = reply
         env = dict(child_environment(), HOME=str(home), USERPROFILE=str(home), CLAUDE_CONFIG_DIR=str(home / "cfg"),
-                   ANTHROPIC_BASE_URL=f"http://127.0.0.1:{server.server_port}", ANTHROPIC_API_KEY="fixture-local-only",
+                   ANTHROPIC_BASE_URL=endpoint, ANTHROPIC_API_KEY="fixture-local-only",
                    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_TELEMETRY="1", DISABLE_AUTOUPDATER="1")
         output = execute([claude, "-p", "--no-session-persistence", "--output-format", "stream-json", "--verbose",
                           "--tools", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
@@ -318,7 +304,8 @@ def claude_session(claude, home, project, forbidden, *, prompt, steps=None, repl
 
 
 def codex_turn(codex, project, env, host, prompt, lookup, reply="Fixture ended."):
-    with loopback(LoopbackResponses) as server:
+    with local_peer(LoopbackResponses) as (server, endpoint):
+        server.requests = []
         server.lookup = lookup
         server.reply = reply
         # Native project Skills need no marketplace. A background plugin clone can
@@ -326,7 +313,7 @@ def codex_turn(codex, project, env, host, prompt, lookup, reply="Fixture ended."
         output = execute([codex, "exec", "--disable", "plugins", "--ephemeral", "--json", "--ignore-user-config",
                           "--sandbox", "read-only", "-m", "gpt-5.4-mini", "-c", 'approval_policy="never"',
                           "-c", 'model_provider="fixture"', "-c", 'model_providers.fixture.name="Fixture"',
-                          "-c", f'model_providers.fixture.base_url="http://127.0.0.1:{server.server_port}/v1"',
+                          "-c", f'model_providers.fixture.base_url="{endpoint}/v1"',
                           "-c", 'model_providers.fixture.env_key="ORIGENCE_CODEX_FIXTURE_KEY"',
                           "-c", f'mcp_servers.origence.url="{host.base}/mcp"',
                           "-c", 'mcp_servers.origence.bearer_token_env_var="OC_API_KEY"',
