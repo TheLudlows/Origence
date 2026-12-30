@@ -77,7 +77,7 @@ class FixedExtraction(Peer):
         if "question" in body:
             if TURNS[-1][0] not in (body["question"], body["answer"]):
                 return {"memories": []}
-            return {"memories": [dict(fact_key="format", content=TURNS[-1][0])]}
+            return {"memories": [dict(content=TURNS[-1][0])]}
         source = body["source"]
         span = dict(quote=source, byte_start=0, byte_end=len(source.encode()))
         if "targets" in body:

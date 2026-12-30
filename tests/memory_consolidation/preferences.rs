@@ -304,7 +304,7 @@ async fn private_preference_survives_restart_rotation_and_replay_with_memory_onl
 async fn ordinary_extraction_cannot_promote_an_inexact_or_assistant_statement() {
     let f = enabled().await;
     // Even an extractor offering an exact preference has no authority to write it.
-    *f.stub.output.lock().unwrap() = json!({"memories":[{"fact_key":"indent","content":FOUR}]});
+    *f.stub.output.lock().unwrap() = json!({"memories":[{"content":FOUR}]});
     for question in [
         "怎么缩进？", // The answer, alone, matches the allowed statement.
         "他在 Rust 中偏好用4 个空格缩进。",
@@ -382,8 +382,8 @@ async fn sensitive_turns_bypass_extraction_and_sensitive_candidates_are_not_offe
     assert_eq!(f.stub.calls.load(Ordering::SeqCst), 0);
     let normal = "Atlas uses UTC.";
     *f.stub.output.lock().unwrap() = json!({"memories":[
-        {"fact_key":"omit","content":"password: fixture-only"},
-        {"fact_key":"atlas","content":normal}
+        {"content":"password: fixture-only"},
+        {"content":normal}
     ]});
     let job = run(&f, &submit(&f, normal).await).await;
     assert_eq!(job["outcome"], "awaiting_retain");
@@ -407,7 +407,7 @@ async fn another_workspace_key_still_gets_manual_candidates_even_for_an_exact_ma
         .await
         .unwrap();
     let peer = f.service.auth(&peer.token).await.unwrap();
-    *f.stub.output.lock().unwrap() = json!({"memories":[{"fact_key":"indent","content":TWO}]});
+    *f.stub.output.lock().unwrap() = json!({"memories":[{"content":TWO}]});
     let receipt = archive(&f, &peer, input(TWO)).await;
     while worker::process_next(&f.service).await.unwrap() {}
     let job = f
@@ -430,7 +430,7 @@ async fn a_later_opt_in_cannot_backfill_and_opting_out_prevents_pending_publicat
     let f = unconfigured().await;
     let earlier = submit(&f, TWO).await;
     configure(&f, 0, approvals()).await;
-    *f.stub.output.lock().unwrap() = json!({"memories":[{"fact_key":"indent","content":TWO}]});
+    *f.stub.output.lock().unwrap() = json!({"memories":[{"content":TWO}]});
     let job = run(&f, &earlier).await;
     assert_eq!(job["outcome"], "awaiting_retain");
     let pending = submit(&f, TWO).await;
@@ -627,11 +627,41 @@ async fn revocation_during_extraction_leaves_no_private_fact() {
 }
 
 #[tokio::test]
+async fn archive_extraction_rejects_split_facts_and_retries_with_distinct_subjects() {
+    let f = unconfigured().await;
+    let west = "西港仓库交接班时间为每天07:30。";
+    let east = "东港仓库交接班时间为每天07:30。";
+    let receipt = submit(&f, &format!("{west}{east}")).await;
+    *f.stub.output.lock().unwrap() = json!({"memories":[
+        {"fact_key":"西港仓库交接班时间","content":"每天07:30"},
+        {"fact_key":"东港仓库交接班时间","content":"每天07:30"}
+    ]});
+    let failed = run(&f, &receipt).await;
+    assert_eq!(failed["state"], "failed");
+    assert!(failed["result"].is_null());
+
+    *f.stub.output.lock().unwrap() = json!({"memories":[
+        {"content":west}, {"content":east}, {"content":west}
+    ]});
+    f.service
+        .job_action(&f.auth, "retry", id(&receipt, "memory_job_id"), "retry")
+        .await
+        .unwrap();
+    let job = run(&f, &receipt).await;
+    assert_eq!(job["outcome"], "awaiting_retain");
+    let candidates = job["result"]["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(candidates[0]["content"], west);
+    assert_eq!(candidates[1]["content"], east);
+    assert_ne!(candidates[0]["candidate_id"], candidates[1]["candidate_id"]);
+}
+
+#[tokio::test]
 async fn ordinary_candidates_before_and_after_opt_in_still_require_explicit_retain() {
     let f = unconfigured().await;
     let prior = "Atlas uses UTC.";
     let current = "Atlas is deployed in Zürich.";
-    let candidate = |text| json!({"memories":[{"fact_key":"atlas","content":text}]});
+    let candidate = |text| json!({"memories":[{"content":text}]});
     *f.stub.output.lock().unwrap() = candidate(prior);
     let old_job = run(&f, &submit(&f, prior).await).await;
     configure(&f, 0, approvals()).await;
@@ -824,8 +854,7 @@ async fn approved_attributes_apply_only_to_the_owner_and_support_distinct_expres
                     && e["statement"]["byte_end"] == question.len())
         );
     }
-    *f.stub.output.lock().unwrap() =
-        json!({"memories":[{"fact_key":"office","content":"My office is in Osaka."}]});
+    *f.stub.output.lock().unwrap() = json!({"memories":[{"content":"My office is in Osaka."}]});
     for mixed in [
         "I prefer Markdown for my reports. My office is in Osaka.",
         "I prefer Markdown for my reports; my office is in Osaka.",

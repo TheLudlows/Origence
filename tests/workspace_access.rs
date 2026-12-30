@@ -1087,8 +1087,8 @@ async fn workspace_archive_extracts_once_across_restart_and_rotation() {
                 assert_eq!(source["answer"], "Deployment completed.");
                 came_from_archive.fetch_add(1, Ordering::SeqCst);
                 let content = json!({"memories":[
-                    {"fact_key":"atlas/location","content":"Atlas is deployed in Zürich."},
-                    {"fact_key":"atlas/private","content":"Sentinel private estimate remains unselected."}
+                    {"content":"Atlas is deployed in Zürich."},
+                    {"content":"Sentinel private estimate remains unselected."}
                 ]})
                 .to_string();
                 Json(json!({"choices":[{"message":{"content":content}}]}))
