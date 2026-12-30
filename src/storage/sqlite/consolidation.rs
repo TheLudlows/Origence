@@ -474,6 +474,7 @@ impl SqliteTx {
             return Ok(None);
         }
         let mut evidence = Vec::with_capacity(rows.len());
+        let mut owner_session = None;
         for (source_event_id, statement, effective_at_ms, archive) in rows {
             let invalid = |_| StorageError::Unavailable("invalid long-term memory evidence".into());
             let archive: Option<ArchiveCitation> = archive
@@ -482,10 +483,14 @@ impl SqliteTx {
                 .transpose()
                 .map_err(invalid)?;
             if let Some(citation) = &archive {
-                // Maintenance has no caller. Recheck against the same verified
-                // logical owner that scoped this memory lookup.
-                self.require_session_for_owner(owner, citation.session_id)
-                    .await?;
+                // The verified owner has one session in this snapshot, even
+                // during maintenance without a caller. Check every citation.
+                if owner_session.is_none() {
+                    owner_session = self.private_session_for(owner).await?;
+                }
+                if owner_session != Some(citation.session_id) {
+                    return Err(StorageError::NotFound);
+                }
                 if !self
                     .native_archive_live_proof_digest(citation.session_id, citation.turn_id)
                     .await?
