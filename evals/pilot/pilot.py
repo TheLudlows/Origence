@@ -289,7 +289,7 @@ def generate(seed, output, split="prepare", exclude_tasks=()):
         "sha256": hashes}, indent=2) + "\n", encoding="utf-8")
 
 
-def _checked_batch(path, freeze):
+def checked_batch(path, freeze):
     manifest = read_object(path.parent / "manifest.json")
     tasks_hash = digest(manifest["sha256"]["tasks.json"])
     tasks = read_json(path.parent / "tasks.json", tasks_hash, label="tasks.json manifest")
@@ -316,21 +316,27 @@ def _checked_batch(path, freeze):
 
 def score_file(path, *, freeze_path=None):
     freeze = read_object(freeze_path) if freeze_path is not None else None
-    return _checked_batch(path, freeze)[1]
+    return checked_batch(path, freeze)[1]
 
 
 def check_evidence(path, *, freeze_path, freeze_sha256, case_id, arm):
     """Check one recorded arm against the independently pinned batch and its sealed files."""
     freeze = read_object(freeze_path, digest(freeze_sha256), label="freeze")
-    sheet, _ = _checked_batch(path, freeze)
+    sheet, _ = checked_batch(path, freeze)
+    row = next((r for r in sheet["cases"] if (r["id"], r["arm"]) == (case_id, arm)), None)
+    expected, _, _ = check_row_evidence(path, freeze_path, freeze_sha256, freeze, sheet, row)
+    return dict(expected, result="STRUCTURAL_BINDING_ONLY", evidence_authenticity="NOT_CHECKED",
+                pilot_acceptance="NOT_CERTIFIED")
+
+
+def check_row_evidence(path, freeze_path, freeze_sha256, freeze, sheet, row):
+    """Bind a row from the already scored sheet to its sealed index, delivery and originals."""
     if freeze.get("status") != "FROZEN" or freeze["data"].get("contaminated") is not False:
         raise ValueError("requires a frozen, uncontaminated batch")
     revision = freeze.get("integration_sha")
     if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("missing integration SHA")
 
-    # score() has already checked all 32 identities, inputs and denominators.
-    row = next((r for r in sheet["cases"] if (r["id"], r["arm"]) == (case_id, arm)), None)
     if not row or sheet.get("product_execution") != "RECORDED" or row["outcome"] == "NOT_RUN":
         raise ValueError("expected a recorded case and arm")
     if not isinstance(row.get("reviewer"), str) or not row["reviewer"].strip():
@@ -346,24 +352,24 @@ def check_evidence(path, *, freeze_path, freeze_sha256, case_id, arm):
             raise ValueError("evidence index does not match observation")
 
     seen = {file_identity(p) for p in (index_path, path, freeze_path, root / "tasks.json", root / "manifest.json")}
-    files = {}
     for kind in ("delivery", "output", "independent_original"):
         item = index.get(kind)
         if not isinstance(item, dict):
             raise ValueError(f"missing {kind} evidence")
-        files[kind] = verify_file(root, item, seen)
+        if kind == "delivery":
+            delivery = verify_file(root, item, seen, as_object=True)
+        else:
+            verify_file(root, item, seen)
         if not item["bytes"]:
             raise ValueError("empty evidence file")
-    delivery = read_object(files["delivery"])
     client = {"database_wait": "codex", "expense_review": "claude_code"}[row["scenario"]]
-    expected = dict(id=case_id, scenario=row["scenario"], arm=arm, client=client,
+    expected = dict(id=row["id"], scenario=row["scenario"], arm=row["arm"], client=client,
                     integration_sha=revision, freeze_sha256=freeze_sha256)
     if any(delivery.get(k) != v for k, v in expected.items()):
         raise ValueError("delivery does not match frozen build, case, arm or client")
     if not isinstance(delivery["input"], dict) or input_digest(delivery["input"]) != row["input_sha256"]:
         raise ValueError("delivered input does not match frozen input")
-    return dict(expected, result="STRUCTURAL_BINDING_ONLY", evidence_authenticity="NOT_CHECKED",
-                pilot_acceptance="NOT_CERTIFIED")
+    return expected, index, delivery
 
 
 def main():

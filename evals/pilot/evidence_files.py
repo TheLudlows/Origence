@@ -22,21 +22,23 @@ def reject_constant(_):
     raise ValueError("non-finite JSON number")
 
 
-def read_json(path, expected_hash=None, *, label="index"):
+def read_json(path, expected_hash=None, *, label="index", expected_bytes=None):
     if not stat.S_ISREG(path.stat().st_mode):
         raise ValueError("JSON input must be a regular file")
     with path.open("rb") as handle:
         raw = handle.read(MAX_JSON + 1)
     if len(raw) > MAX_JSON:
         raise ValueError("JSON exceeds 1 MiB")
+    if expected_bytes is not None and len(raw) != expected_bytes:
+        raise ValueError(f"{label} byte count mismatch")
     if expected_hash is not None and hashlib.sha256(raw).hexdigest() != expected_hash:
         raise ValueError(f"{label} SHA-256 mismatch")
     return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object,
                       parse_constant=reject_constant)
 
 
-def read_object(path, expected_hash=None, *, label="index"):
-    result = read_json(path, expected_hash, label=label)
+def read_object(path, expected_hash=None, *, label="index", expected_bytes=None):
+    result = read_json(path, expected_hash, label=label, expected_bytes=expected_bytes)
     if not isinstance(result, dict):
         raise ValueError("expected JSON object")
     return result
@@ -73,7 +75,7 @@ def digest(value):
     return value
 
 
-def verify_file(root, item, seen):
+def verify_file(root, item, seen, *, as_object=False):
     path = package_file(root, item["path"])
     identity = file_identity(path)
     if identity in seen:
@@ -82,6 +84,8 @@ def verify_file(root, item, seen):
     length, checksum = item["bytes"], digest(item["sha256"])
     if type(length) is not int or length < 0 or length != path.stat().st_size:
         raise ValueError("evidence byte count mismatch")
+    if as_object:
+        return read_object(path, checksum, label="evidence", expected_bytes=length)
     hasher, count = hashlib.sha256(), 0
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(65536), b""):
@@ -93,4 +97,3 @@ def verify_file(root, item, seen):
         raise ValueError("evidence byte count mismatch")
     if hasher.hexdigest() != checksum:
         raise ValueError("evidence SHA-256 mismatch")
-    return path

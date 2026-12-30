@@ -111,7 +111,7 @@ python3 evals/agent/context_holdout.py --binary target/debug/origence --commit "
 python3 tools/anyseek_smoke.py --anyseek-binary "$PEER_TARGET/debug/anyseek_server" --run python3 evals/agent/context_holdout.py --binary target/debug/origence --commit "$(git rev-parse HEAD)" --output target/context-peer
 ```
 
-`manifest.json` 记录冻结文件和二进制摘要、后端及推理状态。逐题 JSON 保留原始 `bundle`、大预算 `probe`、实际请求耗时（不含复查）、完整来源判断及警告。程序成功退出只表示执行完成，需核对逐题结果。**v1 的 `tight` 预期有误**，两段正文及引文共 3857 字节，在默认总预算内。保留原题、标签与原始评分，标记 `label_error`，不得用这题宣称拒答质量。另以实际大小减一字节做不计分的整组省略回归。
+`manifest.json` 记录冻结文件和二进制摘要、后端及推理状态。逐题 JSON 保留原始 `bundle`、大预算 `probe`、实际请求耗时（不含复查）、完整来源判断及警告。程序成功退出只表示执行完成，需核对逐题结果。**v1 的 `tight` 预期有误**，两段正文及引文共 3857 字节，在默认总预算内。保留原题、标签与原始评分，标记 `label_error`，不得用这题宣称拒答质量。不计分的对照将预算降至 3856 字节，整组省略并返回 `current_knowledge_budget:` 警告。
 
 真实回答模型为 `NOT_RUN`。需事先批准本地推理，准备[本地依赖](../requirements-local.txt)和已有的 [Qwen 快照](../retrieval/results/local-77d43a8-v2/models.json)（`extraction` 的文件哈希，使用通用问答适配器）。设置 `SNAPSHOT` 为经核验的快照目录。在两个终端分别启动回环服务和评测。每题最多生成 256 token，输入最多 12000 UTF-8 字节。仅以逐题 `model.usage` 记录的实际 token 计量。元数据中的计数是运行前的服务快照。
 

@@ -7,20 +7,14 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pilot"))
-from evidence_files import digest, package_file, read_object
-from pilot import check_evidence, score_file
+from evidence_files import digest, read_object
+from pilot import checked_batch, check_row_evidence
 
 DELIVERED = {"controls_sha256", "package_digest", "session_sha256", "native_instructions_sha256", "order"}
 MEASURES = ("repeat_corrections", "elapsed_ms", "human_ms", "tokens", "cost_microusd")
 
 
-def checked_card(path, freeze_path, checksum, freeze, row):
-    check_evidence(path, freeze_path=freeze_path, freeze_sha256=checksum, case_id=row["id"], arm=row["arm"])
-    root = path.parent.resolve()
-    index = read_object(package_file(root, row["evidence"][0]), row["evidence_sha256"])
-    delivery = index["delivery"]
-    observed = read_object(package_file(root, delivery["path"]), delivery["sha256"])["skill_pair"]
-    review = index["skill_pair"]
+def checked_card(freeze, row, observed, review):
     if (not isinstance(observed, dict) or set(observed) != DELIVERED or type(observed["order"]) is not int
             or not isinstance(review, dict) or set(review) != {"judgment", "used", *MEASURES}):
         raise ValueError("invalid Skill card")
@@ -46,8 +40,7 @@ def checked_card(path, freeze_path, checksum, freeze, row):
 
 def compare(path, freeze_path, checksum):
     freeze = read_object(freeze_path, digest(checksum), label="freeze")
-    report = score_file(path, freeze_path=freeze_path)
-    sheet = read_object(path)
+    sheet, report = checked_batch(path, freeze)
     report["product_execution"] = sheet["product_execution"]
     if freeze.get("status") != "FROZEN" or freeze["data"].get("contaminated") is not False:
         report["score_mode"] = "PLANNING_ONLY"
@@ -62,7 +55,8 @@ def compare(path, freeze_path, checksum):
         if not row.get("reviewer") or not row.get("evidence"):
             pair[arm] = {"status": "UNKNOWN"}
             continue
-        card = checked_card(path, freeze_path, checksum, freeze, row)
+        _, index, delivery = check_row_evidence(path, freeze_path, checksum, freeze, sheet, row)
+        card = checked_card(freeze, row, delivery["skill_pair"], index["skill_pair"])
         if card["session_sha256"] in sessions:
             raise ValueError("reused session")
         sessions.add(card["session_sha256"])
@@ -95,7 +89,8 @@ def compare(path, freeze_path, checksum):
                 group["task_success_rate"] = None
             recorded = [c for c in cards if "judgment" in c]
             group["reported_loads"] = sum(bool(c["native_instructions_sha256"]) for c in recorded) if recorded else None
-            group["reported_uses"] = sum(c["used"] is True for c in recorded) if recorded else None
+            uses = [c["used"] for c in recorded if c["used"] is not None]
+            group["reported_uses"] = sum(uses) if uses else None
             for field in MEASURES:
                 values = [c[field] for c in cards if c.get(field) is not None]
                 group[field] = dict(total=sum(values) if values else None, recorded=len(values))

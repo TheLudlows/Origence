@@ -441,6 +441,15 @@ class CurrentEvidenceTests(unittest.TestCase):
                 self.seal()
                 check_evidence(self.path, **self.options)
 
+    def test_delivery_checks_sealed_bytes_even_when_json_is_unchanged(self):
+        self.seal()
+        path = self.root / "delivery.json"
+        raw = path.read_bytes()
+        for altered, error in ((raw + b" ", "byte count"), (raw.replace(b": ", b":\t", 1), "SHA-256")):
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                path.write_bytes(altered)
+                check_evidence(self.path, **self.options)
+
     def test_blocked_contaminated_or_untrusted_freeze_cannot_bind(self):
         self.seal()
         with self.assertRaisesRegex(ValueError, "freeze SHA-256"):
