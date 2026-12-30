@@ -896,6 +896,8 @@ def main():
     parser.add_argument("--hook-recovery", action="store_true",
                         help="verify the real Node uploader across bounded AnySeek overload and restart")
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("run without optimization so fixture assertions are enabled")
     binary = str(Path(args.binary).resolve())
     anyseek = str(Path(args.anyseek_binary).resolve()) if args.anyseek_binary else None
     if args.hook_recovery:

@@ -423,6 +423,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("run without optimization so fixture assertions are enabled")
     with fixture_directory("origence-directory-sync-") as root, replay_proxy() as proxy:
         data = root / "data"
         data.mkdir()

@@ -1,10 +1,29 @@
-"""Check the archive client's tool contract without launching a model."""
+"""Check smoke entry points and the archive client's tool contract without a model."""
 from pathlib import Path
+import subprocess
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 import live_archive_smoke as smoke
+
+
+class SmokeEntrypointTests(unittest.TestCase):
+    def test_optimized_python_is_rejected_before_starting_services(self):
+        tools = Path(__file__).resolve().parent
+        for name, options in (
+            ("private_archive_smoke.py", ["--hook-recovery", "--anyseek-binary", tools]),
+            ("directory_sync_smoke.py", []),
+            ("knowledge_review_smoke.py", []),
+        ):
+            with self.subTest(script=name):
+                result = subprocess.run(
+                    [sys.executable, "-O", tools / name, "--binary", tools, *options],
+                    capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("without optimization", result.stderr)
 
 
 class ArchiveScenarioTests(unittest.TestCase):
