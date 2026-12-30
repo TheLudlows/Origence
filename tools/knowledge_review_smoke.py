@@ -530,6 +530,8 @@ def main():
     parser.add_argument("--binary",required=True)
     parser.add_argument("--browser",action="store_true")
     args=parser.parse_args()
+    if not __debug__:
+        parser.error("run without optimization so fixture assertions are enabled")
     with fixture_directory("origence-knowledge-review-") as root:
         env=isolated_env(str(root))
         local='OC_ANYSEEK_URL' not in env
