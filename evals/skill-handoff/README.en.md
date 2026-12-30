@@ -59,4 +59,4 @@ python3 evals/skill-handoff/compare.py "$BATCH/observations.json" \
   --freeze "$FREEZE" --freeze-sha256 "$FREEZE_SHA256"
 ```
 
-The tool reuses pilot evidence binding and scoring. Success rates use all eight tasks per arm and stay null when none were judged. It reports totals and recorded counts. Preview the order with an unexecuted sheet. Recorded evidence requires a frozen, uncontaminated batch. Checks cover file, field and digest bindings only. They cannot authenticate originals, usage claims or signatures.
+The tool scores the batch once and checks each recorded observation against its evidence. `reported_uses` counts confirmed uses. It is zero when the only known observations are non-use and null when usage is entirely unknown. Success rates use all eight tasks per arm and stay null when none were judged. It reports totals and recorded counts. Preview the order with an unexecuted sheet. Recorded evidence requires a frozen, uncontaminated batch. Checks cover file, field and digest bindings only. They cannot authenticate originals, usage claims or signatures.

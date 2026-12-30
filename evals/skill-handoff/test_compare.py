@@ -1,6 +1,9 @@
 """Synthetic structural checks only. No real model, signer or business decision."""
 import unittest
+from unittest.mock import patch
+
 from compare import compare
+import pilot
 import test_pilot
 
 
@@ -38,15 +41,40 @@ class PairTests(unittest.TestCase):
                      output=f.save("base-output.json", {"fixture": "answer"}),
                      independent_original=f.save("base-review.json", {"fixture": "review"}))
         row["evidence_sha256"] = f.save("base-index.json", index)["sha256"]
-        report = self.report()
+        with patch.object(pilot, "score", wraps=pilot.score) as score:
+            report = self.report()
+        self.assertEqual(score.call_count, 1)
         self.assertEqual(report["comparison"]["expense_review"], {"NOT_RUN": 7, "regression": 1})
         group = report["groups"]["expense_review/reuse"]
         self.assertEqual(group["cost_microusd"], {"total": None, "recorded": 0})
         self.assertEqual(group["repeat_corrections"], {"total": 1, "recorded": 1})
         self.assertEqual(group["reported_loads"], 1)
+        self.assertEqual(group["reported_uses"], 1)
+        self.assertEqual(report["groups"]["expense_review/baseline"]["reported_uses"], 0)
         self.assertIsNone(report["groups"]["database_wait/reuse"]["task_success_rate"])
         f.delivery["skill_pair"]["session_sha256"] = control["session_sha256"]
         with self.assertRaisesRegex(ValueError, "reused session"):
+            self.report()
+
+    def test_unknown_usage_preserves_the_denominator_and_unjudged_status(self):
+        self.fixture.index["skill_pair"].update(used=None, judgment="UNKNOWN")
+        report = self.report()
+        group = report["groups"]["expense_review/reuse"]
+        self.assertIsNone(group["reported_uses"])
+        self.assertEqual((group["tasks"], group["judged"], group["task_success_rate"]), (8, 0, None))
+        self.assertEqual(report["pairs"][self.fixture.row["id"]]["reuse"]["status"], "UNKNOWN")
+
+    def test_comparison_checks_freeze_delivery_arm_and_independent_original(self):
+        f = self.fixture
+        f.seal()
+        with self.assertRaisesRegex(ValueError, "freeze SHA-256"):
+            compare(f.path, f.options["freeze_path"], "0" * 64)
+        f.delivery["arm"] = "baseline"
+        with self.assertRaisesRegex(ValueError, "delivery does not match"):
+            self.report()
+        f.delivery["arm"] = "reuse"
+        f.index["independent_original"] = f.index["output"]
+        with self.assertRaisesRegex(ValueError, "duplicate or reserved"):
             self.report()
 
     def test_wrong_controls_package_or_unobserved_use_is_rejected(self):
