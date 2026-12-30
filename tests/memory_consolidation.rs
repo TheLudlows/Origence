@@ -1,4 +1,6 @@
 use crate::fixture_keys::FixtureKeys;
+#[path = "memory_consolidation/preferences.rs"]
+mod preferences;
 mod support;
 
 use std::sync::{
@@ -47,6 +49,9 @@ struct Stub {
     output: Mutex<Value>,
     calls: AtomicUsize,
     unavailable: AtomicBool,
+    pause: AtomicBool,
+    entered: tokio::sync::Notify,
+    resume: tokio::sync::Notify,
 }
 
 impl Stub {
@@ -76,19 +81,28 @@ impl Fixture {
     }
 }
 
-async fn setup() -> Fixture {
+async fn stub_model() -> (Arc<Stub>, Server, Models) {
     let stub = Arc::new(Stub::default());
     let endpoint = stub.clone();
     let (base, server) = serve(Router::new().route(
         "/chat/completions",
-        post(move || {
+        post(move |Json(request): Json<Value>| {
             let endpoint = endpoint.clone();
             async move {
                 endpoint.calls.fetch_add(1, Ordering::SeqCst);
+                if endpoint.pause.load(Ordering::SeqCst) {
+                    endpoint.entered.notify_one();
+                    endpoint.resume.notified().await;
+                }
                 if endpoint.unavailable.load(Ordering::SeqCst) {
                     return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({})));
                 }
-                let content = endpoint.output.lock().unwrap().to_string();
+                let output = endpoint.output.lock().unwrap();
+                let content = if output.is_null() {
+                    preferences::fixture_assertion(&request).to_string()
+                } else {
+                    output.to_string()
+                };
                 (
                     StatusCode::OK,
                     Json(json!({"choices":[{"message":{"content":content}}]})),
@@ -99,6 +113,11 @@ async fn setup() -> Fixture {
     .await;
     let models =
         Models::configured(base, "fixture".into(), None, Some("fixture".into()), 3).unwrap();
+    (stub, server, models)
+}
+
+async fn setup() -> Fixture {
+    let (stub, server, models) = stub_model().await;
     let dir = tempfile::tempdir().unwrap();
     let service = support::open_service(dir.path(), models).await.unwrap();
     let (auth, token) = provision(&service, Uuid::new_v4()).await;
@@ -709,7 +728,7 @@ async fn retain_replays_and_materializes_a_dated_policy_through_http() {
     assert!(sources.contains(&&second["source_event_id"]));
 
     // A backdated report can fill a historical interval while the new rule stays in force.
-    let late = "通知：云舟境内酒店限额自2026-07-01起为每晚90 元。";
+    let late = "通知：云舟境内酒店限额调整至每晚90 元，新标准推迟到 2026-07-01 生效。";
     publish(
         &fixture,
         "arrived-late",
@@ -933,6 +952,32 @@ async fn insufficient_or_fabricated_evidence_cannot_change_the_current_memory() 
     for (key, content, start) in [
         ("missing-effective-date", UPCOMING, None),
         ("omitted-expiry", limited, Some("2026-12-01")),
+        (
+            "date-range",
+            "通知：云舟境内酒店限额自2026-12-01起至2026-12-31止，每晚80 元。",
+            Some("2026-12-01"),
+        ),
+        (
+            "range-effective",
+            "云舟境内酒店限额为每晚80 元，自2026-12-01起至2026-12-31生效，之后恢复原标准。",
+            Some("2026-12-01"),
+        ),
+        (
+            "range-in-force",
+            "云舟境内酒店限额为每晚80 元，自2026-12-01起至2026-12-31开始执行，之后恢复原标准。",
+            Some("2026-12-01"),
+        ),
+        // The extractor quotes only the clause starting with 云舟.
+        (
+            "end-outside-quote",
+            "通知执行到 2026年12月31日。云舟境内酒店限额自2026年12月1日起为每晚80 元。",
+            Some("2026年12月1日"),
+        ),
+        (
+            "through-date",
+            "通知：云舟境内酒店每晚80 元。Effective from 2026-12-01 through 2026-12-31.",
+            Some("2026-12-01"),
+        ),
     ] {
         fixture
             .stub
@@ -940,7 +985,7 @@ async fn insufficient_or_fabricated_evidence_cannot_change_the_current_memory() 
         let retained = retain(&fixture, key, content).await;
         let date_job = settle(&fixture, &retained).await;
         assert_eq!(date_job["state"], "completed", "{date_job}");
-        assert_eq!(date_job["result"]["fact_count"], 0);
+        assert_eq!(date_job["result"]["fact_count"], 0, "{key}");
         assert_eq!(
             fixture
                 .service
@@ -950,6 +995,13 @@ async fn insufficient_or_fabricated_evidence_cannot_change_the_current_memory() 
             content
         );
     }
+
+    // 2027-01-15 UTC, after the stated end of the temporary rate.
+    let expired = fixture
+        .recall("境内", None, 1_799_971_200_000)
+        .await
+        .unwrap();
+    assert_current(&expired, "100 元");
 
     let valid = fact(UPCOMING, "境内", "80 元", Some("2026-12-01"));
     let mut malformed = valid.clone();
@@ -1137,6 +1189,123 @@ async fn write_authority_is_rechecked_before_pending_evidence_can_publish() {
         .await
         .unwrap();
     assert_eq!(retained["content"], ORIGINAL);
+}
+
+#[tokio::test]
+async fn memory_term_matches_precede_the_candidate_limit_and_follow_withdrawal() {
+    use origence::member_memory::{MemberMemoryInput, MemberMemoryWithdrawal};
+    let f = setup().await;
+    // UUID order is random. Check the last topic in each set, which a scan
+    // limited before matching cannot reach. Use real member and Retain writes.
+    let mut manual = Vec::new();
+    let mut derived = Vec::new();
+    for group in 0..27 {
+        let mut source = String::new();
+        let mut facts = Vec::new();
+        for n in 0..19 {
+            let i = group * 19 + n;
+            let code = format!(
+                "{}{}",
+                char::from(b'a' + (i / 26) as u8),
+                char::from(b'a' + (i % 26) as u8)
+            );
+            let desk = format!("desk{code}");
+            let input = MemberMemoryInput {
+                identity: identity(&desk),
+                content: format!("{desk} operator"),
+                expected_version: 0,
+            };
+            let saved = f
+                .service
+                .save_member_memory(&f.auth, &desk, input)
+                .await
+                .unwrap();
+            manual.push((id(&saved, "memory_id"), desk));
+
+            let region = format!("site{code}");
+            let line = format!("云舟 {region} hotel limit 80 元。");
+            let mut item = fact(&line, &region, "80 元", None);
+            item["statement"]["byte_start"] = json!(source.len());
+            source.push_str(&line);
+            item["statement"]["byte_end"] = json!(source.len());
+            source.push('\n');
+            facts.push(item);
+        }
+        f.stub.respond(facts);
+        let receipt = retain(&f, &format!("group-{group}"), &source).await;
+        let job = settle(&f, &receipt).await;
+        for memory in job["result"]["memories"].as_array().unwrap() {
+            derived.push((id(memory, "memory_id"), id(&receipt, "source_event_id")));
+        }
+    }
+    assert_eq!((manual.len(), derived.len()), (513, 513));
+    let (manual_id, desk) = manual.into_iter().max().unwrap();
+    let (derived_id, event) = derived.into_iter().max().unwrap();
+    let view = f
+        .service
+        .recall_long_term_memory_by_id(&f.auth, derived_id, Default::default())
+        .await
+        .unwrap();
+    let site = &view.identity.context["region"];
+    let ask = async |query: &str| {
+        f.service
+            .evidence_bundle(
+                &f.auth,
+                serde_json::from_value(json!({
+                    "query":query,"routes":[{"route":"memory","limit":1}]
+                }))
+                .unwrap(),
+            )
+            .await
+            .unwrap()
+    };
+    for (term, common) in [(&desk, "operator"), (site, "hotel")] {
+        let unique = ask(term).await;
+        assert_eq!(unique.items[0].identity, Some(identity(term)));
+        assert_eq!(unique.routes[0].scanned, Some(1));
+        assert_eq!(unique.routes[0].scan_exhausted, Some(false));
+        let broad = ask(&format!("{term} {common}")).await;
+        assert_eq!(broad.items[0].identity, Some(identity(term)));
+        assert_eq!(broad.routes[0].scanned, Some(512));
+        assert_eq!(broad.routes[0].scan_exhausted, Some(true));
+    }
+    f.service
+        .save_member_memory(
+            &f.auth,
+            "correct-desk",
+            MemberMemoryInput {
+                identity: identity(&desk),
+                content: "nightshift".into(),
+                expected_version: 1,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(ask(&desk).await.items.is_empty());
+    assert_eq!(
+        ask("nightshift").await.items[0].identity,
+        Some(identity(&desk))
+    );
+    f.service
+        .withdraw_member_memory(
+            &f.auth,
+            "remove-desk",
+            manual_id,
+            MemberMemoryWithdrawal {
+                expected_version: 2,
+            },
+        )
+        .await
+        .unwrap();
+    f.service
+        .delete(&f.auth, "remove-group", event, "event")
+        .await
+        .unwrap();
+    for term in ["nightshift", site] {
+        let result = ask(term).await;
+        assert!(result.items.is_empty());
+        assert_eq!(result.routes[0].scanned, Some(0));
+    }
 }
 
 #[path = "support/fixture_keys.rs"]

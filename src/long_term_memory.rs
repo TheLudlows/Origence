@@ -12,7 +12,6 @@ use crate::{
     error::{AppError, Result},
     jobs::JobPayload,
     learning::{DirectExperienceInput, ImproveInput, LearningCandidate},
-    parsing,
     service::{Service, decode},
     storage::{DomainTx, Permission, StorageError, WorkItem, sqlite::SqliteTx},
     types::{AuthContext, CaptureInput},
@@ -56,12 +55,6 @@ pub struct LongTermRetainInput {
     pub archive_candidate: Option<ArchiveCandidateSelection>,
 }
 
-pub(crate) struct FactSearchRow {
-    pub memory_id: Uuid,
-    pub source_event_id: Uuid,
-    pub quote: String,
-}
-
 #[derive(Default)]
 pub(crate) struct FactMatch {
     pub(crate) score: usize,
@@ -92,8 +85,15 @@ impl SqliteTx {
                         .iter()
                         .any(|evidence| evidence.source_event_id == *source)
                 })
-            }))
+            })
+            .map(|view| view.select_support(None)))
     }
+}
+
+pub(crate) async fn memory_terms(text: String) -> Result<String> {
+    tokio::task::spawn_blocking(move || crate::parsing::lexical(&text))
+        .await
+        .map_err(|error| AppError::Internal(error.into()))
 }
 
 pub(crate) fn fact_query_terms(terms: &str) -> BTreeSet<&str> {
@@ -101,30 +101,6 @@ pub(crate) fn fact_query_terms(terms: &str) -> BTreeSet<&str> {
         .split_whitespace()
         .take(MAX_FACT_QUERY_TERMS)
         .collect()
-}
-
-pub(crate) fn matched_fact_terms(query: &BTreeSet<&str>, lexical: &str) -> usize {
-    let words: BTreeSet<_> = lexical.split_whitespace().collect();
-    query.intersection(&words).count()
-}
-
-fn rank_facts(rows: Vec<FactSearchRow>, terms: &str) -> Vec<(Uuid, FactMatch)> {
-    let query = fact_query_terms(terms);
-    let mut matches = BTreeMap::<Uuid, FactMatch>::new();
-    for row in rows {
-        let lexical = parsing::lexical(&row.quote);
-        let score = matched_fact_terms(&query, &lexical);
-        if score > 0 {
-            let matched = matches.entry(row.memory_id).or_default();
-            matched.score = matched.score.max(score);
-            matched.matched_sources.insert(row.source_event_id);
-        }
-    }
-    let mut ranked: Vec<_> = matches.into_iter().collect();
-    ranked.sort_by(|(left_id, left), (right_id, right)| {
-        right.score.cmp(&left.score).then(left_id.cmp(right_id))
-    });
-    ranked
 }
 
 impl Service {
@@ -137,15 +113,24 @@ impl Service {
             return Ok(FactSearch::default());
         }
         let mut tx = self.read(auth, Permission::Read).await?;
-        let mut rows = tx.long_term_fact_search_rows(FACT_SCAN_LIMIT + 1).await?;
+        let owner = tx.private_key_id().await?;
+        let mut rows = tx.memory_term_matches(owner, terms, false, None).await?;
         tx.commit().await?;
         let exhausted = rows.len() > FACT_SCAN_LIMIT;
         rows.truncate(FACT_SCAN_LIMIT);
         let scanned = rows.len();
-        let terms = terms.to_owned();
-        let ranked = tokio::task::spawn_blocking(move || rank_facts(rows, &terms))
-            .await
-            .map_err(|error| AppError::Internal(error.into()))?;
+        let mut matches = BTreeMap::<Uuid, FactMatch>::new();
+        for (memory, source, score) in rows {
+            let matched = matches.entry(memory).or_default();
+            matched.score = matched.score.max(score as usize);
+            matched
+                .matched_sources
+                .insert(source.ok_or(AppError::NotFound)?);
+        }
+        let mut ranked: Vec<_> = matches.into_iter().collect();
+        ranked.sort_by(|(left_id, left), (right_id, right)| {
+            right.score.cmp(&left.score).then(left_id.cmp(right_id))
+        });
         Ok(FactSearch {
             ranked,
             scanned,

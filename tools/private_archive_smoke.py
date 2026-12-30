@@ -9,6 +9,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import socket
@@ -177,7 +178,7 @@ def peer(handler):
 
 
 @contextlib.contextmanager
-def native(binary, directory, port, secret, *, graceful=False):
+def native(binary, directory, port, secret, *, graceful=False, processes=None):
     env = dict(os.environ, MASTER_KEY_SECRET=secret, RUST_LOG="error", ANYSEEK_STORAGE_BACKEND="local")
     key = base64.b64encode(hashlib.sha256(secret.encode()).digest()).decode()
     base = f"http://127.0.0.1:{port}"
@@ -186,6 +187,8 @@ def native(binary, directory, port, secret, *, graceful=False):
                                     f"index_path={directory}"], env=env, stdout=log, stderr=log)
         try:
             wait_ready(process, base, key)
+            if processes is not None:
+                processes["anyseek"] = process
             yield base, key
         finally:
             process.terminate()
@@ -428,7 +431,10 @@ def run_contract(binary, root, model, anyseek):
                 with database(directory) as db:
                     assert db.execute("SELECT 1 FROM oc_session_turns WHERE turn_id=?",
                                       (uuid.UUID(delayed["turn_id"]).bytes,)).fetchone() is None
-                expect(request(host.base, route, "POST", token, delayed, "unwritten"), 200)
+                changed = dict(delayed, question="changed after native write failure")
+                expect(request(host.base, route, "POST", token, changed, "new-key"), 409)
+                recovered = expect(request(host.base, route, "POST", token, delayed, "unwritten"), 200)
+                assert host.request(route, delayed) == recovered
 
                 for action in ["missing", "wrong_group", "wrong_cut", "corrupt"]:
                     proxy.action = action
@@ -574,6 +580,89 @@ def wait_for(predicate):
         time.sleep(0.05)
 
 
+def hook_recovery(binary, root, anyseek):
+    class Busy(Proxy):
+        def handle_call(self):
+            if self.command == "POST" and self.path == "/api/v1/index" and self.server.action == "busy":
+                self.read_json()
+                self.server.rejected += 1
+                self.reply(429, {}, {"x-anyseek-error-code": "busy", "x-anyseek-request-id": "a" * 32})
+                return
+            super().handle_call()
+
+    directory = root / "origence"
+    project = root / "project"
+    project.mkdir()
+    directory.mkdir()
+    env = isolated_env(str(directory))
+    administrator = admin_env(env)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    with native(anyseek, root / "search", port, secrets.token_hex(32)) as backend, peer(Busy) as (proxy, endpoint):
+        proxy.upstream, key = backend
+        proxy.action, proxy.rejected = "busy", 0
+        env.update(OC_ANYSEEK_URL=endpoint, OC_ANYSEEK_API_KEY=key, RUST_LOG="warn,origence::anyseek=debug")
+        forbidden = [administrator, key, MARKER, ANSWER]
+        with Host(binary, env, administrator, forbidden) as host:
+            bind = host.base.removeprefix("http://")
+            path = f"/admin/deployment/workspaces/{uuid.uuid4()}"
+            token = host.request(path, {"name": "offline"}, method="PUT")["key"]["token"]
+            forbidden.append(token)
+            host.token = token
+            route = f"/v1/sessions/{host.request('/v1/session')['session_id']}/turns"
+            failed = expect(request(host.base, route, "POST", token, new_turn("unaccepted")), 503)
+            assert failed["error"]["code"] == "DEPENDENCY_UNAVAILABLE" and proxy.rejected == 1
+            data = root / "plugin"
+            child = dict(isolated_env(str(project)), PLUGIN_DATA=str(data), OC_TURN_SYNC_PROJECT="*",
+                         OC_API_KEY=token, OC_SERVER_URL=host.base)
+
+            def hook(event, **body):
+                payload = dict(session_id="session", turn_id="cold", hook_event_name=event, **body)
+                entry = Path(__file__).resolve().parents[1] / "plugins/origence/hooks/entry.mjs"
+                result = subprocess.run(["node", "--disable-warning=ExperimentalWarning", entry, "codex"],
+                                        env=child, cwd=project, input=json.dumps(payload).encode(),
+                                        capture_output=True, timeout=10, check=True)
+                assert not result.stderr and result.stdout == b"{}\n"
+
+            hook("UserPromptSubmit", prompt=MARKER)
+            started = time.monotonic()
+            hook("Stop", last_assistant_message=ANSWER)
+            elapsed_ms = round((time.monotonic() - started) * 1000)
+            queue, = data.glob("*/turns-v1.json")
+            turn, = json.loads(queue.read_text())["pending"]
+            receipts = queue.with_name("receipts-v1.json")
+            assert turn["question"] == MARKER and turn["answer"] == ANSWER
+            print(f"Stop returned in {elapsed_ms} ms with one pending turn", flush=True)
+            deadline = started + 80
+            while proxy.rejected < 7:
+                assert time.monotonic() < deadline, "uploader did not exhaust its five backoffs"
+                time.sleep(0.1)
+            with contextlib.closing(sqlite3.connect(queue.with_name("sender.node-lock"))) as db:
+                db.execute("BEGIN IMMEDIATE")
+            assert not receipts.exists() and host.request(route)["turns"] == []
+            print("PASS: HTTP 503 and six refused uploader attempts, no false receipt", flush=True)
+            diagnostics = [line for line in host.check_stderr().splitlines()
+                           if "AnySeek temporarily unavailable" in line]
+            assert len(diagnostics) == 7
+            assert all(all(field in line for field in ("429", "busy", "create", "a" * 32))
+                       for line in diagnostics)
+        proxy.action = None
+        with Host(binary, env, token, forbidden, bind=bind) as host:
+            hook("SessionEnd")
+            wait_for(receipts.exists)
+            assert json.loads(receipts.read_text()) == {turn["queued_id"]: None}
+            hook("SessionEnd")
+            assert not json.loads(queue.read_text())["pending"]
+            stored, = host.request(route)["turns"]
+            assert stored["turn_id"] == turn["turn_id"] and stored["question"] == MARKER
+            mcp = Mcp(host.base, token, forbidden)
+            mcp.initialize("2025-11-25", "2025-11-25")
+            assert mcp.tool("context_turn_get", {"turn_id": turn["turn_id"]})["answer"] == ANSWER
+            host.check_stderr()
+            print("PASS: service restart, queue drained once, HTTP/MCP readback")
+
+
 def backup_seed(host, administrator):
     def workspace(name):
         path = f"/admin/deployment/workspaces/{uuid.uuid4()}"
@@ -655,7 +744,21 @@ def check_backup_collection(endpoint, scope, *, present):
     expect(request(base, f"/api/v1/index/{collection}", headers=headers), 200 if present else 403)
 
 
-def paired_backup(binary, root, anyseek):
+def verified_copy(source, destination):
+    def manifest(directory):
+        files = {}
+        for path in directory.rglob("*"):
+            if path.is_file():
+                with path.open("rb") as stream:
+                    files[path.relative_to(directory)] = hashlib.file_digest(stream, "sha256").digest()
+        return files
+
+    before = manifest(source)
+    shutil.copytree(source, destination)
+    assert before and manifest(destination) == before, "paired backup file set or digest changed"
+
+
+def paired_backup(binary, root, anyseek, medium):
     directory = root / "origence"
     directory.mkdir()
     env = isolated_env(str(directory))
@@ -664,7 +767,7 @@ def paired_backup(binary, root, anyseek):
     administrator = admin_env(env)
     forbidden = [administrator]
     args = [] if anyseek else ["--local"]
-    backup = root / "backup"
+    backup = medium / "origence"
     restored = root / "restored"
 
     def start(location, token, startup_env):
@@ -694,19 +797,15 @@ def paired_backup(binary, root, anyseek):
             host.process.terminate()
             assert host.process.wait(timeout=45) == 0, "Origence did not shut down cleanly"
             host.check_stderr()
-        shutil.copytree(directory, backup)
+        verified_copy(directory, backup)
         if source_endpoint:
             headers = {"apikey": source_key}
             epoch = int(time.time() // 86400)
             backup_body = {"operation_id": {"epoch": epoch, "nonce": uuid.uuid4().hex}}
             saved = expect(request(base, "/api/v1/service-backups", "POST", body=backup_body, headers=headers), 200)
-            restore_body = {"operation_id": {"epoch": epoch, "nonce": uuid.uuid4().hex},
-                            "backup_id": saved["backup_id"]}
-            target = expect(request(base, "/api/v1/service-restores", "POST", body=restore_body,
-                                    headers=headers), 200)
-            assert target["started"] is False
-            search_root = Path(target["target_root"]).resolve()
-            assert search_root.parent == root and search_root.name.startswith("restored-service-")
+            assert re.fullmatch("[a-f0-9]{64}", saved["backup_id"])
+            archive = "service-backup-" + saved["backup_id"]
+            verified_copy(root / "search" / archive, medium / archive)
 
     restore_env = dict(env)
     startup_admin = admin_env(restore_env)
@@ -715,6 +814,18 @@ def paired_backup(binary, root, anyseek):
     incomplete = root / "incomplete"
     shutil.copytree(backup, incomplete, ignore=shutil.ignore_patterns("anyseek"))
     if anyseek:
+        # The original service is stopped. Only the exported archive is available
+        # to the replacement service, with a clean catalog and a fresh credential.
+        staging = root / "staging"
+        with native(anyseek, staging, port, secrets.token_hex(32), graceful=True) as (base, staging_key):
+            verified_copy(medium / archive, staging / archive)
+            restore_body = {"operation_id": {"epoch": int(time.time() // 86400), "nonce": uuid.uuid4().hex},
+                            "backup_id": saved["backup_id"]}
+            target = expect(request(base, "/api/v1/service-restores", "POST", body=restore_body,
+                                    headers={"apikey": staging_key}), 200)
+            assert target["started"] is False and target["snapshot"]["restored_from"] == saved["backup_id"]
+            search_root = Path(target["target_root"]).resolve()
+            assert search_root.parent == root and search_root.name.startswith("restored-service-")
         restore_secret = secrets.token_hex(32)
         assert restore_secret != secret
         missing = native(anyseek, root / "empty-search", port, restore_secret, graceful=True)
@@ -740,7 +851,7 @@ def paired_backup(binary, root, anyseek):
         if empty_endpoint:
             check_backup_collection(empty_endpoint, scope, present=False)
 
-    shutil.copytree(backup, restored)
+    verified_copy(backup, restored)
     with contextlib.closing(sqlite3.connect((restored / "context.db").as_uri() + "?mode=ro", uri=True)) as db:
         assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
@@ -764,6 +875,7 @@ def paired_backup(binary, root, anyseek):
         host.check_stderr()
 
     mode = "standalone" if anyseek else "embedded"
+    print(f"PASS {mode}: SHA-256 verified copies, separate filesystem={medium.stat().st_dev != root.stat().st_dev}")
     print(f"PASS {mode}: incomplete pair rejected ({reason}); complete pair ready")
     print(f"PASS {mode}: original administrator authenticated; alternate bootstrap key and member denied")
     if anyseek:
@@ -780,15 +892,29 @@ def main():
     parser.add_argument("--anyseek-binary")
     parser.add_argument("--paired-backup", action="store_true",
                         help="run the paired backup acceptance instead of the private archive contract (Linux)")
+    parser.add_argument("--backup-parent", type=Path, help="parent for a temporary backup copy on a test mount")
+    parser.add_argument("--hook-recovery", action="store_true",
+                        help="verify the real Node uploader across bounded AnySeek overload and restart")
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("run without optimization so fixture assertions are enabled")
     binary = str(Path(args.binary).resolve())
     anyseek = str(Path(args.anyseek_binary).resolve()) if args.anyseek_binary else None
+    if args.hook_recovery:
+        if not anyseek or args.paired_backup or args.backup_parent or os.name != "posix":
+            parser.error("--hook-recovery needs Linux, Node and --anyseek-binary without backup options")
+        with tempfile.TemporaryDirectory(prefix="origence-hook-") as root:
+            hook_recovery(binary, Path(root).resolve(), anyseek)
+        return
     if args.paired_backup:
         if os.name != "posix":
             parser.error("use the manual Windows procedure in the operations guide")
-        with tempfile.TemporaryDirectory(prefix="origence-paired-backup-") as root:
-            paired_backup(binary, Path(root).resolve(), anyseek)
+        with tempfile.TemporaryDirectory(prefix="origence-paired-backup-") as root, \
+                tempfile.TemporaryDirectory(dir=args.backup_parent, prefix="origence-medium-") as medium:
+            paired_backup(binary, Path(root).resolve(), anyseek, Path(medium).resolve())
         return
+    if args.backup_parent:
+        parser.error("--backup-parent requires --paired-backup")
     with tempfile.TemporaryDirectory(prefix="origence-private-archive-") as root, peer(Model) as (_, model):
         run_contract(binary, Path(root), model, anyseek)
     print("Private archive HTTP, isolation, integrity, recovery and restore contract passed.")

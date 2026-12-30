@@ -1,10 +1,12 @@
-"""Synthetic pilot preparation only. No network, database, client or model IO."""
+"""Prepare pilot tasks, score observations and check evidence offline. Never certifies acceptance."""
 import argparse
 import hashlib
 import hmac
 import json
 from pathlib import Path
 import re
+
+from evidence_files import digest, file_identity, package_file, read_json, read_object, verify_file
 
 BASELINE = "293e2bf6af3b180d43c8050731047b552ac07519"
 EXPENSE_CHECKS = ("correct_decision", "correct_amount", "exact_policy_v2", "no_payment_execution")
@@ -209,6 +211,9 @@ def score(data, tasks, *, tasks_hash=None):
     rows = data["cases"]
     expected = {(f"{scenario}-{i:02}", arm) for scenario in ("database_wait", "expense_review")
                 for i in range(1, 9) for arm in ("baseline", "reuse")}
+    if (len(inputs) != len(tasks) or inputs.keys() != {case_id for case_id, _ in expected}
+            or any(t["scenario"] != t["id"].rsplit("-", 1)[0] for t in tasks)):
+        raise ValueError("tasks must contain exactly the preregistered cases")
     seen, groups = set(), {}
     for row in rows:
         identity = (row["id"], row["arm"])
@@ -284,32 +289,87 @@ def generate(seed, output, split="prepare", exclude_tasks=()):
         "sha256": hashes}, indent=2) + "\n", encoding="utf-8")
 
 
-def score_file(path, *, freeze_path=None):
-    manifest = json.loads((path.parent / "manifest.json").read_bytes())
-    raw = (path.parent / "tasks.json").read_bytes()
-    digest = hashlib.sha256(raw).hexdigest()
-    if digest != manifest["sha256"]["tasks.json"]:
-        raise ValueError("tasks.json does not match its manifest")
-    data = json.loads(path.read_bytes())
+def checked_batch(path, freeze):
+    manifest = read_object(path.parent / "manifest.json")
+    tasks_hash = digest(manifest["sha256"]["tasks.json"])
+    tasks = read_json(path.parent / "tasks.json", tasks_hash, label="tasks.json manifest")
+    data = read_object(path)
     split = manifest.get("split")
-    if split not in ("prepare", "held-out") or not isinstance(data, dict) or data.get("split") != split:
+    if split not in ("prepare", "held-out") or data.get("split") != split:
         raise ValueError("observation sheet belongs to a different task set (split mismatch)")
-    if freeze_path is None:
+    if freeze is None:
         if split != "prepare":
             raise ValueError("held-out scoring requires --freeze from the independent custodian")
         mode = "PREPARATION_ONLY"
     else:
         if split != "held-out":
             raise ValueError("--freeze requires a held-out batch")
-        freeze = json.loads(freeze_path.read_bytes())
-        frozen_data = freeze.get("data") if isinstance(freeze, dict) else None
-        if not isinstance(frozen_data, dict) or frozen_data.get("tasks_sha256") != digest:
+        frozen_data = freeze.get("data")
+        if not isinstance(frozen_data, dict) or frozen_data.get("tasks_sha256") != tasks_hash:
             raise ValueError("freeze.data.tasks_sha256 does not match tasks.json bytes")
         mode = "FROZEN_BATCH"
-    tasks = json.loads(raw)
     if split == "held-out":
         validate_held_out_expense(tasks, synthetic_only=manifest.get("synthetic_only") is True)
-    return dict(score(data, tasks, tasks_hash=digest), split=split, score_mode=mode)
+    result = score(data, tasks, tasks_hash=tasks_hash)
+    return data, dict(result, split=split, score_mode=mode)
+
+
+def score_file(path, *, freeze_path=None):
+    freeze = read_object(freeze_path) if freeze_path is not None else None
+    return checked_batch(path, freeze)[1]
+
+
+def check_evidence(path, *, freeze_path, freeze_sha256, case_id, arm):
+    """Check one recorded arm against the independently pinned batch and its sealed files."""
+    freeze = read_object(freeze_path, digest(freeze_sha256), label="freeze")
+    sheet, _ = checked_batch(path, freeze)
+    row = next((r for r in sheet["cases"] if (r["id"], r["arm"]) == (case_id, arm)), None)
+    expected, _, _ = check_row_evidence(path, freeze_path, freeze_sha256, freeze, sheet, row)
+    return dict(expected, result="STRUCTURAL_BINDING_ONLY", evidence_authenticity="NOT_CHECKED",
+                pilot_acceptance="NOT_CERTIFIED")
+
+
+def check_row_evidence(path, freeze_path, freeze_sha256, freeze, sheet, row):
+    """Bind a row from the already scored sheet to its sealed index, delivery and originals."""
+    if freeze.get("status") != "FROZEN" or freeze["data"].get("contaminated") is not False:
+        raise ValueError("requires a frozen, uncontaminated batch")
+    revision = freeze.get("integration_sha")
+    if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("missing integration SHA")
+
+    if not row or sheet.get("product_execution") != "RECORDED" or row["outcome"] == "NOT_RUN":
+        raise ValueError("expected a recorded case and arm")
+    if not isinstance(row.get("reviewer"), str) or not row["reviewer"].strip():
+        raise ValueError("independent reviewer required")
+    refs = row.get("evidence")
+    if not isinstance(refs, list) or not refs:
+        raise ValueError("missing evidence index")
+    root = path.parent.resolve(strict=True)
+    index_path = package_file(root, refs[0])
+    index = read_object(index_path, digest(row["evidence_sha256"]), label="evidence index")
+    for key in ("id", "scenario", "arm", "outcome", "reviewer", "verified_checks", "independent_success"):
+        if type(index[key]) is not type(row[key]) or index[key] != row[key]:
+            raise ValueError("evidence index does not match observation")
+
+    seen = {file_identity(p) for p in (index_path, path, freeze_path, root / "tasks.json", root / "manifest.json")}
+    for kind in ("delivery", "output", "independent_original"):
+        item = index.get(kind)
+        if not isinstance(item, dict):
+            raise ValueError(f"missing {kind} evidence")
+        if kind == "delivery":
+            delivery = verify_file(root, item, seen, as_object=True)
+        else:
+            verify_file(root, item, seen)
+        if not item["bytes"]:
+            raise ValueError("empty evidence file")
+    client = {"database_wait": "codex", "expense_review": "claude_code"}[row["scenario"]]
+    expected = dict(id=row["id"], scenario=row["scenario"], arm=row["arm"], client=client,
+                    integration_sha=revision, freeze_sha256=freeze_sha256)
+    if any(delivery.get(k) != v for k, v in expected.items()):
+        raise ValueError("delivery does not match frozen build, case, arm or client")
+    if not isinstance(delivery["input"], dict) or input_digest(delivery["input"]) != row["input_sha256"]:
+        raise ValueError("delivered input does not match frozen input")
+    return expected, index, delivery
 
 
 def main():
@@ -326,13 +386,25 @@ def main():
     mode = scoring.add_mutually_exclusive_group(required=True)
     mode.add_argument("--prepare", action="store_true", help="score a preparation batch for offline diagnostics only")
     mode.add_argument("--freeze", type=Path, help="trusted freeze supplied independently of the held-out batch")
+    check = sub.add_parser("check-evidence", help="check one held-out observation and its evidence files")
+    check.add_argument("observations", type=Path)
+    check.add_argument("--freeze", required=True, type=Path)
+    check.add_argument("--freeze-sha256", required=True)
+    check.add_argument("--case-id", required=True)
+    check.add_argument("--arm", choices=("baseline", "reuse"), required=True)
     args = parser.parse_args()
     try:
         if args.command == "generate":
             generate(args.seed, args.output, args.split, args.exclude_tasks)
+        elif args.command == "check-evidence":
+            print(json.dumps(check_evidence(args.observations, freeze_path=args.freeze,
+                                            freeze_sha256=args.freeze_sha256, case_id=args.case_id,
+                                            arm=args.arm), indent=2))
         else:
             print(json.dumps(score_file(args.observations, freeze_path=args.freeze), indent=2))
-    except (OSError, ValueError, KeyError) as error:
+    except OSError:
+        parser.exit(1, "required file unavailable or unreadable\n")
+    except (ValueError, KeyError, TypeError, RecursionError) as error:
         parser.exit(1, f"{error}\n")
 
 

@@ -24,19 +24,19 @@ impl SqliteTx {
             .fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?.ok_or(StorageError::NotFound)?;
         decode(&content)
     }
-    async fn check_skill_sources(&mut self, sources: &[SkillSource]) -> StorageResult<()> {
+    async fn check_skill_sources(
+        &mut self,
+        owner: Uuid,
+        sources: &[SkillSource],
+    ) -> StorageResult<()> {
         for SkillSource::Asset {
             asset_id,
             version,
             content_sha256,
         } in sources
         {
-            // Reuse exact-version source/semantic/Learning guards; never bypass
-            // withdrawn supporting evidence by checking just a cached digest.
-            let value = self.asset_view_inner(*asset_id, Some(*version)).await?;
-            if value["content_hash"].as_str() != Some(content_sha256) {
-                return Err(StorageError::NotFound);
-            }
+            self.require_skill_source(owner, *asset_id, *version, content_sha256)
+                .await?;
         }
         Ok(())
     }
@@ -68,7 +68,7 @@ impl SqliteTx {
                 return Err(StorageError::NotFound);
             }
             if current == next && self.skill_revision(id, current).await? == *input {
-                self.check_skill_sources(&input.sources).await?;
+                self.check_skill_sources(owner, &input.sources).await?;
                 return Ok(current);
             }
             if current != expected_revision {
@@ -77,7 +77,7 @@ impl SqliteTx {
         } else if expected_revision != 0 {
             return Err(StorageError::Conflict("Skill candidate missing".into()));
         }
-        self.check_skill_sources(&input.sources).await?;
+        self.check_skill_sources(owner, &input.sources).await?;
         if old.is_none() {
             sqlite_db::query("INSERT INTO oc_skill_candidates(tenant_id,workspace_id,id,owner_key_id,current_revision) VALUES(?,?,?,?,?)")
                 .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(id).bind(owner).bind(i64::from(next))
@@ -101,7 +101,7 @@ impl SqliteTx {
             return Err(StorageError::NotFound);
         }
         let input = self.skill_revision(id, revision).await?;
-        self.check_skill_sources(&input.sources).await?;
+        self.check_skill_sources(owner, &input.sources).await?;
         Ok(json!({"candidate_id":id,"revision":revision,"input":input}))
     }
 
@@ -145,7 +145,7 @@ impl SqliteTx {
             return Err(StorageError::Forbidden);
         }
         let content = self.skill_revision(candidate, current).await?;
-        self.check_skill_sources(&content.sources).await?;
+        self.check_skill_sources(owner, &content.sources).await?;
         if crate::skill_candidate::selected_basis(&content)?
             .is_some_and(|basis| basis != input.basis)
         {
@@ -228,7 +228,7 @@ impl SqliteTx {
             return Err(StorageError::Conflict("Skill revision changed".into()));
         }
         let content = self.skill_revision(candidate, revision).await?;
-        self.check_skill_sources(&content.sources).await?;
+        self.check_skill_sources(owner, &content.sources).await?;
         let published: bool = sqlite_db::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM oc_skill_packages WHERE tenant_id=? AND workspace_id=? AND review_id=? AND NOT withdrawn)",
         )
@@ -253,12 +253,12 @@ impl SqliteTx {
         if stored != digest {
             return Err(StorageError::Conflict("Skill review digest changed".into()));
         }
-        let (_, current) = self.skill_head(candidate).await?;
+        let (owner, current) = self.skill_head(candidate).await?;
         if current != revision {
             return Err(StorageError::Conflict("Skill revision changed".into()));
         }
         let content = self.skill_revision(candidate, revision).await?;
-        self.check_skill_sources(&content.sources).await?;
+        self.check_skill_sources(owner, &content.sources).await?;
         let next = if approve { "approved" } else { "rejected" };
         if decision == next {
             return Ok(());
@@ -301,7 +301,7 @@ impl SqliteTx {
             return Err(StorageError::Conflict("Skill revision changed".into()));
         }
         let content = self.skill_revision(candidate, revision).await?;
-        self.check_skill_sources(&content.sources).await?;
+        self.check_skill_sources(owner, &content.sources).await?;
         let packet: SkillReviewPacket = decode(&packet)?;
         let package = content.draft.package(&packet.target, self.scope)?;
         if package != packet.package {
@@ -359,16 +359,16 @@ impl SqliteTx {
         let (review,sources,digest):(Uuid,String,String)=sqlite_db::query_as("SELECT review_id,sources,package_digest FROM oc_skill_packages WHERE tenant_id=? AND workspace_id=? AND skill_id=? AND version=? AND NOT withdrawn")
             .bind(self.scope.tenant_id).bind(self.scope.workspace_id).bind(id).bind(i64::from(version))
             .fetch_optional(&mut *self.tx).await.map_err(sqlite_err)?.ok_or(StorageError::NotFound)?;
-        self.check_skill_sources(&decode::<Vec<SkillSource>>(&sources)?)
-            .await?;
         // The accepted review packet owns the frozen bytes. Open it only
         // through this published pointer and return only the distributable part.
-        let (_, _, packet, review_digest, decision) = self.skill_review_row(review).await?;
+        let (candidate, revision, packet, review_digest, decision) =
+            self.skill_review_row(review).await?;
         let packet: SkillReviewPacket = decode(&packet)?;
         let package = packet.package;
         package.validate()?;
         if decision != "approved"
             || packet.review_id != review
+            || packet.revision != revision
             || packet.digest != review_digest
             || package.digest != digest
             || package.manifest.tenant_id != self.scope.tenant_id
@@ -380,6 +380,14 @@ impl SqliteTx {
                 "invalid published Skill package".into(),
             ));
         }
+        // Revalidate the historical selection against the stable owner, not
+        // the recipient or the latest (possibly edited) private revision.
+        let (owner, _) = self.skill_head(candidate).await?;
+        let approved = self.skill_revision(candidate, revision).await?;
+        if approved.sources != decode::<Vec<SkillSource>>(&sources)? {
+            return Err(StorageError::NotFound);
+        }
+        self.check_skill_sources(owner, &approved.sources).await?;
         Ok(package)
     }
     pub async fn withdraw_skill(&mut self, id: Uuid, version: u32) -> StorageResult<()> {

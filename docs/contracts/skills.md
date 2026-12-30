@@ -29,7 +29,10 @@ draft derived from an authorized, exact content item version with its digest. No
   Distribution verifies the manifest, digest, and sources. Versions increase monotonically.
   The publication transaction needs no external I/O.
 - `skill_package(skill, version)` returns only approved manifest and files, with
-  fresh source and withdrawal checks. Review basis, raw source IDs, private notes,
+  fresh source and withdrawal checks. Other workspace members can download it.
+  The service checks private sources and dependencies against the approved revision
+  and its original logical owner. Recipients gain no access to those sources.
+  Review basis, raw source IDs, private notes,
   and approval records are not in the distributed package. Exact historical source
   versions remain usable while their authority and supporting evidence are valid. Retraction or withdrawal fails closed.
 
@@ -54,7 +57,9 @@ business tool permissions.
 ## Client boundary
 
 The authorized package endpoint rechecks scope, version, and approved source on each
-download. Callers manage any local files created from the response. See
+download. Use [project refresh](../SKILL-CANDIDATE-CLI.md#use-a-published-version-in-a-project)
+before each managed Codex or Claude Code session. Only launch on success.
+A direct client launch bypasses this check. Callers control exported copies. See
 [CLIENTS](../CLIENTS.en.md) for supported client entry points. Current results belong in [VALIDATION](../VALIDATION.md).
 
 ## Selected-experience drafting entry point

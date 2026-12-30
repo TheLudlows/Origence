@@ -96,14 +96,71 @@ separate and rechecks current revision, credential, source and digest authority.
 A reviewed method remains a proposal until explicit publication. Its instructions
 do not grant tool execution rights or establish that reported outcomes are true.
 
+## Use a published version in a project
+
+Start in the root of a trusted, private project. Set `OC_SERVER_URL` and the
+reader's `OC_API_KEY` through your normal secret manager. Use a key authorized for
+the publishing workspace. Review the returned scope, instructions, references and
+version before installing. Use the **package** `digest` from `package`, distinct
+from the review packet digest and the per-file SHA-256 values.
+
 ```sh
+origence-skill discover "expense review" --limit 5
 origence-skill package SKILL_UUID 1
-origence-skill withdraw SKILL_UUID 1
-# Subsequent online package fetch now fails.
+origence-skill project codex install SKILL_UUID 1 PACKAGE_DIGEST
+origence-skill project claude install SKILL_UUID 1 PACKAGE_DIGEST
 ```
 
-Source withdrawal also denies online fetches. Callers manage copies they previously downloaded. Offline copies are not
-remotely cleaned up or instantly recalled. No native client loading, automatic
-publication, shared navigation or schema migration is added.
+Choose the client you use. The CLI installs plain text under
+`.agents/skills/NAME/` for [Codex](https://developers.openai.com/codex/skills/)
+or `.claude/skills/NAME/` for [Claude Code](https://code.claude.com/docs/en/skills).
+Each client keeps up to 16 exact pins from one workspace in
+`.origence/skills/CLIENT/`. This stores the manifest and digest without the key.
+Exclude these local directories from version control, synchronization and
+shared builds before installing. Keep other writers and clients closed during
+changes. To operate from elsewhere, put `--dir PATH` after the client name.
+
+**Refresh before each managed session.** From the project root run the matching
+line below. Only start the client on success. In the new session explicitly
+request `$NAME` in Codex or `/NAME` in Claude Code. The host controls loading,
+context limits and execution permissions. Configure any required MCP tools
+separately. A successful download or file installation cannot prove invocation.
+
+```sh
+origence-skill project codex refresh && codex
+origence-skill project claude refresh && claude
+```
+
+Refresh disables the managed files first. It downloads every pinned version
+through the authorized API and checks the manifest, package and every file
+before reactivating them. It never selects a newer version automatically.
+An offline server, revoked key, withdrawn version or invalid source blocks
+launch. Upgrades and rollbacks stage and verify the target package and write
+the new pin to a temporary file before disabling the previous version. If
+staging is interrupted, the prior pin and files remain. An interruption during
+switching may leave the native directory missing. Check `list`, restore access
+and retry `refresh`, or remove a blocked pin offline and refresh the rest.
+Never activate staging files by hand. Stop on any error. Inspect
+changed files, unexpected entries or links yourself and preserve your work
+before retrying. A competing CLI writer fails and can be retried.
+
+```sh
+origence-skill project codex list
+origence-skill package SKILL_UUID 2
+origence-skill project codex install SKILL_UUID 2 NEW_DIGEST --replace PACKAGE_DIGEST
+origence-skill project codex remove SKILL_UUID NEW_DIGEST
+```
+
+Use the same commands with `claude`. Updates and rollback require the current
+pin digest and a still-authorized target. For a renamed Skill, remove the old
+pin first. Repeating a successful install rechecks authorization. Local `list`
+and `remove` work offline. A listed pin expresses intent only. Removal leaves
+the server publication intact. An authorized publisher can separately run
+`origence-skill withdraw SKILL_UUID 1` to block further downloads of version 1.
+
+Refresh is explicit. There is no background agent or launch hook. Directly
+opening a client can read files left from an earlier session. Server withdrawal
+cannot erase existing contexts, independent copies or offline files. Close
+old sessions and refresh or remove the pin for **each** project and client.
 
 See the [archived Issue 88 validation](https://github.com/TheLudlows/Origence/blob/a56246406a0688f646a45a85cc2954fb14a8d28a/docs/validation/issue-88-skill.md) for test results and acceptance scope.

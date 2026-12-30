@@ -7,7 +7,7 @@ use crate::{
     evidence::*,
     member_memory::MemberMemory,
     service::Service,
-    storage::{DomainTx, Permission, StorageError, sqlite::now_ms},
+    storage::{DomainTx, StorageError, sqlite::now_ms},
     types::AuthContext,
 };
 
@@ -32,36 +32,7 @@ impl Service {
         auth: &AuthContext,
         mut input: EvidenceInput,
     ) -> Result<EvidenceBundle> {
-        input
-            .validate()
-            .map_err(|reason| AppError::Invalid(reason.into()))?;
-        if !input.applicability_labels.is_empty() {
-            input
-                .routes
-                .retain(|route| route.route == EvidenceRoute::Knowledge);
-        }
-        input.routes.sort_by_key(|r| r.route);
-        let sessions = input
-            .routes
-            .iter()
-            .any(|r| r.route == EvidenceRoute::Session);
-        let permission = if sessions {
-            Permission::Write
-        } else {
-            Permission::Read
-        };
-        // A forbidden raw-session request fails before any model/native IO.
-        let mut preflight = self.read(auth, permission).await?;
-        preflight
-            .require_knowledge_base(input.knowledge_base_id)
-            .await?;
-        preflight.rollback().await?;
-        let mut query = self
-            .prepare_context_query(auth, &input.query, &input.mode, input.allow_partial)
-            .await?;
-        query
-            .applicability_labels
-            .clone_from(&input.applicability_labels);
+        let (query, permission) = self.prepare_context_query(auth, &mut input).await?;
         let mut bundle = EvidenceBundle {
             retrieval: Default::default(),
             tenant_id: auth.tenant_id, workspace_id: auth.workspace_id,
@@ -72,9 +43,7 @@ impl Service {
             rendered_context: String::new(), items: Vec::new(), conflicts: Vec::new(), warnings: query.warnings.clone(),
             budget: input.budget, used_bytes: 0, omitted_conflict_groups: 0, routes: Vec::new(),
         };
-        if sessions {
-            bundle.warnings.push("Session-turn citations cannot be submitted as SessionTurn used_evidence; that archive contract supports only chunk/entity/relation references.".into());
-        }
+        let mut knowledge_limited = false;
         let mut assets = Vec::new();
         let mut ranked_native = Vec::new();
         let mut turns = Vec::new();
@@ -95,18 +64,10 @@ impl Service {
                 Some(kind) => {
                     let found = crate::retrieval_diagnostics::in_route(
                         route.route,
-                        self.context_candidates(
-                            auth,
-                            &query,
-                            kind,
-                            input.memory_identity.as_ref(),
-                            input
-                                .knowledge_base_id
-                                .filter(|_| kind == ContextRoute::Knowledge),
-                            route.limit,
-                        ),
+                        self.context_candidates(auth, &query, kind, &input, route.limit),
                     )
                     .await?;
+                    knowledge_limited |= found.knowledge_limited;
                     accounting.candidates = found.candidates.len();
                     assets.extend(found.candidates);
                     ranked_native.extend(found.ranked_native);
@@ -290,6 +251,33 @@ impl Service {
             items.splice(0..0, graph);
         }
         render(&mut bundle, items);
+        if (input.routes.len() == 1 || input.memory_identity.is_some())
+            && bundle.routes.iter().any(|r| {
+                r.route == EvidenceRoute::Memory
+                    && r.candidates == 0
+                    && r.invalidated_before_render == 0
+                    && r.scan_exhausted != Some(true)
+            })
+        {
+            bundle.warnings.push("memory_missing: No visible memory matched this query and scope. Do not infer a current value from history.".into());
+        }
+        if let Some(knowledge) = bundle
+            .routes
+            .iter()
+            .find(|r| r.route == EvidenceRoute::Knowledge)
+        {
+            if knowledge_limited {
+                bundle.warnings.push("current_knowledge_limit: Current knowledge reached a candidate limit. Narrow the scope or verify complete sources before applying a rule.".into());
+            } else if knowledge.candidates == 0 {
+                bundle.warnings.push("current_knowledge_missing: No current knowledge matched this scope. Do not infer a current rule from private history or memory.".into());
+            }
+            if knowledge.omitted_for_budget > 0 {
+                bundle.warnings.push("current_knowledge_budget: Current knowledge omitted for budget. Verify the complete source before applying a rule.".into());
+            }
+        }
+
+        // Accounting follows the public route order regardless of delivery priority.
+        bundle.routes.sort_by_key(|r| r.route);
         Ok(bundle)
     }
 }
@@ -400,7 +388,7 @@ fn authored_item(memory: MemberMemory, score: usize) -> EvidenceItem {
         score: score as f64,
         score_kind: "authored_lexical_overlap".into(),
         conflict_id: None,
-        archive_roundtrip: "unsupported_authored_memory_reference".into(),
+        archive_roundtrip: "authored_memory_supported".into(),
         single_valued: false,
     }
 }
@@ -417,7 +405,7 @@ fn session_item(turn: ContextSessionTurn, mode: &str) -> EvidenceItem {
         }
         .into(),
         retrieval_routes: turn.retrieval_routes,
-        title: "Archived session turn".into(),
+        title: "Archived session turn (historical quotation only, never a current rule)".into(),
         content: format!("Question: {}\nAnswer: {}", turn.question, turn.answer),
         provenance: EvidenceProvenance::SessionTurn {
             session_id: turn.session_id,
@@ -436,7 +424,7 @@ fn session_item(turn: ContextSessionTurn, mode: &str) -> EvidenceItem {
         applicability: "not_applicable".into(),
         score: turn.score,
         conflict_id: None,
-        archive_roundtrip: "unsupported_session_turn_reference".into(),
+        archive_roundtrip: "session_turn_supported".into(),
         single_valued: false,
     }
 }
@@ -504,7 +492,7 @@ fn long_term_item(view: MemoryView, as_of_ms: i64, origin: &str, score: f64) -> 
         score,
         score_kind: origin.into(),
         conflict_id: None,
-        archive_roundtrip: "unsupported_long_term_memory_reference".into(),
+        archive_roundtrip: "long_term_memory_supported".into(),
         single_valued: false,
     }
 }

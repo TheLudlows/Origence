@@ -2,7 +2,7 @@
 
 **English** · [简体中文](P6-EVIDENCE.md)
 
-> These steps apply to historical Run evidence. See the [Run retirement record](../../docs/contracts/runs.md) for the current interface status.
+> **Historical archive only.** Use the [current per-case check](RUNBOOK.en.md#case-evidence) for new batches. The steps, scripts and receipts below apply only to past batches. See the [Run retirement record](../../docs/contracts/runs.md) for the current interface status.
 
 Use one restricted evidence bundle per case and Run. Use the [blank linkage record](p6-case-link.template.json) for case ID, scenario, client, baseline/reuse arm, and Run. Follow the [runbook index](RUNBOOK.en.md#real-closed-loop-and-precise-loading-evidence) and link the materials below to the same sealed index.
 
@@ -31,6 +31,10 @@ python evals/pilot/p6_check.py evals/pilot/examples/p6-synthetic/case-link.json
 Success means `INDEX_LINKAGE_ONLY`. The tool checks raw-byte SHA-256, file size, case ID and P6 item, duplicate files, and consistent Run prefix fields. It does not read or recompute the Run prefix from a service, check frozen tasks, sign-off originals, owner receipts, or identities, or score. The public example is marked `public_synthetic: true`, must stay `NOT_RUN`, and is excluded from formal results.
 
 Use the linkage record directory as the sealed evidence root. References are `/`-separated relative paths. Absolute paths, `..`, links, and reparse points are rejected. Use only a trusted local offline copy with writes stopped and no concurrent replacement. Matching files do not establish truth or replace formal human review.
+
+## Historical end-to-end preflight
+
+The old console drill used retired interfaces and scripts. The [original guide](https://github.com/TheLudlows/Origence/blob/884e0786ee980ccc33dccf5c38368669b2626ecb/evals/pilot/P6-EVIDENCE.md#端到端追溯预检) preserves the commands and scope.
 
 ## Offline structural verification for each frozen case binding
 

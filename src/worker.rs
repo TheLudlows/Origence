@@ -1,4 +1,5 @@
 use crate::{
+    consolidation::preferences::sensitive,
     error::{AppError, Result},
     graph,
     jobs::{JobKind, JobPayload},
@@ -200,11 +201,31 @@ async fn extract_archive_memories(
     if claim.source != Some(record.source) {
         return Err(AppError::Conflict("archive source changed".into()));
     }
+    if sensitive(&record.body.question) || sensitive(&record.body.answer) {
+        let mut tx = service.write(&auth, Permission::Write).await?;
+        guard(&mut tx, claim, payload).await?;
+        tx.settle_completed(claim.job_id, "skipped", &json!({"reason":"sensitive"}))
+            .await?;
+        tx.commit().await?;
+        return Ok(());
+    }
+    if let Some(plan) = claim.payload.get("consolidation_plan") {
+        return consolidation::process_preference(
+            service,
+            claim,
+            payload,
+            &record,
+            decode(plan.clone())?,
+        )
+        .await;
+    }
     let source = json!({"question":record.body.question,"answer":record.body.answer}).to_string();
+    guard_model_call(service, claim, payload).await?;
     let memories = service.models.extract_archive_memory(&source).await?;
     let mut seen = std::collections::HashSet::new();
     let candidates: Vec<_> = memories
         .iter()
+        .filter(|content| !sensitive(content))
         .filter(|content| first_extracted_fact(&mut seen, content, claim.job_id))
         .enumerate()
         .map(
@@ -637,6 +658,20 @@ async fn process_message_batch(
     publish_prepared(service, claim, payload, publication).await
 }
 
+// A source read or previous model call can outlive cancellation or revocation.
+// Recheck the same publication guards before sending more source material.
+// Never hold a database transaction across a model request.
+async fn guard_model_call(
+    service: &Service,
+    claim: &ClaimedJob,
+    payload: &JobPayload,
+) -> Result<()> {
+    let mut tx = service.read(&auth(claim), Permission::Write).await?;
+    guard(&mut tx, claim, payload).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 async fn prepare(
     service: &Service,
     claim: &ClaimedJob,
@@ -670,6 +705,7 @@ async fn prepare(
                     .insert("learning".into(), metadata.clone());
             }
             let embedding = if profile.is_some() {
+                guard_model_call(service, claim, payload).await?;
                 Some(service.models.embed(&chunk.content).await?)
             } else {
                 None
@@ -678,6 +714,7 @@ async fn prepare(
                 && !has_learning
                 && service.models.extraction_enabled()
             {
+                guard_model_call(service, claim, payload).await?;
                 service.models.summarize(&chunk.content).await?
             } else {
                 String::new()
@@ -712,6 +749,7 @@ async fn prepare(
         && !has_learning
         && service.models.extraction_enabled()
     {
+        guard_model_call(service, claim, payload).await?;
         Some(service.models.extract_graph(&text).await?)
     } else {
         None

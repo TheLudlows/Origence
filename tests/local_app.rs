@@ -1523,6 +1523,89 @@ async fn identity_filter_survives_top_100_distractors_and_stale_versions() {
 }
 
 #[tokio::test]
+async fn invalidated_ingest_stops_before_sending_another_model_request() {
+    use std::sync::atomic::AtomicUsize;
+    use tokio::sync::Notify;
+
+    for withdraw in [false, true] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let entered = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let handler = {
+            let (calls, entered, release) = (calls.clone(), entered.clone(), release.clone());
+            move |request: Json<Value>| {
+                let first = calls.fetch_add(1, Ordering::SeqCst) == 0;
+                let (entered, release) = (entered.clone(), release.clone());
+                async move {
+                    if first {
+                        entered.notify_one();
+                        release.notified().await;
+                    }
+                    extract(request).await
+                }
+            }
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let router = Router::new().route("/chat/completions", axum::routing::post(handler));
+        let mock = tokio::spawn(axum::serve(listener, router).into_future());
+        let models = Models::configured(url, String::new(), None, Some("test".into()), 0).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let s = crate::support::open_service(dir.path(), models)
+            .await
+            .unwrap();
+        let scope = Scope {
+            tenant_id: Uuid::new_v4(),
+            workspace_id: Uuid::new_v4(),
+        };
+        let key = s
+            .engine
+            .relational()
+            .create_key_workspace(scope, "approval")
+            .await
+            .unwrap();
+        let a = s.auth(&key.token).await.unwrap();
+        let receipt = s
+            .knowledge(
+                &a,
+                "policy",
+                KnowledgeInput {
+                    knowledge_base_id: None,
+                    title: "审批规则".into(),
+                    content: Some("生产发布必须经过审批，测试环境无需生产审批。\n".repeat(200)),
+                    asset_id: None,
+                    file_id: None,
+                    expected_version: None,
+                    format: "text".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let job_id = id(&receipt, "job_id");
+        let invalidate = async {
+            entered.notified().await;
+            if withdraw {
+                s.delete(&a, "withdraw", id(&receipt, "source_event_id"), "event")
+                    .await
+                    .unwrap();
+            } else {
+                s.job_action(&a, "cancel", job_id, "cancel").await.unwrap();
+            }
+            release.notify_one();
+        };
+        tokio::time::timeout(Duration::from_secs(30), async {
+            let (worked, ()) = tokio::join!(origence::worker::process_next(&s), invalidate);
+            assert!(worked.unwrap());
+        })
+        .await
+        .unwrap();
+        assert_eq!(s.job(&a, job_id).await.unwrap()["state"], "cancelled");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        mock.abort();
+    }
+}
+
+#[tokio::test]
 async fn local_transactions_versions_retraction_and_idempotency() {
     let dir = tempfile::tempdir().unwrap();
     let s = crate::support::open_service(dir.path(), Models::disabled())

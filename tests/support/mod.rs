@@ -1,4 +1,4 @@
-//! Loopback protocol fixture, not an AnySeek engine or ranking-acceptance test.
+//! Test services. The loopback protocol fixture does not measure retrieval quality.
 //! Real SQLite, public Service/worker and HTTP adapter code remain under test.
 #![allow(dead_code)] // Shared by two integration executables with different fixture needs.
 use axum::{
@@ -106,6 +106,13 @@ impl AnySeekFixture {
         let gate = Arc::new(ContentReadGate::default());
         self.data.lock().unwrap().content_read = Some(gate.clone());
         gate
+    }
+    async fn wait_for_content_read(&self) {
+        let gate = self.data.lock().unwrap().content_read.take();
+        if let Some(gate) = gate {
+            gate.entered.notify_one();
+            gate.resume.notified().await;
+        }
     }
     pub fn mutate_payload(&self, id: Uuid, mutate: impl FnOnce(&mut Value)) {
         let mut data = self.data.lock().unwrap();
@@ -261,6 +268,29 @@ pub fn fixture(dir: impl AsRef<Path>, dimension: Option<usize>) -> Arc<AnySeekFi
         .entry(path)
         .or_insert_with(|| AnySeekFixture::start(dimension))
         .clone()
+}
+
+/// Use the pinned peer provisioned by tools/anyseek_smoke.py, or the normal
+/// embedded build. Never derive a test endpoint from a user's OC_* settings.
+pub async fn open_archive_service(dir: &Path, models: Models) -> Service {
+    let url = std::env::var_os("ORIGENCE_TEST_ANYSEEK_URL");
+    let key = std::env::var_os("ORIGENCE_TEST_ANYSEEK_API_KEY");
+    match (url, key) {
+        (Some(url), Some(key)) => {
+            let url = url.to_str().unwrap();
+            // AnySeekConfig rejects credentials, paths and non-loopback HTTP.
+            assert!(url.starts_with("http://"), "expected a loopback fixture");
+            let config = AnySeekConfig::new(url, key.to_str().unwrap()).unwrap();
+            Service::open_with_anyseek(dir, models, config)
+                .await
+                .unwrap()
+        }
+        #[cfg(feature = "embedded-anyseek")]
+        (None, None) => Service::open_embedded(dir, models).await.unwrap(),
+        #[cfg(not(feature = "embedded-anyseek"))]
+        (None, None) => open_service(dir, models).await.unwrap(),
+        _ => panic!("incomplete AnySeek test fixture"),
+    }
 }
 
 pub async fn open_service(
@@ -436,11 +466,7 @@ async fn point_read(
     RoutePath((collection, id)): RoutePath<(String, String)>,
     axum::extract::Extension(Namespace(tenant)): axum::extract::Extension<Namespace>,
 ) -> (StatusCode, Json<Value>) {
-    let gate = f.data.lock().unwrap().content_read.take();
-    if let Some(gate) = gate {
-        gate.entered.notify_one();
-        gate.resume.notified().await;
-    }
+    f.wait_for_content_read().await;
     let mut data = f.data.lock().unwrap();
     data.point_reads.push(id.clone());
     if data.unavailable
@@ -468,6 +494,9 @@ async fn read_groups(
     axum::extract::Extension(Namespace(tenant)): axum::extract::Extension<Namespace>,
     Json(q): Json<Value>,
 ) -> (StatusCode, Json<Value>) {
+    if collection.starts_with("pr_") {
+        f.wait_for_content_read().await;
+    }
     let data = f.data.lock().unwrap();
     if data.unavailable
         || !data
@@ -675,26 +704,17 @@ async fn query(
     axum::extract::Extension(QueryId(request_id)): axum::extract::Extension<QueryId>,
     Json(q): Json<Value>,
 ) -> (StatusCode, Json<Value>) {
-    let gate = {
-        let mut data = f.data.lock().unwrap();
-        if q["query"] == ""
-            && q["fields"]
-                .as_array()
-                .is_some_and(|fields| fields.iter().any(|field| field == "payload"))
-            && q["filter"].as_array().is_some_and(|filters| {
-                filters
-                    .iter()
-                    .any(|filter| filter["String"]["field"] == "chunk_id")
-            })
-        {
-            data.content_read.take()
-        } else {
-            None
-        }
-    };
-    if let Some(gate) = gate {
-        gate.entered.notify_one();
-        gate.resume.notified().await;
+    if q["query"] == ""
+        && q["fields"]
+            .as_array()
+            .is_some_and(|fields| fields.iter().any(|field| field == "payload"))
+        && q["filter"].as_array().is_some_and(|filters| {
+            filters
+                .iter()
+                .any(|filter| filter["String"]["field"] == "chunk_id")
+        })
+    {
+        f.wait_for_content_read().await;
     }
     let mut data = f.data.lock().unwrap();
     let private = collection.starts_with("pr_");

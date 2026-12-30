@@ -31,7 +31,7 @@ import { publicationStatus, type GlobalKnowledge } from "./global-knowledge.js";
 import { knowledgeBaseControls } from "./knowledge-bases.js";
 import { knowledgeSearch } from "./knowledge-search.js";
 import { promotionDrafting } from "./memory-promotion.js";
-import { describeApplicability, hasApplicabilityLabels } from "./knowledge-review.js";
+import { describeApplicability, hasApplicabilityLabels, readReviewPolicy } from "./knowledge-review.js";
 import { markdownBody } from "./markdown-body.js";
 
 
@@ -125,7 +125,11 @@ export async function assetsPage(
   const error = el("div");
   const search = input("按标题筛选");
   let catalogRead: AbortController | undefined;
-  const bases = kind === "knowledge" ? knowledgeBaseControls("/v1", ctx.signal, () => {
+  const create = button(kind === "memory" ? "＋ 新建记忆" : "＋ 新建 / 上传",
+    () => editor(kind, ctx, undefined, "/v1", bases && {
+      choices: bases.choices(), selected: bases.selected(), track: imports?.track,
+    }), "primary");
+  const bases = kind === "knowledge" ? knowledgeBaseControls("/v1", ctx.signal, create, () => {
     finder?.refreshScope();
     reloadKnowledge();
   }) : undefined;
@@ -264,13 +268,7 @@ export async function assetsPage(
       kind === "memory"
         ? button("从文本提取", () => capture(ctx))
         : bases?.createButton,
-      button(
-        kind === "memory" ? "＋ 新建记忆" : "＋ 新建 / 上传",
-        () => editor(kind, ctx, undefined, "/v1", bases && {
-          choices: bases.choices(), selected: bases.selected(), track: imports?.track,
-        }),
-        "primary",
-      ),
+      create,
     ),
     ...(finder ? [finder.root] : []),
     ...(imports ? [imports.root] : []),
@@ -532,8 +530,10 @@ export async function assetDetail(
   const restore = async () => {
     try {
       const current = await api.get<Asset>(path, ctx.signal);
+      const needsReview = current.kind === "knowledge" && (hasApplicabilityLabels(current.applicability_labels) ||
+        current.knowledge_base_id && (await readReviewPolicy(base, current.knowledge_base_id, ctx.signal)).required);
       if (ctx.signal.aborted) return;
-      if (current.kind === "knowledge" && hasApplicabilityLabels(current.applicability_labels)) {
+      if (needsReview) {
         editor("knowledge", ctx, current, base, undefined, asset);
         return;
       }

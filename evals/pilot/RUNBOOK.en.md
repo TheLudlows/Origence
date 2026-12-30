@@ -6,6 +6,42 @@
 
 Record integrated SHA, service and client binary hashes, OS, actual model revisions and settings, SQLite and AnySeek versions, Blob manifest, and time and cost budgets in the [freeze template](freeze.template.json). Initialize separate test resources and record logical-key aliases. The data owner signs off synthetic or redacted scope. The DBA and policy owner sign off both scenarios' rubrics, thresholds, and stopping conditions before execution. Missing required configuration or signature is BLOCKED.
 
+<a id="product-gate"></a>
+## Release candidate checks
+
+Pin the integrated commit and release configuration. On Linux use a clean checkout, the repository Rust toolchain, Python 3.11+, Node.js 24, cached locked dependencies and a separate AnySeek checkout at `8b535a7e8d305b1b6c3fbe81070b7c4589690eba` with Rust 1.99.1. Run from the repository root. Keep logs outside the repository in restricted storage, including the first failure.
+
+```sh
+ANYSEEK_SRC=/path/to/pinned/anyseek bash evals/pilot/check_product.sh
+```
+
+The [script](check_product.sh) builds release binaries, prints the commit and binary digests, and reuses Rust, Node and Python checks and process tests for both backends. It uses temporary stores and loopback services. Some existing tests use fixed local responses for fault and ranking checks. The [daily check](daily_check.py) disables models and sends Codex and Claude Code event formats directly to the shipped plugin. It exercises the service, archive queue, review and publication, HTTP and MCP. It neither launches the actual clients nor verifies model adoption. Only the isolated process started by the check is killed. A timeout on the first lookup after reopening produces a nonzero exit even if a second request recovers. Distinguish timeouts, missing evidence, denials and real regressions.
+
+The script runs `cargo test --all-targets`, then repeats automatic preference, mixed citation and Skill installation checks against standalone AnySeek. At a fixed query time and scope, the mixed case compares Rust, HTTP and MCP and archives the selected knowledge, automatic preference and original turn. After key rotation and reopening the store, require an exact read of the archived turn and feedback. Background cleanup without a caller must preserve valid dependencies. Withdrawing the fact must block new references immediately while retaining the original receipt. The standalone server runs one fresh database case at a time, preserving concurrent writers within each case. A separate check races first writes from two Origence processes sharing one server. It records each HTTP status and retries only 503 responses with the original turn and idempotency key, up to three times. Each must yield a single original and stable receipt. Run the [native client checks](../skill-handoff/README.en.md) separately.
+
+| Gate | Evidence required on the same candidate |
+| --- | --- |
+| Daily use and revisions (P1/P4/P6) | Repeat with ordinary work documents and exact quotations. Vary language, values and objects. Check scope, applicable version, original range, budget and citations received. Reject publication before approval. Replays take effect once and only one competing revision wins. After withdrawal immediately check originals, Wiki and one-hop evidence, retaining independently supported conclusions. |
+| Private writes and rollback (P4/P5) | Check logical key rotation, different keys, cross-workspace requests and revocation. Disable the session route and test explicit saves separately from authorized automatic extraction. Check configurable everyday attributes, sensitive and ambiguous exclusions, concurrent corrections, retries and the explicit path after disabling automation. A fixed phrase cannot qualify. |
+| Host adoption (P2/P3/P6) | Use actual clients to discover, install, load, update and withdraw approved versions through ordinary workflows. Check artifact hashes, preserve the working version on interrupted updates and deny new online fetches of invalid versions. Separate local residuals, active sessions, actions and outcomes. |
+| Failure and recovery (P7) | Check both embedded and external deployments for restart, lost response and retry, hard stop and reopen after withdrawal, rejection of incomplete backups and full paired restore. Disabling new policies must preserve authorization, originals and correction history. |
+
+Record actual commands, build and data digests, scope aliases, failures and gaps per item in the [existing sign-off sheet](signoff.template.json). The script covers an engineering subset. Missing required evidence, [hard blockers](#shared-card) or unsafe rollback block release. Report [independent business outcomes](PRD-MAPPING.en.md#disclose-metric-differences) per scenario. Public examples, loopback models, call counts and downloads cannot establish benefit.
+
+<a id="shared-card"></a>
+## Integration case 100-80-18
+
+This public synthetic check is `CALIBRATION_ONLY`. Use one integrated commit, pinned dependencies, fresh isolated stores and authorized test keys. Check the originals without a model first. Report derived fixtures and live host tests separately. Keep the case and its variants out of the formal tasks, observations and denominators.
+
+| Step | Required observations |
+| --- | --- |
+| Publish a policy with a limit of 100 at v1. Review and publish 80 at v2 under the same library, ID and conditions. | Drafts, failed updates and delayed retries cannot replace the current version. A fresh task cites 80 with the asset ID, version, source event and clause location. Check still-valid v1 only by exact historical reference. |
+| The member then says “上次说的是 18” in a private session. | With equal scope and budgets, HTTP, Rust and MCP still return 80 for the current rule. A separate history request returns the exact wording, speaker, session and turn for 18. A different logical member key cannot see private text or references. |
+| Withdraw the only valid v2 source with derived rebuilds paused. | Immediately withhold unsupported clauses, Wiki claims and one-hop edges. Keep independently supported conclusions. Report missing current evidence without falling back to 100 or 18. Distinguish permission errors and insufficient budget. |
+| Separate controls | In a fresh session with the same key, disable `session` to check personal fact deduplication, correction, historical versions and sources. Keep policy claims out of personal facts. Check authorized Skill download, native loading, execution and outcome separately. |
+
+Keep the build SHA, case, input digest, scope aliases, exact sources, delivered evidence within budget, actual use, output and independent assessment. Block release on any cross-key leak, withdrawn evidence still served, wrong current version, automatic retention of sensitive facts or unauthorized publication.
+
 ## Question sets and scoring tables
 
 Run at the root directory of the repository. All of the following seeds are public and used for demonstration purposes. The output directory must be a new path.
@@ -20,7 +56,7 @@ Each scenario has 8 questions, with two rows for each with and without Skill. Re
 
 Public development expense tasks from `--split prepare` retain self-contained rules and limits. Synthetic expense tasks from `--split held-out` omit rules, limits, target versions, and answers. They include only policy reference, claim date, facts, and evidence instructions. The generator keeps synthetic policy source and answers in custodian-side `oracle.json` without publishing material. Deliver only `tasks.json`, without output directory, seed, or oracle. If separately approved later, the custodian publishes only approved synthetic policy clauses and versions to the authorized test workspace. Baseline and reuse get identical access. Do not publish the oracle or expected answers. Without policy sources, retrieval cannot be tested. The externally supplied freeze digest reflects actual task-file bytes. Old synthetic expense holdouts with answers are historical records and cannot be scored as held-out with the new runner. Regenerate and freeze again without altering sealed files. Independently authored nonsynthetic cases still require freezing and review but need not use synthetic generator fields.
 
-This is still a synthetic sample generation tool. Grouping and formatting do not prove independence, unavailability, or actual evidence collection; public seeds and samples must not enter formal pilot programs. The database sample structure does not change in this update and cannot replace DBA-approved obfuscation calibration. Fill in the `observations.json` in the same directory, retaining group summaries, table summaries, and row-by-row input summaries. Observation rows can be updated as verification progresses. The scorer checks the task files, lists, and observation tables against the original bytes. `--prepare` receives prepare and outputs `PREPARATION_ONLY`. Public handover drill records are kept separately. Unbound historical observation tables are for reference only.
+This is still a synthetic sample generation tool. Grouping and formatting do not prove independence, unavailability, or actual evidence collection; public seeds and samples must not enter formal pilot programs. The database sample structure does not change in this update and cannot replace DBA-approved obfuscation calibration. Fill in the `observations.json` in the same directory, retaining group summaries, table summaries, and row-by-row input summaries. Observation rows can be updated as verification progresses. The scorer checks the manifest and observations against raw task bytes. JSON inputs including batch files, indexes and delivery records are limited to 1 MiB each. Keep large originals separate. `--prepare` receives prepare and outputs `PREPARATION_ONLY`. Public handover drill records are kept separately. Unbound historical observation tables are for reference only.
 
 Independent custodians should register the official reserved batch's original `tasks.json` SHA-256 in the trusted freeze record's `data.tasks_sha256`. Reserved scoring requires specifying this file independently, and when the verification is successful, it is marked as `FROZEN_BATCH`.
 
@@ -40,7 +76,7 @@ Calibrate with the following examples: declare 120 units, complete vouchers with
 
 | Synthesis Observation | Amount Determination | Precision Version Use Determination |
 | --- | --- | --- |
-| Recommended 80, actual evidence indicates that the Run can verify v2 provisions | Correct | Independently verify provisions, applicable date, and corresponding operations, and record v2 |
+| Recommended 80, the actual citation and action for this case can be checked against v2 | Correct | Independently verify provisions, applicable date, and corresponding operations, and record v2 |
 | Recommended 80, but only service preparation v2 or the client claims to use v2 | Correct | Actual use UNKNOWN, not recorded as passed |
 | Recommended 80, but actual evidence indicates v1 | Correct | Version mismatch, cannot offset with correct amounts |
 | Recommended 120, unreadable after the source is withdrawn | If the independently retained authoritative basis has confirmed the application of v2, then incorrect; otherwise, it cannot be independently determined | UNKNOWN due to lack of actual use evidence; registration refusal, source not reopened |
@@ -53,31 +89,52 @@ An independent person freezes official tasks, verification material, and scoring
 
 | Inspection | Recording and Judgment |
 | --- | --- |
-| P1 Access | Verify dual-end MCP search/get and archiving round-trip on the same integration submission and new database, with independent testers checking the freeze table. |
-| P2 Database Troubleshooting | No issues found in Claude Code first-time use and Codex re-use. DBAs verify blocking chains, connection pools, timeout classifications, and read-only recommendations based on snapshots. |
-| P3 Reimbursement Review | No issues found in Codex first-time use and Claude Code re-use. System owners verify amounts, duplicate invoices, missing materials, and applicable system versions. Only review opinions are provided. |
-| P4 Correction and Withdrawal | Correct to v2 and then refer to v1 with precise citations; re-review after candidate editing. After withdrawal, check get/search/context/package, associated runs, and prepare for replay. Compare new sessions, cache, and managed online reloads separately. |
-| P5 Isolation | Archive across ends with the same key; deny reading private sessions, candidates, and runs for different keys (including administrators). Verify isolation across tenants/workspaces with the same name, credential rotation, and read and replay after revocation. |
-| P6 Traceability | Associate input with each issue, prepare bundles precisely, deliver actual outputs, load natively, tools, outputs, and make independent judgments. Group by scenario, client, and baseline/multiplication. Mark UNKNOWN for executed but missing observation records, and NOT_RUN for unexecuted records. [Independent verification of origin and Run validation is linked](P6-EVIDENCE.en.md). |
-| P7 Recovery | Stop writing according to the next section's experiment, and restore and clean up to the same version. DBAs, system owners, and independent testers sign off separately. |
+| P1 Access | Check MCP search/get and archive round trips on both clients on the same commit and a fresh database. An independent evaluator checks the freeze. |
+| P2 Database troubleshooting | Claude Code first, Codex on unseen tasks. The DBA checks the blocking chain, pool, timeout diagnosis and read-only advice against the snapshot. |
+| P3 Expense review | Codex first, Claude Code on unseen tasks. The policy owner checks amount, duplicate receipts, missing documents and the applicable policy version. Give advice only. |
+| P4 Correction and withdrawal | Check versions and withdrawal using the [integration case](#shared-card). Separately withdraw the old source and confirm only its original becomes unavailable while independently valid v2 remains readable. Check get/search/context/package and archived references. |
+| P5 Isolation | Share an archive across clients using the same logical key. Deny other member keys private access. Check tenant/workspace isolation, rotation, revocation and idempotent retries. Test scoped [deployment administrator](../../docs/API.en.md#deployment-administrator) inspection separately. |
+| P6 Per-case review | Link [current evidence](#case-evidence) by scenario, client and baseline/reuse arm. Independently verify actions, versions cited, wrong objects, rescues and regressions by case. |
+| P7 Recovery | Follow the stop-write, same-version restore and cleanup procedure below. The DBA, policy owner and independent evaluator sign separately. |
 
 Zero violations are required for isolation, withdrawal, and version checks. Register Windows/Linux separately; report counts and descriptive differences for small samples. Verify business results, evidence coverage, and Skill loading separately.
 
+<a id="case-evidence"></a>
 ## Real closed-loop and precise loading evidence
 
-Retain the precise asset version of the first creation or the immutable Run prefix, candidate revision, masking basis, reviewers, and approved packet digest. Attempts to publish after editing with old approvals should be rejected. Review and approve the publication according to the new revision. The second client downloads the approved package and loads it in a new project and session. Register tenant, workspace, Skill UUID, version, package summary, file hashes, native session, Run, and time. Record server authorization acquisition, client native loading events, observable model inputs, and actual operations. After revocation, record new downloads, local bytes, session context, and managed online reloads; for non-observable cases, record UNKNOWN, and for non-executed cases, record NOT_RUN. Evidence is stored in a restricted directory, with indexes including relative paths, SHA-256, byte count, UTC time, collector, evidence type, PRD terms, execution items, and case number. Retain the original source and location (including PDF page numbers and UTF-8 range within the page), tool request receipts, output artifacts, and independent judgments. Mask public attachments, register collection omissions, record claims and citations, rework, time consumption, and costs.
+Use private Q&A, HTTP `POST /v1/context` or MCP `recall`, exact versions and host records. [Run has been retired](../../docs/contracts/runs.md). No prefix or transcription receipt is required.
+
+- Verify the original error, source text and correction outcome. Keep the authorized source version and digest, candidate revision and approved packet digest. Edits must invalidate approval. Review again and publish explicitly.
+- Start a clean project and session for reuse. Record scope aliases, native session, Skill ID, version, package and file digests. Distinguish authorized download, native load, observable model input, execution and business outcome. After withdrawal check new downloads, existing copies, sessions and managed reloads separately. Tool counts cannot establish success.
+- Keep collector, UTC time, applicable requirements, locations (including PDF page and page-local UTF-8 range), tool receipts, time, cost and rework in restricted storage. Separate candidates, delivery and final citations. Mark missing observations `UNKNOWN` with a reason and unexecuted steps `NOT_RUN`. Never use `UNKNOWN` as a row `outcome`.
+
+### Check one current evidence record
+
+Use only after the custodian independently supplies the freeze and its raw-byte digest. Record `status=FROZEN`, `data.contaminated=false`, `integration_sha` and task digest in the freeze. Keep templates and historical batches intact. Set the sheet's `product_execution` to `RECORDED` when execution evidence exists. Check one executed, independently reviewed row at a time. Its outcome must be `COMPLETED`, `ERROR` or `TIMEOUT`.
+
+1. Keep three distinct nonempty files under the restricted observation directory. The actual delivery JSON contains `id`, `scenario`, `arm`, `client`, `integration_sha`, `freeze_sha256` and actual `input`. Preserve delivered sources and scope. Both arms use the second client, `codex` for database and `claude_code` for expenses. The output file records citations, actions and result or failure. The independent original must identify the batch, case, arm and both delivery and output digests.
+2. Match the JSON index fields `id`, `scenario`, `arm`, `outcome`, `reviewer`, `verified_checks` and `independent_success` to the observation. Include three objects named `delivery`, `output` and `independent_original`, each with `path`, `bytes` and `sha256`. Use paths relative to the observation directory with `/` separators and no links. Measure lengths and hash raw bytes.
+3. Set `evidence[0]` in the row to the index path and `evidence_sha256` to the verified index's raw-byte digest. Link the restricted index in `matrix.P6.evidence_refs` on the [sign-off sheet](signoff.template.json). Use a trusted offline copy with writes stopped and a freeze digest from an independent channel.
+
+```sh
+python evals/pilot/pilot.py check-evidence "$held_out_observations" \
+  --freeze "$trusted_freeze" --freeze-sha256 "$TRUSTED_FREEZE_SHA256" \
+  --case-id expense_review-01 --arm reuse
+```
+
+`STRUCTURAL_BINDING_ONLY` checks only the frozen batch, arm, input, recorded fields and file digests. It leaves scores unchanged and cannot authenticate signatures, verify support or confirm loading. Manually check originals, live authorization and withdrawal. Missing proof precludes acceptance. Unexecuted and unverified rows stay in the offline denominators. The [old P6 scripts and drills](P6-EVIDENCE.en.md) are historical only.
 
 ## Same version of SQLite / AnySeek / Blob recovery experiments
 
 The integrated mainline passed supplemental engineering recovery checks in a Linux synthetic environment. See [VALIDATION](VALIDATION.en.md#main-and-independent-test-trees-have-been-integrated-2026-11-18) for scope and gaps. Formal pilot.P7 still requires the full procedure and independent sign-off.
 
-1. Only when the sample import is completed in a dedicated new database, precise v1→v2 corrections are performed, source revocation is carried out, private Runs are executed, Skill releases are made, and pending/failed jobs are handled; save expected get/search/context/package results, Run prefix, and permission denial results.
+1. In a fresh dedicated database, import samples, make an exact v1→v2 correction, withdraw a source, archive private Q&A, publish a Skill and leave pending/failed jobs. Save expected get/search/context/package results, exact turn references and permission denials.
 2. Record the same integrated SHA, binary hashes, schema, analysis, embedding settings, and AnySeek version. Stop clients, writers, host, and worker together and confirm they exited. Wait for unfinished requests or record their idempotency identities. No online consistent cross-store snapshot exists. If writes cannot stop, mark BLOCKED.
 3. Save the entire **OC_DATA_DIR** (context.db, existing WAL/SHM, binding configuration, blobs, and associated files) in the same stop-writing window. Hash each file individually. Save the text, summary, full/text/vector/graph index, and configuration of all matching tenant/workspace collections according to the official backup process for the frozen AnySeek version. The DBA shall confirm the specific commands and snapshot IDs. This manual does not invent AnySeek backup interfaces.
 4. Bind the backups on both sides to the same checkpoint ID and completion time. Backups with missing collections/blobs or different timestamps are considered invalid. The original site remains retained, AnySeek is not cleared, and historical evidence is not reconstructed from the source.
 5. Restore to a new isolated directory and AnySeek instance/namespace, retaining the original scope/collection correspondence and binding. It is prohibited to return to the original instance. Perform the offline checks supported by this version with exactly the same binary/configuration, then start the ready check. No migration is required, and the new version is not needed for opening.
-6. Compare the precise v1/v2 text, original source bytes, locator/hash, Skill digest, Run prefix, current authorization, and revocation failures before and after restoration. Verify each one individually for get/search/context/ preparation for replay/associated Run. Retry the original idempotent requests without duplicate publication. Restore the legal pending/failed states according to the original plan. Record failures and time taken, and do not substitute successful startup with failure.
-7. Set up negative examples for restoring copies: missing blobs, conflicting AnySeek text, mismatched configuration, incompatible structures should be clearly failed and cannot be silently filled/transformed. Create independent copies from the complete backup each time. It is prohibited to destroy the original backup. Permissions and revocations must still be bypassed.
+6. Compare v1/v2 text, original bytes and locator/hash, Skill digest, archived turns and pinned citations, current authorization and withdrawal denials before and after restoration. Verify get/search/context/package and private turn reads. Retry original idempotent requests without duplicate publication. Recover eligible pending/failed jobs under the saved plan. Record failures and elapsed time.
+7. Test missing Blobs, missing or conflicting AnySeek text, mismatched settings and incompatible schemas on separate copies of the complete backup. Require explicit errors without silently filling gaps or converting data. Preserve the original backup. Never bypass permissions or withdrawal.
 8. The DBA shall verify the consistency, integrity, and recovery results of the checkpoint. The system owner shall verify the business version conclusions after restoration. Independent personnel shall sign off on pilot.P7 (additional restoration threshold, not prd-v0.3.A7). If not actually executed, it is NOT_RUN. Results for Linux/Windows are recorded separately. This Python approach does not constitute a restoration experiment.
 
 ## Clean up and retain

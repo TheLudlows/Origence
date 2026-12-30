@@ -149,32 +149,32 @@ export function deploymentConsole(root: HTMLElement, account: string, signal: Ab
         });
     });
     const assets = (kind: Asset["kind"]) => show(label(kind), (target, viewSignal) => {
-      const bases = kind === "knowledge" ? knowledgeBaseControls(base, viewSignal, () => {
-        finder?.refreshScope();
-        loadKnowledge();
-      }) : undefined;
-      if (!bases) {
+      if (kind === "memory") {
         const catalog = memoryCatalog(base, viewSignal, a => openAsset(kind, a.asset_id, a.version));
         target.append(catalog.root);
         void catalog.reload();
         return;
       }
       const ctx = editContext(kind, viewSignal);
+      const upload = button("新建 / 上传知识", () => editor(kind, ctx, undefined, base, {
+        choices: bases.choices(), selected: bases.selected(), track: imports.track,
+      }), "primary");
+      const bases = knowledgeBaseControls(base, viewSignal, upload, () => {
+        finder.refreshScope();
+        loadKnowledge();
+      });
       const finder = knowledgeSearch(ctx, base, bases);
       const imports = knowledgeImports(ctx, base, loadKnowledge);
       const list = el("div");
       let libraryRead: AbortController | undefined;
-      target.append(el("div", "actions", bases.createButton, button("新建 / 上传知识",
-        () => editor(kind, ctx, undefined, base, {
-          choices: bases.choices(), selected: bases.selected(), track: imports.track,
-        }), "primary")), finder.root, imports.root, list);
+      target.append(el("div", "actions", bases.createButton, upload), finder.root, imports.root, list);
       loadKnowledge();
 
       function loadKnowledge() {
         libraryRead?.abort();
         libraryRead = new AbortController();
         const signal = AbortSignal.any([viewSignal, libraryRead.signal]);
-        const library = bases?.selected();
+        const library = bases.selected();
         const path = `${base}/assets?kind=knowledge${library ? "&knowledge_base_id=" + encodeURIComponent(library) : ""}`;
         list.replaceChildren();
         paged<Asset, string>(list, signal, (after) => api.get<Page<Asset>>(cursor(path, after), signal),

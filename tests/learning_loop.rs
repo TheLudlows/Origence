@@ -210,6 +210,15 @@ async fn completions(
         } else {
             json!({"decisions":decisions}).to_string()
         }
+    } else if prompt.starts_with("Extract supported factual candidates from source") {
+        let request: Value =
+            serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
+        let source = request["source"].as_str().unwrap();
+        assert_eq!(source, "I prefer Rust for Atlas parsers.");
+        json!({"candidates":[{"target":0,"operation":"assert","statements":[{
+            "value":"Rust","quote":source,"byte_start":0,"byte_end":source.len()
+        }]}]})
+        .to_string()
     } else if prompt.starts_with("Extract factual evidence for long-term memory") {
         let request: Value =
             serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
@@ -658,6 +667,202 @@ async fn direct_experience_uses_workspace_basis_without_archiving_a_turn() {
     assert_eq!(count(&s, "oc_session_turns").await, 0);
 }
 
+#[cfg(feature = "embedded-anyseek")]
+#[tokio::test]
+async fn automatic_preference_in_mixed_evidence_survives_ownerless_cleanup() {
+    use origence::{client::HostClient, session::UsedEvidence};
+    let dir = tempfile::tempdir().unwrap();
+    let (model, _, _server) = models().await;
+    let s = crate::support::open_archive_service(dir.path(), model.clone()).await;
+    let (owner, token) = provision(&s).await;
+    let other = isolated(&s, &owner).await;
+    let scope = Scope {
+        tenant_id: owner.tenant_id,
+        workspace_id: owner.workspace_id,
+    };
+    let (base, _api) = serve(origence::api::router(s.clone())).await;
+    let client = HostClient::new(&base, token.clone()).unwrap();
+    let peer = super::mcp_http::Peer::at(format!("{base}/mcp"));
+    s.register_memory_property(
+        &owner,
+        "parser-property",
+        serde_json::from_value(json!({
+            "predicate":"preference.parser", "cardinality":"single", "required_context":["project"]
+        }))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+    let policy = json!({"expected_version":0,"preferences":[{
+        "identity":{"subject":{"kind":"user","stable_id":"I"},"predicate":"preference.parser",
+                    "context":{"project":"Atlas"}},
+        "label":"parsers","values":["Rust","Go"]
+    }]});
+    client
+        .call(
+            reqwest::Method::POST,
+            "/v1/memories/private/preferences",
+            Some(&policy),
+            Some("allow-parser"),
+        )
+        .await
+        .unwrap();
+    let doc = s.knowledge(&owner, "parser-rule", serde_json::from_value(json!({
+        "title":"Language policy","content":"Atlas production parsers must use a memory-safe language."
+    })).unwrap()).await.unwrap();
+    let session = id(&s.private_session(&owner).await.unwrap(), "session_id");
+    let original = s
+        .archive_turn(
+            &owner,
+            "preference",
+            session,
+            serde_json::from_value(json!({
+                "turn_id":Uuid::new_v4(),"question":"I prefer Rust for Atlas parsers.",
+                "answer":"Understood.","used_evidence":[]
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    drain(&s).await;
+    let job = s.job(&owner, id(&original, "memory_job_id")).await.unwrap();
+    assert_eq!(job["outcome"], "consolidated", "{job}");
+    let fact = &job["result"];
+    let query = json!({"query":"Atlas","routes":[{"route":"knowledge"},{"route":"memory"},{"route":"session"}],
+                       "budget":32000,"as_of_ms":1_870_000_000_000_i64});
+    let bundle = s
+        .evidence_bundle(&owner, serde_json::from_value(query.clone()).unwrap())
+        .await
+        .unwrap();
+    let items = json!(bundle.items);
+    assert_eq!(bundle.items.len(), 3, "{items}");
+    let http = client
+        .call(reqwest::Method::POST, "/v1/context", Some(&query), None)
+        .await
+        .unwrap();
+    let mcp = peer.call(&token, None, "recall", query).await.unwrap();
+    assert_eq!(http["items"], items);
+    assert_eq!(mcp["items"], items);
+    let by_route = |route| {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["route"] == route)
+            .unwrap()
+    };
+    let knowledge = by_route("knowledge");
+    let memory = by_route("memory");
+    let history = by_route("session");
+    assert_eq!(
+        knowledge["provenance"]["source_event_id"],
+        doc["source_event_id"]
+    );
+    assert_eq!(memory["semantic_value"], "Rust");
+    assert_eq!(
+        memory["provenance"]["citations"][0]["archive"]["turn_id"],
+        original["turn_id"]
+    );
+    assert_eq!(history["provenance"]["turn_id"], original["turn_id"]);
+    let ids = [knowledge, memory, history].map(|item| item["evidence_id"].as_str().unwrap());
+    let used = UsedEvidence::from_bundle(&bundle, &ids).unwrap();
+    let input = |turn_id: Uuid| {
+        serde_json::from_value(json!({
+            "turn_id":turn_id,"question":"Which language fits my Atlas preference and policy?",
+            "answer":ANSWER,"used_evidence":used
+        }))
+        .unwrap()
+    };
+    let other_session = id(&s.private_session(&other).await.unwrap(), "session_id");
+    assert!(matches!(
+        s.archive_turn(&other, "foreign", other_session, input(Uuid::new_v4()))
+            .await,
+        Err(AppError::NotFound)
+    ));
+    // A session mismatch must not mask authorization bugs on the fact alone.
+    let mut fact_only: origence::session::SessionTurnInput = input(Uuid::new_v4());
+    fact_only.used_evidence = vec![used[1].clone()];
+    assert!(matches!(
+        s.archive_turn(&other, "foreign-fact", other_session, fact_only)
+            .await,
+        Err(AppError::NotFound)
+    ));
+    let turn_id = Uuid::new_v4();
+    let saved = s
+        .archive_turn(&owner, "report", session, input(turn_id))
+        .await
+        .unwrap();
+    drain(&s).await;
+    let feedback_id = Uuid::new_v4();
+    feedback(&s, &owner, &saved, feedback_id).await;
+    let read = s.session_turn(&owner, session, turn_id).await.unwrap();
+    assert_eq!(read["feedback"][0]["feedback_id"], json!(feedback_id));
+    assert_eq!(
+        read["used_evidence"][1]["locator"]["citations"][0]["source_event_id"],
+        fact["source_event_id"]
+    );
+    assert_eq!(
+        read["used_evidence"][2]["locator"]["source_event_id"],
+        original["source_event_id"]
+    );
+    let dependent = id(&learn(&s, &owner, session).await, "learning_id");
+    let rotated = s
+        .engine
+        .relational()
+        .rotate_workspace_key(scope, owner.id)
+        .await
+        .unwrap();
+    drop(_api);
+    s.engine.shutdown().await.unwrap();
+    drop(s);
+    let s = crate::support::open_archive_service(dir.path(), model).await;
+    let current = s.auth(&rotated.token).await.unwrap();
+    assert!(s.auth(&token).await.is_err());
+    assert_eq!(
+        s.session_turn(&current, session, turn_id).await.unwrap(),
+        read
+    );
+    s.engine.relational().cleanup_plan(scope).await.unwrap();
+    assert!(s.learning(&current, dependent).await.is_ok());
+    assert!(matches!(
+        s.learning(&other, dependent).await,
+        Err(AppError::NotFound)
+    ));
+    s.delete(
+        &current,
+        "withdraw-preference",
+        id(fact, "source_event_id"),
+        "event",
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        s.learning(&current, dependent).await,
+        Err(AppError::NotFound)
+    ));
+    assert!(matches!(
+        s.archive_turn(&current, "new", session, input(Uuid::new_v4()))
+            .await,
+        Err(AppError::NotFound)
+    ));
+    drain(&s).await;
+    s.engine.relational().cleanup_plan(scope).await.unwrap();
+    assert!(matches!(
+        s.learning(&current, dependent).await,
+        Err(AppError::NotFound)
+    ));
+    assert_eq!(
+        s.archive_turn(&current, "report", session, input(turn_id))
+            .await
+            .unwrap(),
+        saved
+    );
+    assert_eq!(
+        s.session_turn(&current, session, turn_id).await.unwrap(),
+        read
+    );
+}
+
 #[tokio::test]
 async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
     let directory = tempfile::tempdir().unwrap();
@@ -891,13 +1096,13 @@ async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
             "memory",
             "memory_id",
             &fact_source["memory_id"],
-            "unsupported_long_term_memory_reference",
+            "long_term_memory_supported",
         ),
         (
             "session",
             "turn_id",
             &turn["turn_id"],
-            "unsupported_session_turn_reference",
+            "session_turn_supported",
         ),
     ] {
         let item = items
@@ -1030,6 +1235,96 @@ async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
         baseline["source_event_id"]
     );
 
+    let delivered = serde_json::from_value(bundle.clone()).unwrap();
+    let used = origence::session::UsedEvidence::from_bundle(
+        &delivered,
+        &[fact["evidence_id"].as_str().unwrap()],
+    )
+    .unwrap();
+    let dated = |turn_id: Uuid| json!({"turn":{"turn_id":turn_id,"question":"Reviewer count","answer":"Two","used_evidence":used}});
+    let observed = Uuid::new_v4();
+    let archive = "context_turn_archive";
+    let mut wrong = dated(observed);
+    wrong["turn"]["used_evidence"][0]["version"] = json!(3);
+    assert_eq!(
+        peer.call(&token, None, archive, wrong).await.unwrap_err()["message"],
+        "NOT_FOUND: resource not found"
+    );
+    let dated_turn = peer
+        .call(&token, None, archive, dated(observed))
+        .await
+        .unwrap();
+    settle_archive_extraction(&s, &owner, &dated_turn).await;
+    let read = || {
+        peer.call(
+            &token,
+            None,
+            "context_turn_get",
+            json!({"turn_id":observed}),
+        )
+    };
+    let saved = read().await.unwrap();
+    let proof = &saved["used_evidence"][0];
+    assert_eq!(
+        proof["reference"],
+        json!({"kind":"long_term_memory","memory_id":memory_id,"version":2,"as_of_ms":1796083200000_i64})
+    );
+    let citations = proof["locator"]["citations"].as_array().unwrap();
+    assert_eq!(citations.len(), 2);
+    for (actual, expected) in citations
+        .iter()
+        .zip(fact_source["citations"].as_array().unwrap())
+    {
+        assert_eq!(actual["source_event_id"], expected["source_event_id"]);
+        assert_eq!(actual["effective_at_ms"], expected["effective_at_ms"]);
+        assert_eq!(actual["byte_start"], expected["statement"]["byte_start"]);
+        assert_eq!(actual["byte_end"], expected["statement"]["byte_end"]);
+        assert_eq!(
+            actual["quote_sha256"],
+            origence::storage::hash(expected["statement"]["quote"].as_str().unwrap())
+        );
+        assert!(actual.get("quote").is_none());
+    }
+
+    // Cleanup has no caller key. It must validate the stored session owner,
+    // including a cited turn's dated sources, without exposing them to peers.
+    let note = s
+        .save_member_memory(
+            &owner,
+            "parser-note",
+            origence::member_memory::MemberMemoryInput {
+                identity: crate::fixture_keys::fixture_identity("parser-note"),
+                content: "Prefer Rust for Atlas parsers".into(),
+                expected_version: 0,
+            },
+        )
+        .await
+        .unwrap();
+    let supported = self::archive(
+        &s,
+        &owner,
+        session,
+        vec![
+            json!({"kind":"authored_memory","memory_id":note["memory_id"],"version":1}),
+            json!({"kind":"session_turn","session_id":session,"turn_id":observed}),
+        ],
+    )
+    .await;
+    feedback(&s, &owner, &supported, Uuid::new_v4()).await;
+    fixture.set_mode("second_statement");
+    let dependent = learn(&s, &owner, session).await;
+    let scope = Scope {
+        tenant_id: owner.tenant_id,
+        workspace_id: owner.workspace_id,
+    };
+    s.engine.relational().cleanup_plan(scope).await.unwrap();
+    let dependent_id = id(&dependent, "learning_id");
+    assert!(s.learning(&owner, dependent_id).await.is_ok());
+    assert!(matches!(
+        s.learning(&other_writer, dependent_id).await,
+        Err(AppError::NotFound)
+    ));
+
     // Retraction is observable before the cleanup worker runs.
     s.delete(
         &owner,
@@ -1039,6 +1334,22 @@ async fn unified_long_term_memory_reuses_evidence_permissions_and_recall() {
     )
     .await
     .unwrap();
+    assert_eq!(read().await.unwrap(), saved);
+    assert!(matches!(
+        s.learning(&owner, dependent_id).await,
+        Err(AppError::NotFound)
+    ));
+    drain(&s).await;
+    assert!(matches!(
+        s.learning(&owner, dependent_id).await,
+        Err(AppError::NotFound)
+    ));
+    assert_eq!(
+        peer.call(&token, None, archive, dated(Uuid::new_v4()))
+            .await
+            .unwrap_err()["message"],
+        "NOT_FOUND: resource not found"
+    );
     let remaining = recall(&owner).await;
     let items = remaining["items"].as_array().unwrap();
     assert!(items.iter().any(|item| {
@@ -2234,6 +2545,57 @@ async fn learning_corrupt_cycle_fails_closed_without_hiding_independent_learning
     })
     .await
     .expect("cycle guard must terminate rather than recursively hang");
+}
+
+#[tokio::test]
+async fn learning_counts_shared_and_nested_turns_once_across_the_entire_proof() {
+    let (models, fixture, _model) = models().await;
+    fixture.set_mode("unique_statement");
+    let dir = tempfile::tempdir().unwrap();
+    let s = crate::support::open_archive_service(dir.path(), models).await;
+    let (a, _) = provision(&s).await;
+    let session = id(&s.private_session(&a).await.unwrap(), "session_id");
+    let reference = |turn: &Value| {
+        json!({
+            "kind":"session_turn","session_id":session,"turn_id":turn["turn_id"]
+        })
+    };
+
+    let shared = archive(&s, &a, session, vec![]).await;
+    let middle = archive(&s, &a, session, vec![reference(&shared)]).await;
+    let mut refs = vec![reference(&middle), reference(&shared)];
+    for _ in 0..60 {
+        refs.push(reference(&archive(&s, &a, session, vec![]).await));
+    }
+    // 62 distinct referenced turns + the supporting turn + the Learning.
+    let supported = archive(&s, &a, session, refs.clone()).await;
+    feedback(&s, &a, &supported, Uuid::new_v4()).await;
+    let accepted = learn(&s, &a, session).await;
+
+    refs.push(reference(&archive(&s, &a, session, vec![]).await));
+    let excessive = archive(&s, &a, session, refs).await;
+    feedback(&s, &a, &excessive, Uuid::new_v4()).await;
+    let receipt = improve(&s, &a, session).await;
+    drain(&s).await;
+    let result = s.improvement(&a, id(&receipt, "improve_id")).await.unwrap();
+    assert_ne!(
+        result["status"], "completed",
+        "65 nodes must block publication"
+    );
+    let rejected = &result["learnings"][0];
+    assert!(matches!(
+        s.learning(&a, id(rejected, "learning_id")).await,
+        Err(AppError::NotFound)
+    ));
+    assert!(matches!(
+        s.get(&a, id(rejected, "asset_id"), Some(1)).await,
+        Err(AppError::NotFound)
+    ));
+    crate::support::invalidate_archive_proof(&s, &a, id(&shared, "source_event_id")).await;
+    assert!(matches!(
+        s.learning(&a, id(&accepted, "learning_id")).await,
+        Err(AppError::NotFound)
+    ));
 }
 
 #[tokio::test]

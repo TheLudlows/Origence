@@ -11,7 +11,7 @@
 - `decide_skill_review(review, packet_digest, approve)` 对提交给管理员的审核要求当前管理员身份。决定不可变，同一事务记录实际审批者。变更决定须新建审阅 ID，轮换 Key 后原决定仍有效。
 - `publish_skill(review, packet_digest)` 是独立的显式操作。管理员和候选所有者都可以发布经管理员批准的包。发布重新核对当前写入权限、已批准的包、当前候选修订、支持来源和精确生成的文件。候选的任何改动都会使旧批准失效，包括修改来源或私有备注。
 - 发布通过 SQLite 权威事务保存来源、已批准审阅记录的引用和包摘要。包字节只保存在不可变审阅记录中。分发前核对清单、摘要和来源。版本单调递增，发布事务无需外部 I/O。
-- `skill_package(skill, version)` 重新检查来源和撤回状态后，只返回获准的清单与文件。分发包不含审阅依据、原始来源 ID、私有备注和批准记录。在来源和支持仍有效时，可以使用精确历史版本。撤销或撤回后拒绝读取。
+- `skill_package(skill, version)` 重新检查来源和撤回状态后，只返回获准的清单与文件。同一工作区的其他成员也可下载。服务按获批修订和原逻辑所有者复核私有来源、精确版本及其依赖，下载者不会获得私有来源的读取权。分发包不含审阅依据、原始来源 ID、私有备注和批准记录。在来源和支持仍有效时，可以使用精确历史版本。撤销或撤回后拒绝读取。
 
 `SkillPackage` 包含 `manifest`、`files` 和 `digest`。格式 1 清单仅含租户与工作空间、Skill ID 和版本、名称、描述及工件哈希。文件由服务端生成，包含 `SKILL.md` 及最多十六份有界 `references/<lowercase-slug>.md|.txt` 文件。摘要是规范 serde JSON 元组 `(manifest, files)` 的 SHA-256，map 按序编码。`SkillPackage::validate()` 核对精确生成的 frontmatter、允许名单中的文件及全部哈希。实际分发仍须执行实时授权判断。
 
@@ -19,7 +19,7 @@
 
 ## 客户端边界
 
-获准技能包的下载接口会重新核对作用域、版本和获批来源。调用方自行管理从响应创建的本地文件。客户端入口见 [CLIENTS](../CLIENTS.md)。当前结果见 [VALIDATION](../VALIDATION.md)。
+获准技能包的下载接口会重新核对作用域、版本和获批来源。每次开启受管 Codex 或 Claude Code 会话前执行[项目刷新](../SKILL-CANDIDATE-CLI.zh-CN.md#在项目使用已发布版本)，仅在成功后启动。直接打开客户端会绕过这一步。导出副本由调用方自行管理。客户端入口见 [CLIENTS](../CLIENTS.md)。当前结果见 [VALIDATION](../VALIDATION.md)。
 
 ## 基于选定经历的起草入口
 

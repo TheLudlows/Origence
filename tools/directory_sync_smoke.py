@@ -39,6 +39,11 @@ def replay_proxy():
                 status = response.status
             if self.command == "POST":
                 sample.post_paths.append(self.path)
+            elif self.command == "GET" and self.path.startswith("/v1/assets"):
+                sample.asset_reads.append(self.path)
+                if sample.fail_catalog and self.path.startswith("/v1/assets?"):
+                    sample.fail_catalog = False
+                    status, data = 503, b'{"error":{"code":"DEPENDENCY_UNAVAILABLE"}}'
             if sample.lose_receipt and self.command == "POST" and self.path == "/v1/knowledge" and status == 200:
                 sample.lose_receipt = False
                 sample.lost = json.loads(data)
@@ -62,6 +67,8 @@ def replay_proxy():
         server.before_write = None
         server.lost = None
         server.post_paths = []
+        server.asset_reads = []
+        server.fail_catalog = False
         server.url = f"http://127.0.0.1:{server.server_port}"
         thread = Thread(target=server.serve_forever)
         thread.start()
@@ -108,8 +115,14 @@ def exercise(host, proxy, root, admin):
     first_source = first["a-guide.txt"]["source_event_id"]
     pdf_id = first["b-manual.pdf"]["asset_id"]
     posts = len(proxy.post_paths)
+    proxy.asset_reads.clear()
     assert {line["state"] for line in invoke(*input_args).values()} == {"unchanged"}
-    assert len(proxy.post_paths) == posts
+    assert len(proxy.asset_reads) == 1 and proxy.asset_reads[0].startswith("/v1/assets?"), proxy.asset_reads
+    snapshot = manifest.read_bytes()
+    proxy.fail_catalog = True
+    failed = invoke(*input_args, expected=1)
+    assert len(failed) == 2 and all(row["state"] == "error" and "503" in row["error"] for row in failed.values())
+    assert manifest.read_bytes() == snapshot and len(proxy.post_paths) == posts
 
     # Use the preview journal's original shape on this freshly issued Key.
     before = probe.member("/v1/whoami")
@@ -398,6 +411,11 @@ def exercise_saas(host, proxy, root, admin):
     fixture.request(fixture.foreign, target, status=404)
     fixture.member("/v1/events/" + after["source_event_id"], {}, method="DELETE")
     fixture.member(target, status=404)
+    before = len(proxy.post_paths)
+    checked = invoke(*inputs, expected=1)
+    assert checked["repo-42-issue-1001.md"]["state"] == "error"
+    assert checked["repo-42-issue-1002.md"]["state"] == "unchanged"
+    assert len(proxy.post_paths) == before
     print("PASS: synthetic SaaS paging, retry and revocation with real downstream publication")
 
 
@@ -405,6 +423,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("run without optimization so fixture assertions are enabled")
     with fixture_directory("origence-directory-sync-") as root, replay_proxy() as proxy:
         data = root / "data"
         data.mkdir()

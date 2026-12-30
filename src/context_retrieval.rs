@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::{
     error::{AppError, Result},
+    evidence::EvidenceInput,
     learning::{ExperiencePublication, SupportField},
     memory_identity::MemoryIdentity,
     parsing,
@@ -92,6 +93,7 @@ pub(crate) struct ContextCandidate {
 
 pub(crate) struct ContextCandidateResult {
     pub candidates: Vec<ContextCandidate>,
+    pub knowledge_limited: bool,
     pub ranked_native: Vec<NativeRankedCandidate>,
 }
 
@@ -137,31 +139,32 @@ impl Service {
     pub(crate) async fn prepare_context_query(
         &self,
         auth: &AuthContext,
-        query: &str,
-        mode: &str,
-        allow_partial: bool,
-    ) -> Result<ContextQuery> {
-        if query.trim().is_empty()
-            || query.len() > 4000
-            || query.contains('\0')
-            || !["keyword", "vector", "hybrid"].contains(&mode)
-        {
-            return Err(AppError::Invalid("query or mode invalid".into()));
+        input: &mut EvidenceInput,
+    ) -> Result<(ContextQuery, Permission)> {
+        let permission = input
+            .prepare_routes()
+            .map_err(|reason| AppError::Invalid(reason.into()))?;
+        // A forbidden raw-session request fails before any model/native IO.
+        let mut preflight = self.read(auth, permission).await?;
+        preflight
+            .require_knowledge_base(input.knowledge_base_id)
+            .await?;
+        if let Some(session) = input.session_id {
+            preflight.require_private_session(session).await?;
         }
-        // Reject revoked/unauthorized callers before external model IO.
-        self.read(auth, Permission::Read).await?.rollback().await?;
+        preflight.rollback().await?;
         let mut prepared = ContextQuery {
-            applicability_labels: Default::default(),
-            terms: parsing::lexical(query),
-            requested_mode: mode.into(),
-            effective_mode: mode.into(),
+            applicability_labels: input.applicability_labels.clone(),
+            terms: parsing::lexical(&input.query),
+            requested_mode: input.mode.clone(),
+            effective_mode: input.mode.clone(),
             warnings: Vec::new(),
             embedding: None,
         };
-        if mode != "keyword" {
+        if input.mode != "keyword" {
             let embedding = self
                 .models
-                .embed_observed(query, |provider_reported_prompt_tokens| {
+                .embed_observed(&input.query, |provider_reported_prompt_tokens| {
                     if let Some(profile) = &self.models.profile {
                         crate::retrieval_diagnostics::record_context_query_embedding(
                             crate::retrieval_diagnostics::ContextQueryEmbedding {
@@ -174,7 +177,7 @@ impl Service {
                 .await;
             match embedding {
                 Ok(embedding) => prepared.embedding = Some(embedding),
-                Err(_) if allow_partial => {
+                Err(_) if input.allow_partial => {
                     prepared.effective_mode = "keyword".into();
                     prepared
                         .warnings
@@ -183,7 +186,7 @@ impl Service {
                 Err(error) => return Err(error),
             }
         }
-        Ok(prepared)
+        Ok((prepared, permission))
     }
 
     pub(crate) async fn context_candidates(
@@ -191,15 +194,49 @@ impl Service {
         auth: &AuthContext,
         query: &ContextQuery,
         route: ContextRoute,
-        identity: Option<&MemoryIdentity>,
-        knowledge_base_id: Option<Uuid>,
+        input: &EvidenceInput,
         limit: usize,
     ) -> Result<ContextCandidateResult> {
+        let search = async |terms: &str| {
+            self.rank_context_candidates(auth, query, route, input, limit, terms)
+                .await
+        };
+        let first = search(&query.terms).await?;
+        // No retry on errors, partial delivery, or an exhausted candidate budget.
+        if route == ContextRoute::Knowledge
+            && query.requested_mode == "keyword"
+            && first.ranked_native.is_empty()
+            && let Some(terms) = parsing::question_terms(&input.query, &query.terms)
+        {
+            let mut second = search(&terms).await?;
+            for item in &mut second.candidates {
+                item.retrieval_routes = vec!["keyword_question".into()];
+            }
+            return Ok(second);
+        }
+        Ok(first)
+    }
+
+    async fn rank_context_candidates(
+        &self,
+        auth: &AuthContext,
+        query: &ContextQuery,
+        route: ContextRoute,
+        input: &EvidenceInput,
+        limit: usize,
+        terms: &str,
+    ) -> Result<ContextCandidateResult> {
+        let knowledge_base_id = input
+            .knowledge_base_id
+            .filter(|_| route == ContextRoute::Knowledge);
         if !(1..=CONTEXT_CANDIDATE_LIMIT).contains(&limit) {
             return Err(AppError::Invalid("context candidate limit invalid".into()));
         }
         // A requested exact identity narrows only the Memory route.
-        let identity = identity.filter(|_| route == ContextRoute::Memory);
+        let identity = input
+            .memory_identity
+            .as_ref()
+            .filter(|_| route == ContextRoute::Memory);
         if let Some(identity) = identity {
             identity
                 .validate()
@@ -228,7 +265,7 @@ impl Service {
             }
         }
         let mut full_text_eligible = Vec::new();
-        if query.effective_mode != "vector" && !query.terms.is_empty() {
+        if query.effective_mode != "vector" && !terms.is_empty() {
             for generation in tx.full_text_generations().await? {
                 let mut ids = tx
                     .context_full_text_candidates(generation, route, identity, knowledge_base_id)
@@ -253,7 +290,7 @@ impl Service {
                         scope: scope(auth),
                         artifact_ids: Some(ids),
                         generation,
-                        search_terms: query.terms.clone(),
+                        search_terms: terms.to_owned(),
                         limit: CONTEXT_CANDIDATE_LIMIT,
                     },
                     &sources,
@@ -384,7 +421,32 @@ impl Service {
             crate::retrieval::rank::prepare_branch(&mut vectors, CONTEXT_CANDIDATE_LIMIT);
             branches.push(("vector", vectors));
         }
-        let fused = fuse_context_branches(branches, query.effective_mode == "hybrid");
+        let full_branch = branches
+            .iter()
+            .any(|(_, hits)| hits.len() == CONTEXT_CANDIDATE_LIMIT);
+        let mut fused = fuse_context_branches(branches, query.effective_mode == "hybrid");
+        let knowledge_limited =
+            route == ContextRoute::Knowledge && (full_branch || fused.len() > limit);
+        if route == ContextRoute::Knowledge && fused.len() > limit {
+            // Reserve the entire recalled revision on its first hit, in rank order.
+            // A skipped revision leaves its slots available for independent sources.
+            let mut sizes = HashMap::new();
+            for (hit, _) in &fused {
+                *sizes.entry((hit.asset_id, hit.version)).or_insert(0) += 1;
+            }
+            let mut remaining = limit;
+            let mut selected = HashMap::new();
+            fused.retain(|(hit, _)| {
+                let revision = (hit.asset_id, hit.version);
+                *selected.entry(revision).or_insert_with(|| {
+                    let Some(rest) = remaining.checked_sub(sizes[&revision]) else {
+                        return false;
+                    };
+                    remaining = rest;
+                    true
+                })
+            });
+        }
         let mut candidates = Vec::new();
         // Keep all native rank proofs for the caller. Only selected chunks need content reads.
         for (hit, origins) in fused {
@@ -419,6 +481,7 @@ impl Service {
         }
         Ok(ContextCandidateResult {
             candidates,
+            knowledge_limited,
             ranked_native,
         })
     }

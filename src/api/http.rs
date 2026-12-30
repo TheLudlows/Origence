@@ -46,6 +46,10 @@ pub fn router_with_mcp(service: Service, config: super::McpHttpConfig) -> Router
         .route("/v1/memories/retain", post(retain_memory))
         .route("/v1/memories/private", post(save_member_memory))
         .route(
+            "/v1/memories/private/preferences",
+            get(private_preferences).post(set_private_preferences),
+        )
+        .route(
             "/v1/memories/private/{id}",
             get(member_memory).delete(withdraw_member_memory),
         )
@@ -162,6 +166,21 @@ async fn ready(State(s): State<Service>) -> impl IntoResponse {
             Json(json!({"status":"unavailable"})),
         )
     }
+}
+async fn private_preferences(State(s): State<Service>, h: HeaderMap) -> Result<impl IntoResponse> {
+    Ok(uncached_json(
+        s.private_preferences(&auth(&s, &h).await?).await?,
+    ))
+}
+async fn set_private_preferences(
+    State(s): State<Service>,
+    h: HeaderMap,
+    Json(input): Json<crate::consolidation::preferences::SetPreferences>,
+) -> Result<impl IntoResponse> {
+    Ok(uncached_json(
+        s.set_private_preferences(&auth(&s, &h).await?, key(&h)?, input)
+            .await?,
+    ))
 }
 async fn register_memory_property(
     State(s): State<Service>,
@@ -350,6 +369,7 @@ struct Version {
 #[serde(deny_unknown_fields)]
 struct AssetPage {
     kind: String,
+    asset_ids: Option<String>,
     memory_filter: Option<String>,
     knowledge_base_id: Option<Uuid>,
     after: Option<Uuid>,
@@ -361,6 +381,26 @@ async fn assets(
     h: HeaderMap,
     Query(page): Query<AssetPage>,
 ) -> Result<Json<Value>> {
+    if let Some(ids) = page.asset_ids {
+        let invalid = || AppError::Invalid("invalid knowledge asset selection".into());
+        let library = page.knowledge_base_id.ok_or_else(invalid)?;
+        if page.kind != "knowledge"
+            || page.memory_filter.is_some()
+            || page.limit.is_some()
+            || page.after.is_some()
+        {
+            return Err(invalid());
+        }
+        let ids = ids
+            .split(',')
+            .take(101)
+            .map(|id| Uuid::parse_str(id).map_err(|_| invalid()))
+            .collect::<Result<Vec<_>>>()?;
+        return Ok(Json(
+            s.knowledge_publications(&auth(&s, &h).await?, library, &ids)
+                .await?,
+        ));
+    }
     if let Some(filter) = page.memory_filter {
         if page.kind != "memory" || filter.len() > 16384 || page.knowledge_base_id.is_some() {
             return Err(AppError::Invalid("invalid memory filter".into()));

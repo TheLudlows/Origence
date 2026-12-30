@@ -963,8 +963,9 @@ async fn member_long_term_memory_is_versioned_and_scoped_through_http() {
         outcome => panic!("expected one successful correction and one conflict: {outcome:?}"),
     };
     assert_eq!(winner, json!({"memory_id":id,"version":2}));
+    let memory_only = json!({"query":"Atlas window","routes":[{"route":"memory"}]});
     let recalled = alice
-        .call(Method::POST, recall, Some(&question), None)
+        .call(Method::POST, recall, Some(&memory_only), None)
         .await
         .unwrap();
     assert_eq!(&recalled["items"][0]["content"], content);
@@ -1086,8 +1087,8 @@ async fn workspace_archive_extracts_once_across_restart_and_rotation() {
                 assert_eq!(source["answer"], "Deployment completed.");
                 came_from_archive.fetch_add(1, Ordering::SeqCst);
                 let content = json!({"memories":[
-                    {"fact_key":"atlas/location","content":"Atlas is deployed in Zürich."},
-                    {"fact_key":"atlas/private","content":"Sentinel private estimate remains unselected."}
+                    {"content":"Atlas is deployed in Zürich."},
+                    {"content":"Sentinel private estimate remains unselected."}
                 ]})
                 .to_string();
                 Json(json!({"choices":[{"message":{"content":content}}]}))
@@ -1145,6 +1146,40 @@ async fn workspace_archive_extracts_once_across_restart_and_rotation() {
     let candidates = result["result"]["candidates"].as_array().unwrap();
     assert_eq!(candidates.len(), 2);
     assert!(!origence::worker::process_next(&service).await.unwrap());
+
+    // A second turn is cancelled after claim, during the worker's body read.
+    let mut second = input.clone();
+    second.turn_id = Uuid::new_v4();
+    let pending = service
+        .archive_turn(&auth, "second", session, second)
+        .await
+        .unwrap();
+    let cancelled = serde_json::from_value(pending["memory_job_id"].clone()).unwrap();
+    let gate = crate::support::fixture(dir.path(), None).pause_next_content_read();
+    let cancel = async {
+        gate.entered.notified().await;
+        assert_eq!(
+            service.job(&auth, cancelled).await.unwrap()["state"],
+            "processing"
+        );
+        let receipt = service
+            .job_action(&auth, "stop", cancelled, "cancel")
+            .await
+            .unwrap();
+        assert_eq!(receipt["state"], "cancelled");
+        gate.resume.notify_one();
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        let (worked, ()) = tokio::join!(origence::worker::process_next(&service), cancel);
+        assert!(worked.unwrap());
+    })
+    .await
+    .unwrap();
+    let stopped = service.job(&auth, cancelled).await.unwrap();
+    assert_eq!(stopped["state"], "cancelled");
+    assert!(stopped["result"].is_null());
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
     let before = service
         .evidence_bundle(
             &auth,

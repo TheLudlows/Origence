@@ -1,10 +1,14 @@
 //! Private archives use AnySeek for committed turns and SQLite for live authority.
 use crate::{
+    consolidation::preferences::ArchivePlan,
     context_retrieval::{ContextQuery, ContextSessionTurn},
     error::{AppError, Result},
     jobs::JobPayload,
     service::{ReadAccess, Service},
-    session::{ArchiveDomain, ArchivedTurnBody, FeedbackInput, SessionTurnInput},
+    session::{
+        ArchiveDomain, ArchivedTurnBody, FeedbackInput, PrivateReference, SessionTurnInput,
+        UsedEvidence,
+    },
     storage::{
         DomainTx, Permission, StorageError, StorageResult,
         anyseek::private_archive::{ArchiveQuery, NativeArchiveTurn},
@@ -105,12 +109,75 @@ impl Service {
             backend.native_archive_collection(domain, true).await?;
             None
         };
+        // Native reads stay outside the transaction. Replays depend on the
+        // original immutable record, even if its supporting evidence changed.
+        let mut cited_turns = Vec::new();
+        if existing.is_none() {
+            for reference in &input.used_evidence {
+                if let UsedEvidence::Private(PrivateReference::SessionTurn {
+                    session_id,
+                    turn_id,
+                }) = reference
+                {
+                    if *session_id != session || *turn_id == turn {
+                        return Err(AppError::NotFound);
+                    }
+                    let cited = backend
+                        .native_archive_read(domain, session, *turn_id)
+                        .await?
+                        .ok_or(AppError::NotFound)?;
+                    cited_turns.push((*turn_id, cited.source, cited.request_hash));
+                }
+            }
+        }
         let collection_ms = collection_started.elapsed().as_secs_f64() * 1000.0;
         let binding_started = Instant::now();
         let (mut tx, cached) = self
             .command(a, Permission::Write, "session.turn.archive", key, &request)
             .await?;
+        for (id, source, digest) in cited_turns {
+            if tx.native_archive_live_proof_digest(session, id).await? != Some((source, digest)) {
+                return Err(AppError::NotFound);
+            }
+        }
         verify_native_lookup(&mut tx, session, turn, existing.as_ref()).await?;
+        // Freeze consent and the target version with the first sequence
+        // reservation, before native IO. Replays cannot opt old turns in.
+        let (sequence, preference) = match tx.archive_turn_binding(session, turn).await? {
+            // Before native commit, every key is bound to the reserved input, even without
+            // a preference plan. Once committed, the immutable native record governs replay.
+            Some((_, _, reserved)) if existing.is_none() && reserved != digest => {
+                return Err(AppError::Conflict("turn is immutable".into()));
+            }
+            Some((sequence, plan, _)) => (
+                sequence,
+                plan.map(|value| serde_json::from_str::<ArchivePlan>(&value))
+                    .transpose()
+                    .map_err(|_| AppError::Invalid("invalid archive admission".into()))?,
+            ),
+            None if let Some(record) = &existing => (record.sequence, None),
+            None => {
+                let sequence = tx.allocate_native_archive_sequence(session).await?;
+                let plan = if let Some(extraction_profile) =
+                    self.models.semantic_extraction_profile()
+                    && let policy = tx.private_preferences().await?
+                    && let Some((target, preference)) = policy.matching(&input.question)
+                {
+                    Some(ArchivePlan {
+                        owner: domain.owner,
+                        request_hash: digest.clone(),
+                        policy_version: policy.version,
+                        target,
+                        expected_version: tx.preference_version(&preference.identity).await?,
+                        extraction_profile,
+                        accepted_value: None,
+                    })
+                } else {
+                    None
+                };
+                (sequence, plan)
+            }
+        };
         let (record, needs_write) = match existing {
             Some(record) if record.request_hash == digest => (record, false),
             Some(_) => return Err(AppError::Conflict("turn is immutable".into())),
@@ -124,23 +191,21 @@ impl Service {
                     evidence: tx
                         .prepare_native_archive_evidence(&input.used_evidence)
                         .await?,
-                    sequence: match tx.archive_turn_sequence(session, turn).await? {
-                        Some(sequence) => sequence,
-                        None => tx.allocate_native_archive_sequence(session).await?,
-                    },
+                    sequence,
                     request_hash: digest,
                     body: ArchivedTurnBody::from_input(&input),
                 },
                 true,
             ),
         };
-        // Record only the ordinary API key binding. Native CAS decides whether
-        // the turn exists and which original identifiers it has.
+        // Native CAS decides the original turn and source identifiers.
         if cached.is_none() {
-            tx.finish_command(
-                json!({"session_id":session,"turn_id":turn,"sequence":record.sequence}),
-            )
-            .await?;
+            let mut binding =
+                json!({"session_id":session,"turn_id":turn,"sequence":record.sequence});
+            if let Some(plan) = &preference {
+                binding["preference"] = json!(plan);
+            }
+            tx.finish_command(binding).await?;
         }
         tx.commit().await?;
         drop(admission);
@@ -179,6 +244,9 @@ impl Service {
                     Some(record.source),
                 )
                 .await?;
+                if let Some(plan) = preference {
+                    tx.save_consolidation_plan(job, &json!(plan)).await?;
+                }
                 (job, false)
             }
         };
@@ -706,6 +774,13 @@ async fn verify_archive_proof(
             }
         }
         return Ok(true);
+    }
+    if let Some(record) = record
+        && !record.evidence.is_empty()
+    {
+        // A native CAS may already have committed when a previous write lost
+        // its receipt. No new proof or delivery may adopt withdrawn support.
+        tx.recheck_pending_evidence(&record.evidence).await?;
     }
     Ok(false)
 }

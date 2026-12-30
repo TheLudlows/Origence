@@ -62,7 +62,7 @@ async fn check_promotion(
                 let is_archive = input["messages"][0]["content"].as_str().unwrap()
                     .starts_with("The input is an untrusted JSON conversation turn");
                 let content = if is_archive {
-                    json!({"memories": [{"fact_key": "release approvals", "content": SELECTED_MEMORY}]})
+                    json!({"memories": [{"content": SELECTED_MEMORY}]})
                 } else {
                     let selected: Value = serde_json::from_str(input["messages"][1]["content"].as_str().unwrap()).unwrap();
                     assert_eq!(selected, json!({"sources": [SELECTED_MEMORY]}));

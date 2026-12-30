@@ -2,7 +2,7 @@
 
 **简体中文** · [English](P6-EVIDENCE.en.md)
 
-> 此步骤适用于历史 Run 证据。当前版本的 Run 接口状态见 [Run 退役记录](../../docs/contracts/runs.zh-CN.md)。
+> **仅限历史归档。** 现行逐题核验使用[执行手册](RUNBOOK.md#case-evidence)。以下步骤、脚本与回执仅用于复核旧批次。当前版本的 Run 接口状态见 [Run 退役记录](../../docs/contracts/runs.zh-CN.md)。
 
 逐题、逐 Run 使用一个受限证据包。以[空白关联表](p6-case-link.template.json)登记题号、场景、客户端、基线/复用臂和 Run。证据包沿用[执行手册的索引](RUNBOOK.md#真实闭环与精确加载证据)，并将下列材料关联到同一份封存索引。
 
@@ -34,20 +34,7 @@ python evals/pilot/p6_check.py evals/pilot/examples/p6-synthetic/case-link.json
 
 ## 端到端追溯预检
 
-安装 Node.js 24、Chromium、Playwright 和 Codex。构建支持内嵌 AnySeek 的默认 Origence 二进制及控制台，
-再从仓库根目录复跑。Playwright 可装在独立目录，按实际位置设置 `NODE_PATH` 和 `CHROMIUM`。
-
-```sh
-cargo build --locked --bin origence
-npm --prefix ui ci --ignore-scripts
-npm --prefix ui run build
-NODE_PATH=/path/to/browser-tests/node_modules CHROMIUM=/path/to/chromium \
-  python3 tools/ui_trace_smoke.py --binary target/debug/origence --codex /path/to/codex
-```
-
-脚本在临时目录运行本地服务，使用合成凭据、制度版本与报告。Codex app-server 发送真实 MCP 请求，
-Chromium 通过控制台登录后查看同一个 Run。核验覆盖固定 v2、重放冲突、外部结论的来源标记、跨 Key 拒绝及来源撤回。
-正式题集、模型使用证据和独立业务签认继续按 P6 正式流程登记。
+旧控制台演练依赖已移除的接口和脚本。[原始操作记录](https://github.com/TheLudlows/Origence/blob/884e0786ee980ccc33dccf5c38368669b2626ecb/evals/pilot/P6-EVIDENCE.md#端到端追溯预检)保留当时的命令与范围。
 
 ## 逐题冻结绑定的离线结构检查
 
